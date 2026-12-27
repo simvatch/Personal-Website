@@ -597,6 +597,7 @@ function placeOnStartLine() {
     const mine = (free.length ? free : horses)[(idx < 0 ? 0 : idx) % (free.length || horses.length)];
     if (mine) mountHorse(mine);
   }
+  if (ev.mode === 'boat') leaveCrew();          // a boat each for the race
   if (ev.mode === 'boat' && !rowing) boardBoat();
   if (ev.mode !== 'horse' && horse) dismountHorse();
   if (ev.mode !== 'boat' && rowing) leaveBoat();
@@ -954,7 +955,8 @@ function applySet(d) {
     }
     if (champ === mine) {
       recordFixtureWin(c.ev.id, c.diff);
-      if (typeof questSportResult === 'function') questSportResult(c.ev.id, 'winhard', c.diff);
+      // The Hard win needs AI in the field
+      if (typeof questSportResult === 'function' && c.field.some(f => f.isAI)) questSportResult(c.ev.id, 'winhard', c.diff);
     }
     const who = nameFor(champ);
     endCompetition(`🏆 ${c.ev.name}: ${who} ${teamGame ? 'win' : 'wins'} the ${c.sets > 1 ? 'series' : 'fixture'}!`);

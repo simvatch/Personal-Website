@@ -793,7 +793,6 @@ const dadQuests = [
       { text: 'Pack it, on the bed in the bungalow.' },
     ],
     statusReady: 'Take the packed bag back to your father.',
-    hand: 'duffel', handOn: 'stage',
     bubbleActive: 'I competed in all of it, once.',
     bubbleReady: 'You found the lot? (E)', bubbleDone: 'Your mother packed that bag. I never unpacked it.' },
 
@@ -982,7 +981,7 @@ const dadQuests = [
     desc: 'The park has a reputation to keep and he wants it kept properly. Read the honours board, win any fixture outright with the level set to Hard, and put your own name up there.',
     stages: [
       { text: 'Read the honours board at the fixtures booth.' },
-      { text: 'Win any fixture at the booth on the Hard setting.',
+      { text: 'Win any fixture at the booth on the Hard setting, with AI opponents.',
         sport: { kind: 'winhard' } },
       { text: 'Carve your name into the honours board.' },
     ],
@@ -1210,25 +1209,6 @@ function makeDuffelProp(colour) {
   g.add(strap);
   return g;
 }
-// The bag, carried: once he pulls it out from behind the fixtures booth he
-// keeps hold of it all the way to the bed, the same way the letter and the
-// groceries are carried in `hands`.
-const duffelHand = makeDuffelProp(0x6a5a3c);
-duffelHand.rotation.z = Math.PI / 2;
-duffelHand.scale.setScalar(0.28);
-handItem(duffelHand, -0.28, -0.38, -0.85, -0.3);
-hands.duffel = duffelHand;
-// Dad's spiked shoes, carried from the bungalow until the lesson is handed in
-const spikesHand = makeSpikeShoeProp(0xd94848);
-spikesHand.scale.setScalar(0.45);
-handItem(spikesHand, -0.34, -0.34, -0.72, -0.08);
-spikesHand.rotation.x = 0.45;
-hands.spikes = spikesHand;
-function updateSpikesHand() {
-  const q = questById('firstlesson');
-  const taken = q.state === 'ready' || (q.state === 'active' && q.stage >= 1);
-  spikesHand.visible = taken && !COMP.on;       // on your feet during an event
-}
 // A bouquet just for the family table, built the same way as the side quest's
 // but kept as its own prop: sharing `hands.flowers` with "A Fresh Bouquet"
 // meant finishing this quest could leave you holding flowers forever if that
@@ -1340,6 +1320,151 @@ function makeRockProp() {
   g.add(r);
   return g;
 }
+function makePicksProp() {
+  const g = new THREE.Group();
+  const roll = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.2),
+                              new THREE.MeshLambertMaterial({ color: 0x6a4028 }));
+  g.add(roll);
+  for (let i = 0; i < 5; i++) {
+    const pick = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.26), mat.metal);
+    pick.position.set(-0.12 + i * 0.06, 0.025, -0.05);
+    g.add(pick);
+  }
+  return g;
+}
+function makeOilCanProp() {
+  const g = new THREE.Group();
+  const can = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 12), mat.metal);
+  can.position.y = 0.09;
+  g.add(can);
+  const top = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.08, 12), dadRed);
+  top.position.y = 0.22;
+  g.add(top);
+  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.016, 0.2, 6), mat.metal);
+  spout.position.set(0.05, 0.32, 0);
+  spout.rotation.z = -0.5;
+  g.add(spout);
+  return g;
+}
+function makeGogglesProp() {
+  const g = new THREE.Group();
+  const lens = new THREE.MeshLambertMaterial({ color: 0x2f9ec4 });
+  for (const sx of [-0.08, 0.08]) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.016, 6, 14), mat.dark);
+    rim.position.set(sx, 0.06, 0);
+    g.add(rim);
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.015, 14), lens);
+    glass.rotation.x = Math.PI / 2;
+    glass.position.set(sx, 0.06, 0);
+    g.add(glass);
+  }
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.012, 6, 16, Math.PI), mat.dark);
+  strap.rotation.x = -Math.PI / 2;
+  strap.position.y = 0.06;
+  g.add(strap);
+  return g;
+}
+function makeCupProp() {
+  const g = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({ color: 0xd0a63c });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.06, 12), mat.woodD);
+  base.position.y = 0.03;
+  g.add(base);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.12, 8), gold);
+  stem.position.y = 0.12;
+  g.add(stem);
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.06, 0.2, 14), gold);
+  bowl.position.y = 0.28;
+  g.add(bowl);
+  for (const sx of [-0.13, 0.13]) {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 6, 12), gold);
+    handle.position.set(sx, 0.29, 0);
+    g.add(handle);
+  }
+  return g;
+}
+function makeLedgerProp() {
+  const g = new THREE.Group();
+  const cover = new THREE.MeshLambertMaterial({ color: 0x5a3426 });
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.32), dadTrim);
+  g.add(pages);
+  for (const y of [-0.032, 0.032]) {
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.014, 0.35), cover);
+    board.position.y = y;
+    g.add(board);
+  }
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.078, 0.35), cover);
+  spine.position.x = -0.135;
+  g.add(spine);
+  return g;
+}
+
+// ==================== Quest items in hand ====================
+const dadHands = [];
+// step counts on past the last stage: 'ready' is stages.length
+function dadHand(key, questId, mesh, scale, at, rot, when) {
+  mesh.scale.setScalar(scale);
+  handItem(mesh, at[0], at[1], at[2]);
+  mesh.rotation.set(rot[0], rot[1], rot[2]);
+  hands[key] = mesh;
+  dadHands.push({ mesh, quest: questById(questId), when });
+}
+// size, position and turn in another player's hand
+function remoteHold(key, s, p, r = [0, 0, 0]) { hands[key].userData.remote = { s, p, r }; }
+const LEFT = [-0.34, -0.36, -0.72];
+dadHand('dadCrate', 'unpack', makeToolCrate(), 0.4, [-0.3, -0.48, -0.75], [0, 0.4, 0],
+        (step, n) => (step === 0 && n > 0) || step === 1);
+dadHand('duffel', 'kitbag', makeDuffelProp(0x6a5a3c), 0.28, [-0.28, -0.38, -0.85], [0, 0, Math.PI / 2],
+        step => step >= 2);
+dadHand('spikes', 'firstlesson', makeSpikeShoeProp(0xd94848), 0.45, LEFT, [0.45, 0, -0.08],
+        step => step >= 1);
+dadHand('wolfArrows', 'wolfhunt', makeArrowBundle(), 0.45, LEFT, [0.3, 0.3, 0],
+        (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
+dadHand('saddle', 'stablewatch', makeSaddleProp(), 0.6, [-0.32, -0.36, -0.75], [0.25, 0.6, 0],
+        step => step === 1 || step === 2);
+dadHand('lockPicks', 'strongbox', makePicksProp(), 0.6, [-0.32, -0.32, -0.68], [0.5, 0.2, 0],
+        step => step === 1 || step === 2);
+dadHand('oilCan', 'strongbox', makeOilCanProp(), 0.6, [0.32, -0.42, -0.7], [0, 0.3, 0],
+        step => step === 2);
+dadHand('dadLetters', 'letters', makeLetterProp(), 0.9, [-0.24, -0.34, -0.62], [0.5, 0, 0.1],
+        (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
+dadHand('timber', 'bridge', makeTimberProp(), 0.28, [-0.34, -0.38, -0.8], [0.1, 0.5, 0],
+        (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
+dadHand('iron', 'bridge', makeIronProp(), 0.32, [0.34, -0.38, -0.8], [0.1, -0.5, 0],
+        (step, n) => (step === 1 && n > 0) || step === 2);
+dadHand('goggles', 'lakerun', makeGogglesProp(), 0.7, [-0.3, -0.34, -0.68], [0.2, 0.3, 0],
+        step => step === 1 || step === 2);
+dadHand('quiverArrows', 'steadyhand', makeArrowBundle(), 0.45, LEFT, [0.3, 0.3, 0],
+        (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
+dadHand('foundersCup', 'founderscup', makeCupProp(), 0.65, [-0.32, -0.46, -0.72], [0, 0.3, 0],
+        step => step >= 3);
+dadHand('ledger', 'thetruth', makeLedgerProp(), 0.6, [-0.3, -0.34, -0.68], [0.6, 0.2, 0],
+        step => step >= 2);
+
+remoteHold('dadCrate', 0.75, [-0.05, -0.85, 0.3]);
+remoteHold('duffel', 0.8, [0, -0.98, 0.05], [0, Math.PI / 2, 0]);
+remoteHold('spikes', 0.9, [0, -0.72, 0.24]);
+remoteHold('wolfArrows', 1, [-0.08, -0.9, 0.12]);
+remoteHold('saddle', 1, [0, -0.74, 0.28]);
+remoteHold('lockPicks', 0.8, [0, -0.67, 0.2]);
+remoteHold('oilCan', 0.9, [0, -0.75, 0.18]);
+remoteHold('dadLetters', 1.1, [0, -0.67, 0.18], [0.5, 0, 0]);
+remoteHold('timber', 0.75, [0, -0.78, 0.15]);
+remoteHold('iron', 0.8, [0, -0.72, 0.15]);
+remoteHold('goggles', 1, [0, -0.72, 0.16]);
+remoteHold('quiverArrows', 1, [-0.08, -0.9, 0.12]);
+remoteHold('foundersCup', 1, [0, -0.78, 0.2]);
+remoteHold('ledger', 0.9, [0, -0.72, 0.16], [0.6, 0, 0]);
+
+function updateDadHands() {
+  const free = !COMP.on && !horse && !swimming && !rowing;
+  for (const h of dadHands) {
+    const q = h.quest;
+    const held = q.state === 'active' || q.state === 'ready';
+    h.mesh.visible = free && held && !!h.when(q.state === 'ready' ? q.stages.length : q.stage, q.progress);
+  }
+}
+
 // a small helper, because nearly every step below is "here are N spots"
 function stagePoints(questId, stage, spots, r, label, thing, meshFn, y) {
   for (const [x, z] of spots) {
@@ -1377,6 +1502,12 @@ stagePoint('unpack', 2, BUNGALOW.x - 1.6, BUNGALOW.z - 3.4, 1.8,
            q => { toast('The stove catches. The whole house smells of woodsmoke.'); stageHit(q); return 'keep'; });
 
 // -- 3. kitbag: the kit, the bag, the packing --
+const kitPoints = [];
+const kitFound = [];
+function kitHeld() {
+  for (const p of kitPoints) if (p.taken && !kitFound.includes(p)) kitFound.push(p);
+  return kitFound[kitFound.length - 1];
+}
 {
   const kit = [[110, -30.6, 0x8a5c34, 'Riding boots'], [118, 26, 0xd94848, 'Spiked shoes'],
                [166, 36, 0xff7a00, 'Shin pads'], [166, -21, 0x2f9ec4, 'A worn towel'],
@@ -1390,16 +1521,19 @@ stagePoint('unpack', 2, BUNGALOW.x - 1.6, BUNGALOW.z - 3.4, 1.8,
                 : makeKitProp(col);
     const p = addPoint('kitbag', x, z, 2.2, `Press E to pick up the ${what.toLowerCase().replace(/^a /, '')}`, what, mesh, undefined, y);
     p.stage = 0;
+    // the latest piece found stays in hand until the bag turns up
+    dadHand('kit' + kitPoints.length, 'kitbag', mesh.clone(true), 0.45, LEFT, [0.3, 0.3, 0],
+            step => step < 2 && kitHeld() === p);
+    remoteHold('kit' + kitPoints.length, 0.9, [0, -0.72, 0.24]);
+    kitPoints.push(p);
   }
 }
 const kitBagPoint = stagePoint('kitbag', 1, 98, 13.4, 2.4, 'Press E to pull out the old kit bag', null, makeDuffelProp(0x6a5a3c),
-           q => { hands.duffel.visible = true;
-                  toast('His bag, stiff with age, still with the village crest on it.');
+           q => { toast('His bag, stiff with age, still with the village crest on it.');
                   stageHit(q); });
 stagePoint('kitbag', 2, BUNGALOW.x - 3.9, BUNGALOW.z - 2.2, 2.0,
            'Press E to pack the kit bag', null, null,
-           q => { hands.duffel.visible = false;
-                  toast('Everything he was, back in one bag.');
+           q => { toast('Everything he was, back in one bag.');
                   stageHit(q); });
 
 // -- 4. firstlesson: spikes, the bends, the Sprint --
@@ -1567,7 +1701,6 @@ function dadRestore() {
     const s = q.state === 'active' ? q.stage : q.state === 'ready' ? 98 : q.state === 'done' ? 99 : -1;
     return s >= from && s < to;
   };
-  if (at('kitbag', 2, 3)) hands.duffel.visible = true;
   if (at('mumsword', 1)) hands.letter.visible = true;
   if (at('threeplates', 2, 3)) hands.bread.visible = true;
   if (at('threeplates', 3)) hands.tableFlowers.visible = true;
@@ -1617,7 +1750,7 @@ function dadInteract(cand, grounded) {
 }
 
 function updateDad(dt) {
-  updateSpikesHand();
+  updateDadHands();
   updateWolves(dt);
   if (LOCK.open) { LOCK.t += dt; drawLock(); }
   // belt and braces: an old save from before this point stopped resetting

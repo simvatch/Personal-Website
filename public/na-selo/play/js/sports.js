@@ -832,8 +832,9 @@ function makeRowBoat() {
   g.add(transom);
   return g;
 }
+const BOAT_SEATS = [1.4, 0.2, -1.1];   // the thwarts, front to back
 const boat = { x: LAKE.x + 4, z: LAKE.z + LAKE.hd - 5, yaw: Math.PI / 2, speed: 0,
-               stroke: 0, mesh: makeRowBoat() };
+               stroke: 0, mesh: makeRowBoat(), crew: [], aboard: false, shift: 0 };
 boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
 scene.add(boat.mesh);
 // A pair of oars, in their own unscaled rig: parenting them to the hull would
@@ -863,7 +864,9 @@ boat.oars = [-1, 1].map(side => {
 function syncBoat() {
   boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
   boat.mesh.rotation.y = boat.yaw;
-  boat.rig.position.set(boat.x, 0, boat.z);
+  // the oars go with the rower, who moves up to the front seat when there is company
+  const fwd = boat.shift * (BOAT_SEATS[0] - BOAT_SEATS[1]);
+  boat.rig.position.set(boat.x + Math.sin(boat.yaw) * fwd, 0, boat.z + Math.cos(boat.yaw) * fwd);
   boat.rig.rotation.y = boat.yaw;
   // oars sweep back and dip as the stroke comes round
   for (const o of boat.oars) {
@@ -1468,14 +1471,72 @@ function updateSwim() {
   vel.y = 0;
 }
 
+// ---- sharing the boat: boat.crew lists who is aboard in the order they got in ----
+// The first of them has the oars. In a regatta everyone rows a boat of their
+// own, so nobody racing is on the list.
+function boatRacing() { return !!COMP.on && COMP.on.ev.mode === 'boat'; }
+function haveOars() { return !boat.aboard || boat.crew[0] === myId(); }
+function joinCrew() {
+  if (!net.mode || boatRacing()) return;
+  boat.aboard = true;
+  if (!boat.crew.includes(myId())) boat.crew.push(myId());
+  if (net.mode === 'host') hostCrew(boat.crew);
+  else netSend({ t: 'boatOn' });
+}
+function leaveCrew() {
+  if (!boat.aboard) return;
+  boat.aboard = false;
+  boat.crew = boat.crew.filter(id => id !== myId());
+  if (net.mode === 'host') hostCrew(boat.crew);
+  else netSend({ t: 'boatOff' });
+}
+function hostCrew(crew) {
+  setCrew(crew);
+  hostBroadcast({ t: 'crew', c: boat.crew });
+}
+// Who is aboard, as the host says
+function setCrew(list, full) {
+  const me = myId(), was = boat.crew.indexOf(me);
+  boat.crew = list.filter(id => id !== me || boat.aboard);
+  if (!boat.aboard) return;
+  if (!boat.crew.includes(me)) {
+    if (full) { boat.aboard = false; leaveBoat(); toast('The boat is full!'); return; }
+    boat.crew.push(me);                // the host has not heard I got in yet
+  }
+  const seat = boat.crew.indexOf(me);
+  if (was > 0 && seat === 0) { boat.speed = 0; toast('You have the oars now — W / S to pull, A / D to steer'); }
+  else if (was === 0 && seat > 0) toast(`${nameOf(boat.crew[0])} has the oars — sit back and enjoy the lake`);
+}
+// Where a seat is in the world. A rower alone sits in the middle.
+function boatSeat(i) {
+  const d = i ? BOAT_SEATS[i] || 0 : BOAT_SEATS[1] + (BOAT_SEATS[0] - BOAT_SEATS[1]) * boat.shift;
+  return [boat.x + Math.sin(boat.yaw) * d, boat.z + Math.cos(boat.yaw) * d];
+}
+function sitInBoat() {
+  const [x, z] = boat.aboard ? boatSeat(boat.crew.indexOf(myId())) : [boat.x, boat.z];
+  pos.set(x, 1.5, z);
+  vel.y = 0;
+}
+// The rower slides forward to make room, and back again when alone
+function shiftRower(dt) {
+  const to = boat.crew.length > 1 && (boat.aboard || !rowing) ? 1 : 0;
+  if (boat.shift === to) return;
+  boat.shift = to > boat.shift ? Math.min(to, boat.shift + dt * 2) : Math.max(to, boat.shift - dt * 2);
+  syncBoat();
+}
+
 function boardBoat() {
+  if (!boatRacing() && boat.crew.length >= BOAT_SEATS.length) { toast('The boat is full!'); return; }
   rowing = true;
   boat.speed = 0;
   yaw = boat.yaw + Math.PI;
-  toast('Rowing — W / S to pull, A / D to steer, E at the bank to step out');
+  joinCrew();
+  toast(haveOars() ? 'Rowing — W / S to pull, A / D to steer, E at the bank to step out'
+                   : `${nameOf(boat.crew[0])} has the oars — E at the bank to step out`);
 }
 function leaveBoat() {
   rowing = false;
+  leaveCrew();
   // step onto whichever straight bank is nearest
   const dx = boat.x - LAKE.x, dz = boat.z - LAKE.z;
   if (Math.abs(dx) / LAKE.hw > Math.abs(dz) / LAKE.hd)
@@ -1486,6 +1547,7 @@ function leaveBoat() {
   boat.speed = 0;
 }
 function updateBoat(dt) {
+  if (!haveOars()) { sitInBoat(); return; }   // a passenger: the rower's own device moves the boat
   if (typeof competitionCountdown === 'function' && competitionCountdown()) {
     boat.speed = 0;                    // held on the start line
     syncBoat();
@@ -1514,8 +1576,7 @@ function updateBoat(dt) {
   else boat.speed *= 0.3;
   boat.stroke += dt * (1.2 + Math.abs(boat.speed) * 0.9);  // oars keep time with the pull
   syncBoat();
-  pos.set(boat.x, 1.5, boat.z);
-  vel.y = 0;
+  sitInBoat();
 }
 
 // press-E spots for everything in the district (called from nearestInteract)
@@ -1535,7 +1596,7 @@ function sportsInteract(cand, grounded) {
   if (ridingAllowed()) for (const h of horses)
     if (!h.rider && Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
       cand(h.x, h.z, 2.6, `Press E to ride the ${h.name.toLowerCase()} horse`, () => mountHorse(h));
-  if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, 'Press E to take the rowing boat', boardBoat);
+  if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, boat.crew.length ? 'Press E to get in the boat' : 'Press E to take the rowing boat', boardBoat);
   // the poolside: you have to be standing on the deck beside the water
   const nearWater = Math.max(POOL_WATER.x0 - pos.x, pos.x - POOL_WATER.x1,
                              POOL_WATER.z0 - pos.z, pos.z - POOL_WATER.z1);
@@ -1584,7 +1645,7 @@ function applySportSnapshot(dt) {
     ball.z += (sportSnap.b[1] - ball.z) * k;
     ball.mesh.position.set(ball.x, ball.r, ball.z);
   }
-  if (sportSnap.bo && !rowing) {
+  if (sportSnap.bo && !rowing && !boat.crew.length) {
     boat.x += (sportSnap.bo[0] - boat.x) * k;
     boat.z += (sportSnap.bo[1] - boat.z) * k;
     let d = sportSnap.bo[2] - boat.yaw;

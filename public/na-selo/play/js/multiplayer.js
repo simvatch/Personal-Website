@@ -457,35 +457,41 @@ function makeAvatar(ap) {
 // ---- held items: whatever is in my hands, mirrored into everyone else's hands ----
 // The local copies live on the camera (only I see those), so remote players get a
 // clone of the same mesh parented to their avatar's right hand instead.
-function heldKey() {
-  for (const k in hands) if (hands[k].visible && hands[k].parent.visible) return k;
-  return null;
+function heldKeys() {
+  return Object.keys(hands).filter(k => hands[k].visible && hands[k].parent.visible);
 }
 function heldWater() { return bucket.visible && bucket.userData.water.visible ? 1 : 0; }
 
-function setRemoteHeld(rp, key, water) {
+// side 1 is the right hand, side 0 the left, for anyone carrying two things
+function setRemoteHeld(rp, key, water, side = 1) {
   const tag = key ? key + (key === 'bucket' && water ? '+w' : '') : null;
-  if (rp.heldTag === tag) return;
-  rp.heldTag = tag;
-  if (rp.held) { rp.av.arms[1].remove(rp.held); rp.held = null; }
+  if (rp.heldTag[side] === tag) return;
+  rp.heldTag[side] = tag;
+  if (rp.held[side]) { rp.av.arms[side].remove(rp.held[side]); rp.held[side] = null; }
   if (!key || !hands[key]) return;
   const item = hands[key].clone(true);
+  const hold = item.userData.remote;
   item.position.set(0, -0.72, 0.12); // just past the hand, in front of the avatar
   item.rotation.set(0, 0, 0);
+  if (hold) {
+    item.scale.setScalar(hold.s);
+    item.position.set(...hold.p);
+    item.rotation.set(...hold.r);
+  }
   item.visible = true;
   if (key === 'bucket') {
     const w = item.getObjectByName('water');
     if (w) w.visible = !!water;
   }
-  rp.av.arms[1].add(item); // right hand, so it swings along with the walk cycle
-  rp.held = item;
+  rp.av.arms[side].add(item); // parented to the arm, so it swings along with the walk cycle
+  rp.held[side] = item;
 }
 
 function addRemote(id, ap, pose) {
   removeRemote(id);
   const av = makeAvatar(ap);
   scene.add(av.group);
-  const rp = { id, name: ap.name, ap, av, walk: 0, held: null, heldTag: null,
+  const rp = { id, name: ap.name, ap, av, walk: 0, held: [null, null], heldTag: [null, null],
                cur: { x: -46, y: PLAYER.height, z: -22, yaw: 0 }, tgt: pose || null };
   if (pose) Object.assign(rp.cur, pose);
   rp.ballMesh = golfBallMesh(typeof ap.ball === 'number' ? ap.ball : GOLF_BALL_COLOURS[0]);
@@ -521,7 +527,7 @@ function setRemoteAp(id, ap) {
   if (!same) {                         // a new ball alone needs no new body
     scene.remove(rp.av.group);
     rp.av = makeAvatar(ap);
-    rp.held = null; rp.heldTag = null; // new arms — the next pose re-attaches the item
+    rp.held = [null, null]; rp.heldTag = [null, null]; // new arms — the next pose re-attaches the item
     scene.add(rp.av.group);
   }
   if (rp.ballMesh && typeof ap.ball === 'number') rp.ballMesh.material.color.setHex(ap.ball);
@@ -543,7 +549,7 @@ function updateMpHud() {
 function netSend(msg) {
   if (!net.mode) return;
   if (net.mode === 'host') { msg.id = 'host'; hostBroadcast(msg); }
-  else if (HAND.on || HAND.settling) { if (/^(sd|ses|car|horse)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
+  else if (HAND.on || HAND.settling) { if (/^(sd|ses|car|horse|boat)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
   else if (net.host && net.host.open) net.host.send(msg);
 }
 function hostBroadcast(msg, except) {
@@ -558,7 +564,7 @@ function showHostCode() {
 }
 function wireHost(peer) {
   peer.on('connection', conn => {
-    conn.on('data', d => hostOnData(conn, d));
+    conn.on('data', d => { conn.heard = performance.now(); hostOnData(conn, d); });
     conn.on('close', () => hostDrop(conn));
     conn.on('error', () => hostDrop(conn));
   });
@@ -575,6 +581,7 @@ function hostGame() {
   peer.on('open', () => {
     net.mode = 'host'; net.code = code;
     if (horse) horse.rider = 'host';
+    if (rowing) joinCrew();
     showHostCode();
     updateMpHud(); renderQuests();
   });
@@ -612,7 +619,7 @@ function hostOnData(conn, d) {
       hostBroadcast({ t: 'rivals', who: [{ uid: d.ap && d.ap.uid, name: d.ap && d.ap.name, scores: d.scores }] }, conn);
       hostBroadcastBoard();
       hostSendOrder();
-      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), horses: horses.map((h, i) => horseMsg(i)), board: sessionBoard,
+      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), horses: horses.map((h, i) => horseMsg(i)), crew: boat.crew, board: sessionBoard,
         rivals: [{ uid: myAp.uid, name: myAp.name, scores: myScores },
                  ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
                     .map(r => ({ uid: uidOf(r), name: r.name, scores: remoteScores.get(r.id) }))],
@@ -649,6 +656,12 @@ function hostOnData(conn, d) {
       hostBroadcast(horseMsg(d.i));   // the rider too, so they know it is settled
       break;
     }
+    case 'boatOn':
+      if (boat.crew.includes(conn.peer)) conn.send({ t: 'crew', c: boat.crew });
+      else if (boat.crew.length >= BOAT_SEATS.length) conn.send({ t: 'crew', c: boat.crew, full: 1 });
+      else hostCrew([...boat.crew, conn.peer]);
+      break;
+    case 'boatOff': hostCrew(boat.crew.filter(id => id !== conn.peer)); break;
     case 'ap': setRemoteAp(conn.peer, d.ap); hostBroadcast({ t: 'ap', id: conn.peer, ap: d.ap }, conn); break;
     case 'carTake': { // first come, first served — the host referees
       const c = worldCars[d.i];
@@ -720,6 +733,7 @@ function hostForget(pid) {
   }
   worldCars.forEach((c, i) => { if (c.driver === pid && !c.temp) hostFreeCar(c, i); });
   horses.forEach((h, i) => { if (h.rider === pid) hostFreeHorse(h, i); });
+  if (boat.crew.includes(pid)) hostCrew(boat.crew.filter(id => id !== pid));
   remoteScores.delete(pid);
 }
 
@@ -773,6 +787,8 @@ function clientOnData(d) {
       keepOwnWorld();
       applyCarsSnapshot(d.cars); // cars sit where the host says they are
       applyHorsesSnapshot(d.horses);
+      setCrew(d.crew || []);
+      if (rowing) joinCrew();
       sessionBoard = d.board || null;
       for (const r of d.rivals || []) rememberScores(r.uid, r.name, r.scores);
       if (scoreboardOpen) renderScoreboard();
@@ -782,6 +798,7 @@ function clientOnData(d) {
     case 'cars': applyCarsSnapshot(d.cars, (c, i) => c === playerCar || HAND.queue.some(m => /^car/.test(m.t) && m.i === i)); break;
     case 'horses': applyHorsesSnapshot(d.horses, (h, i) => HAND.queue.some(m => /^horse/.test(m.t) && m.i === i)); break;
     case 'horseSt': setHorse(d); break;
+    case 'crew': setCrew(d.c, d.full); break;
     case 'carSt': {
       const c = worldCars[d.i];
       if (!c) break;
@@ -841,6 +858,7 @@ function clientReset() {
   for (const v of vehicles) delete v.sT;
   for (const c of worldCars) if (playerCar !== c) c.driver = null; // everyone else is gone
   for (const h of horses) { h.rider = h === horse ? 'me' : null; h.settle = false; }
+  boat.crew = []; boat.aboard = false;
   restoreOwnWorld();
   remoteScores.clear();
   sessionBoard = null;
@@ -2143,6 +2161,7 @@ function mpUpdate(dt) {
   previewTick(dt); // live wardrobe preview (works in single player too)
   mirrorUpdate(dt); // the bedroom mirror renders before the main view does
   carPrevTick(dt); // live car toolbox preview
+  shiftRower(dt);
   for (const rp of remotePlayers.values()) {
     const t = rp.tgt;
     if (!t) continue;
@@ -2162,6 +2181,7 @@ function mpUpdate(dt) {
     rp.av.arms[0].rotation.x = -swing * 0.7;
     rp.av.arms[1].rotation.x = swing * 0.7;
     setRemoteHeld(rp, t.h || null, t.hw);
+    setRemoteHeld(rp, t.h2 || null, 0, 0);
     // the stroke or the draw itself, not just the club or the bow sat in hand
     if (t.h === 'club' && t.sw !== undefined) aiSwingPose(rp, t.sw);
     else if (t.h === 'bow' && t.dr !== undefined) {
@@ -2204,14 +2224,17 @@ function mpUpdate(dt) {
       m.position.set(m.position.x + (t.bx - m.position.x) * k2, BOAT_Y, m.position.z + (t.bz - m.position.z) * k2);
       m.rotation.y = t.by || 0;
     } else dropRig(rp);
-    if (t.m === 4 && !rowing && !racingBoat) {            // outside a race, the world has only the one boat
+    // outside a race, the world has only the one boat, and whoever has the oars moves it
+    if (t.m === 4 && boat.crew[0] === rp.id && (!rowing || boat.aboard) && !racingBoat) {
       const k2 = Math.min(1, dt * 10);
       boat.x += (t.bx - boat.x) * k2;
       boat.z += (t.bz - boat.z) * k2;
       let db = (t.by || 0) - boat.yaw;
-      boat.yaw += Math.atan2(Math.sin(db), Math.cos(db)) * k2;
+      db = Math.atan2(Math.sin(db), Math.cos(db)) * k2;
+      boat.yaw += db;
       boat.stroke += dt * 2;
       syncBoat();
+      if (rowing) { yaw += db; sitInBoat(); }             // a passenger turns with the boat
     }
     rp.av.group.visible = !drv && !racingBoat;
     if (bus) {
@@ -2225,6 +2248,13 @@ function mpUpdate(dt) {
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
       rp.swimT = (rp.swimT || 0) + dt;
       swimPose(rp.av, rp.swimT, POOL.surface);
+    } else if (t.m === 4 && boat.crew.includes(rp.id) && (!rowing || boat.aboard)) {
+      // in their seat, facing the bow, one behind the other
+      const seat = boat.crew.indexOf(rp.id), [sx, sz] = boatSeat(seat);
+      rp.av.group.position.set(sx, BOAT_Y + 0.66 - 0.72, sz);
+      rp.av.group.rotation.y = boat.yaw;
+      for (const part of rp.av.legs) part.rotation.x = -1.45;
+      for (const part of rp.av.arms) part.rotation.x = seat ? -0.5 : -1.1;   // only the rower reaches for the oars
     } else if (t.m === 4) {
       // sitting in the boat, not standing on the water
       rp.av.group.position.set(rp.cur.x, 0.45, rp.cur.z);
@@ -2266,7 +2296,8 @@ function mpUpdate(dt) {
     poseT = 0.1;
     const msg = { t: 'pose', ...snapPose(), b: myActivity(),
                   m: driving ? 1 : riding ? 2 : horse ? 3 : rowing ? 4 : swimming ? 5 : 0 };
-    const held = heldKey();
+    const [held, held2] = heldKeys();
+    if (held2) msg.h2 = held2;
     if (held) { msg.h = held; if (held === 'bucket') msg.hw = heldWater(); }
     // how far into the stroke or the draw I am, so it plays out for anyone
     // watching rather than just jumping the ball or the arrow
@@ -2297,7 +2328,7 @@ function mpUpdate(dt) {
       sportT = 0.2;
       hostBroadcast({ t: 'sport',
         b: [+ball.x.toFixed(2), +ball.z.toFixed(2)],
-        bo: rowing ? null : [+boat.x.toFixed(2), +boat.z.toFixed(2), +boat.yaw.toFixed(3)],
+        bo: rowing || boat.crew.length ? null : [+boat.x.toFixed(2), +boat.z.toFixed(2), +boat.yaw.toFixed(3)],
         h: horses.map(h => [+h.x.toFixed(1), +h.z.toFixed(1), +h.yaw.toFixed(2)]) });
     }
     vehT -= dt;

@@ -22,9 +22,20 @@ addEventListener('pagehide', () => {
   else netSend({ t: 'bye' });
   net.peer.destroy();
 });
+let beatAt = 0;
 setInterval(() => {
-  if (net.mode === 'host') hostBroadcast({ t: 'hb' });
-  else if (net.mode === 'client' && !HAND.on && performance.now() - HAND.heard > 15000) hostLost();
+  const now = performance.now(), slept = now - beatAt > 6000;
+  beatAt = now;
+  if (net.mode === 'host') {
+    hostBroadcast({ t: 'hb' });
+    // a crash or a dead connection says nothing, so silence counts as leaving
+    for (const c of net.conns.slice())
+      if (slept) c.heard = now;          // it was this computer that went quiet, not them
+      else if (now - c.heard > 15000) { hostDrop(c); c.close(); }
+    return;
+  }
+  if (net.mode === 'client' && !HAND.on && net.host && net.host.open) net.host.send({ t: 'hb' });
+  if (net.mode === 'client' && !HAND.on && performance.now() - HAND.heard > 15000) hostLost();
 }, 2000);
 
 // ---- finding the new host, or becoming it ----
@@ -137,6 +148,7 @@ function renameId(from, to) {
   }
   for (const c of worldCars) c.driver = swap(c.driver);
   for (const h of horses) h.rider = swap(h.rider);
+  boat.crew = boat.crew.map(swap);
   if (mpQ.aBy) mpQ.aBy = swap(mpQ.aBy);
 }
 function takeOver(peer) {
@@ -193,6 +205,7 @@ function handDone() {
   for (const pid of lost) hostForget(pid);
   worldCars.forEach((c, i) => { if (c.driver === GONE && !c.temp) hostFreeCar(c, i); });
   horses.forEach((h, i) => { if (h.rider === GONE) hostFreeHorse(h, i); });
+  hostCrew(boat.crew.filter(id => id !== GONE));
   hostBroadcast({ t: 'cars', cars: carsSnapshot() });
   hostBroadcast({ t: 'horses', horses: horses.map((h, i) => horseMsg(i)) });
   hostBroadcast({ t: 'settled' });
