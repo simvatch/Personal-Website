@@ -143,7 +143,7 @@ const parkRoute = makeRoute(PARK_ROAD, [], [32, 95, 158, 221]);
 // Pushed out past the track's fenced clearance instead, they stay beside the
 // road without a bus shelter standing in someone's lane.
 for (const [sx, sz, rot] of [[118, 6.6, Math.PI], [153.5, 31, -Math.PI / 2],
-                             [118, 67.5, 0], [82.5, 31, Math.PI / 2]])
+                             [118, 67.5, Math.PI], [82.5, 31, Math.PI / 2]])
   buildBusStop(sx, sz, rot);
 // lane 0 keeps them on their own side of the road, leaving room to overtake
 addVehicle(makeBus(0x38a06a), parkRoute, 10, 1, 0, 5.2, true);
@@ -151,7 +151,7 @@ addVehicle(makeBus(0x38a06a), parkRoute, 10 + parkRoute.PERIM / 2, 1, 0, 5.2, tr
 
 // The other two festival posters (see quests.js) go up out here, now that
 // these shelters exist — pinPosterAt finds the nearest busShelters entry.
-for (const [px, pz] of [[118, 6.6], [118, 55.4]])
+for (const [px, pz] of [[118, 6.6], [118, 67.5]])
   addPoint('posters', px, pz, 2.2, 'Press E to pin up a festival poster', 'Poster pinned', null)
     .reveal = pinPosterAt(px, pz);
 

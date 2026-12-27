@@ -759,7 +759,7 @@ const mpQuests = [
 
   // ---- the next twenty range further afield and demand tighter teamwork ----
   { t: 'gather', x: 100, z: 0, r: 4, title: 'Avenue Meet', desc: 'Everyone regroups out on the new avenue before pressing on to the park.' },
-  { t: 'sync2', a: [68, 30], b: [104, -10], la: 'avenue north corner', lb: 'avenue south corner', win: 45, title: 'Avenue Echo', desc: 'Signal from both ends of the avenue within 45 seconds — it is a fair run between them.' },
+  { t: 'sync2', a: [82, -6], b: [184, -6], la: 'avenue west end', lb: 'avenue east end', win: 45, title: 'Avenue Echo', desc: 'Signal from both ends of the avenue within 45 seconds — it is a fair run between them.' },
   { t: 'collect', item: 'bunting roll', pts: [[70, 10], [90, -6], [110, 14], [128, -8], [144, 10], [158, -6], [176, 14], [96, 20], [120, -18], [150, 22]], title: 'Bunting the Avenue', desc: 'Ten rolls of bunting need stringing the length of the avenue.' },
   { t: 'relay', a: [110, -30.5], b: [166, -30], la: 'the stables', lb: 'the pool hall', title: 'Stable to Pool', desc: 'One player grabs a feed bucket at the stables; a DIFFERENT player must deliver it to the pool hall.' },
   { t: 'gather', x: 180, z: 18, r: 3, title: 'Pitchside Huddle', desc: 'The team huddles on the football pitch before the big kick-off.' },
@@ -767,7 +767,7 @@ const mpQuests = [
   { t: 'collect', item: 'rosette', pts: [[110, -30], [120, -68], [180, 18], [118, 16], [166, -30], [160, -46], [102, 74], [207, -75], [182, 84], [158, 20], [140, 54], [140, -54]], title: 'Rosettes All Round', desc: 'Twelve prize rosettes need collecting from every corner of the sports park.' },
   { t: 'relay', a: [160, -46], b: [207, -75], la: 'the archery field', lb: 'the boathouse', title: 'Field to Boathouse', desc: 'One player recovers a stray arrow at the archery field; a DIFFERENT player must carry it to the boathouse.' },
   { t: 'gather', x: 52, z: 0, r: 5, title: 'Full Village Roll Call', desc: 'Every last one of you gathers back in the market square to be counted.' },
-  { t: 'sync2', a: [-58, 22], b: [186, 18], la: 'the west lane', lb: 'the tennis courts', win: 90, title: 'West to Tennis', desc: 'Signal from the far west lane AND the tennis courts within 90 seconds — nearly the whole width of the map.' },
+  { t: 'sync2', a: [-58, 22], b: [182, 84], la: 'the west lane', lb: 'the tennis courts', win: 90, title: 'West to Tennis', desc: 'Signal from the far west lane AND the tennis courts within 90 seconds — nearly the whole width of the map.' },
   { t: 'collect', item: 'festival flag', pts: [[-40, -20], [40, -20], [-40, 20], [40, 20], [60, 10], [-60, 10], [90, -5], [130, 5], [170, -5], [0, 60], [0, -60], [110, -60], [200, -20], [-30, 60]], title: 'Flags for the Route', desc: 'Fourteen flags need planting the whole way along the parade route, from the village out to the park.' },
   { t: 'relay', a: [10.5, 46], b: [112, -104], la: 'the north flower fields', lb: 'the old racecourse', title: 'North to the Course', desc: 'One player picks a bouquet up north; a DIFFERENT player must carry it all the way to the racecourse.' },
   { t: 'gather', x: 112, z: -104, r: 4, title: 'Racecourse Reunion', desc: 'The team meets far out at the old racecourse, further than anyone has walked together yet.' },

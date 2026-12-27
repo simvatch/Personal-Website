@@ -891,7 +891,7 @@ addPoint('flowers', -8, 62, 2, 'Press E to pick the flower', 'Flower', makeFlowe
   scene.add(cairn);
   addObstacle(96, 15, 0.55, 0.55, 0, 1.3);
 }
-addPoint('view', 88, 15, 3, 'Press E to take in the view', 'View admired', null);
+addPoint('view', 96, 15, 3, 'Press E to take in the view', 'View admired', null);
 
 // ---- Restaurant-district side-quest items ----
 function makeTomatoMesh() {
@@ -1039,7 +1039,7 @@ for (const [px, pz] of [[100, -29], [120, -29], [110, -43.5], [124, -40]])
 for (const [px, pz] of [[96, -88], [120, -70], [144, -88]])
   addPoint('gallops', px, pz, 3.5, 'Press E to check the furlong marker', 'Marker checked', makeFlagProp());
 // corner flags at the football pitch
-for (const [px, pz] of [[155, 20], [205, 20], [155, 52], [205, 52]])
+for (const [px, pz] of [[167, 20], [217, 20], [167, 52], [217, 52]])
   addPoint('pitchmark', px, pz, 2.5, 'Press E to plant the corner flag', 'Corner flag', makeFlagProp());
 // starting blocks in the outside lanes of the athletics track
 for (const [px, pz] of [[118, 20.5], [118, 57.5], [96, 39], [140, 39]])
@@ -1099,7 +1099,7 @@ addPoint('watchfire', HILL.x, HILL.z, 3.2, 'Press E to light the founder\'s watc
 addPoint('homecoming', -46.6, -30, 2.6, 'Press E to look around your old room', null, null,
   q => { toast('Dusty trophies, the old ping-pong table... good to be back.'); setReady(q); }).minY = 5;
 addPoint('lantern', 0, 0, 3.4, 'Press E to haul the old lantern up', 'Lantern', null);
-addPoint('forge', 84, 11, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
+addPoint('forge', 81, 11, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
 addPoint('forge', 78, 14, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
 addPoint('festival', 0, 0, 3.4, 'Press E to hang the festival lantern', null, null,
   q => {

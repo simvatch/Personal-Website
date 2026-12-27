@@ -1400,7 +1400,7 @@ stagePoints('firstlesson', 1, [[118, 23.4], [118, 54.6], [95.4, 39], [140.6, 39]
 // -- 5. wolftracks: tracks, kill site, the groom --
 // (118, -60) used to sit right on the southern cross road (dark tarmac —
 // the prints were nearly invisible against it); moved onto the grass verge.
-stagePoints('wolftracks', 0, [[104, -40], [118, -68], [98, -70], [131, -44]], 2.4,
+stagePoints('wolftracks', 0, [[104, -43.5], [118, -68], [98, -70], [131, -44]], 2.4,
             'Press E to read the tracks', 'Tracks', makeTracksProp);
 // Sits right at the corner of the training field — same prints as the stage 0
 // spots, so it has to stay hidden until then or it reads as one more track you
@@ -1512,7 +1512,7 @@ stagePoints('lakerun', 1, [[POOL_WATER.x0 - 2.6, POOL.z], [POOL_WATER.x1 + 2.6, 
             'Press E to touch the end wall', 'Wall touched', null);
 
 // -- 16. steadyhand: arrows, the round, the quiver back --
-stagePoints('steadyhand', 0, [[170, -55], [182, -43], [190, -56], [176, -60]], 2.2,
+stagePoints('steadyhand', 0, [[170, -55], [182, -43], [190, -56], [176, -57]], 2.2,
             'Press E to pick up the arrow', 'Arrow', makeArrowBundle);
 stagePoint('steadyhand', 2, spN.archer.group.position.x + 1.2, spN.archer.group.position.z + 1.2, 2.6,
            'Press E to hand the quiver back', null, null,
