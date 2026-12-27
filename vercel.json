@@ -1,14 +1,14 @@
 {
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/:path((?!keep-progress-frame\\.html$).*)",
       "has": [
         {
           "type": "host",
           "value": "www.simonavatcheva.com"
         }
       ],
-      "destination": "https://simonavatcheva.com/:path*",
+      "destination": "https://simonavatcheva.com/:path",
       "permanent": true
     }
   ],

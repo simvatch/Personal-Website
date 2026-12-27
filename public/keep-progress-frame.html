@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="robots" content="noindex" />
+    <title>Progress</title>
+    <script>
+      if (location.hostname === 'www.simonavatcheva.com' && parent !== window) {
+        var items = {}
+        Object.keys(localStorage).forEach(function (key) {
+          items[key] = localStorage.getItem(key)
+        })
+        parent.postMessage({ type: 'www-progress', items: items }, location.protocol + '//simonavatcheva.com')
+      }
+    </script>
+  </head>
+  <body></body>
+</html>
