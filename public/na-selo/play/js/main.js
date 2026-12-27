@@ -5,6 +5,8 @@
 // Pick the village up where it was left: single-player quest progress is saved
 // to this browser, so a refresh no longer starts the story again.
 spRestore();
+spReady = true;
+buildHorseSolids();
 gfxStart();
 
 // ---------- Main loop ----------

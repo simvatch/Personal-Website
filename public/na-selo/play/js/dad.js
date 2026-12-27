@@ -1213,9 +1213,20 @@ function makeDuffelProp(colour) {
 // groceries are carried in `hands`.
 const duffelHand = makeDuffelProp(0x6a5a3c);
 duffelHand.rotation.z = Math.PI / 2;
-duffelHand.scale.setScalar(0.22);
+duffelHand.scale.setScalar(0.28);
 handItem(duffelHand, -0.28, -0.38, -0.85, -0.3);
 hands.duffel = duffelHand;
+// Dad's spiked shoes, carried from the bungalow until the lesson is handed in
+const spikesHand = makeSpikeShoeProp(0xd94848);
+spikesHand.scale.setScalar(0.45);
+handItem(spikesHand, -0.34, -0.34, -0.72, -0.08);
+spikesHand.rotation.x = 0.45;
+hands.spikes = spikesHand;
+function updateSpikesHand() {
+  const q = questById('firstlesson');
+  const taken = q.state === 'ready' || (q.state === 'active' && q.stage >= 1);
+  spikesHand.visible = taken && !COMP.on;       // on your feet during an event
+}
 // A bouquet just for the family table, built the same way as the side quest's
 // but kept as its own prop: sharing `hands.flowers` with "A Fresh Bouquet"
 // meant finishing this quest could leave you holding flowers forever if that
@@ -1604,6 +1615,7 @@ function dadInteract(cand, grounded) {
 }
 
 function updateDad(dt) {
+  updateSpikesHand();
   updateWolves(dt);
   if (LOCK.open) { LOCK.t += dt; drawLock(); }
   // belt and braces: an old save from before this point stopped resetting

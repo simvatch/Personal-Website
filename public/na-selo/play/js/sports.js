@@ -1138,7 +1138,8 @@ function mountHorse(h) {
 function groundHorse(h) {
   h.y = 0; h.vy = 0; h.onGround = true; h.speed = 0;
   const standable = (x, z) => inPaddock(x, z) && !inLake(x, z) && !inPoolWater(x, z) &&
-                              !spotBlocked(x, z);   // its own box is out of the list while ridden
+                              !spotBlocked(x, z) &&   // its own box is out of the list while ridden
+                              !solidsNear(h, x, z).some(s => horseTouches(s, x, z, h.yaw));
   if (standable(h.x, h.z)) return;
   // first try backing straight up, the way it came in
   for (let d = 1.5; d <= 7; d += 0.5) {
@@ -1159,8 +1160,8 @@ function dismountHorse() {
   const h = horse;
   groundHorse(h);                   // on the ground and out of the fence first
   syncHorse(h);                     // so its collision box matches where it ended up
+  const [ex, ez] = exitSpot(h.x, h.z, h.yaw);   // before its box is back, or that reads as a wall
   obstacles.push(h.obstacle);       // solid again now nobody is on it
-  const [ex, ez] = exitSpot(h.x, h.z, h.yaw);
   pos.set(ex, PLAYER.height, ez);
   vel.y = 0;
   horse = null;
@@ -1178,6 +1179,129 @@ const PADDOCK = { x0: 86, x1: 208, z0: -114, z1: 140 };
 function inPaddock(x, z) {
   return x > PADDOCK.x0 && x < PADDOCK.x1 && z > PADDOCK.z0 && z < PADDOCK.z1;
 }
+// Would this move push the horse, nose to tail, into a villager? Moves that
+// open the gap are always allowed, so it can never get stuck against one.
+const HORSE_BODY = { back: -0.75, front: 1.75, r: 0.75 };
+function horseGap(n, x, z, yaw) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const dx = n.group.position.x - x, dz = n.group.position.z - z;
+  const along = Math.max(HORSE_BODY.back, Math.min(HORSE_BODY.front, dx * fx + dz * fz));
+  return Math.hypot(dx - fx * along, dz - fz * along);
+}
+function horseHitsNPC(h, x, z, yaw) {
+  for (const n of npcs) {
+    if (n.raceHidden) continue;                 // cleared off the course for a fixture
+    const gap = horseGap(n, x, z, yaw);
+    if (gap < HORSE_BODY.r && gap < horseGap(n, h.x, h.z, h.yaw)) return true;
+  }
+  return false;
+}
+// Scenery with no collision box of its own (signposts, stall posts, boulders,
+// the quay) that is still too solid for a horse to walk through.
+const horseSolids = [];
+function buildHorseSolids() {
+  scene.updateMatrixWorld(true);
+  const moving = new Set([camera, ball.mesh, golf.mesh, boat.mesh]);
+  for (const list of [npcs, vehicles, horses, worldCars, wolves])
+    for (const m of list) moving.add(m.group || m.mesh);
+  const props = new Set(points.map(p => p.mesh).filter(Boolean));
+  const add = (b, mesh, prop) => {
+    const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+    if (!inPaddock(cx, cz) || b.max.y < 0.35 || b.min.y > 2.5 || b.max.x - b.min.x > 60) return;
+    if (inRaceInfield(cx, cz) && !prop) return;                  // the running rail has its own test
+    const o = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z,
+                minY: b.min.y, maxY: b.max.y, mesh, prop };
+    if (obstacles.some(k => k.maxY > 0.2 && boxGap(k, o) < 0.15)) return;   // already solid
+    horseSolids.push(o);
+  };
+  const walk = (o, prop) => {
+    if (moving.has(o)) return;
+    prop = prop || props.has(o);
+    if (o.isInstancedMesh) {
+      o.geometry.computeBoundingBox();
+      const m = new THREE.Matrix4();
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        add(o.geometry.boundingBox.clone().applyMatrix4(m).applyMatrix4(o.matrixWorld), o, prop);
+      }
+    } else if (o.isMesh && o.geometry.type !== 'PlaneGeometry') {
+      o.geometry.computeBoundingBox();
+      add(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld), o, prop);
+    }
+    for (const c of o.children) walk(c, prop);
+  };
+  walk(scene, false);
+}
+function boxGap(a, b) {
+  return Math.max(a.minX - b.maxX, b.minX - a.maxX, a.minZ - b.maxZ, b.minZ - a.maxZ);
+}
+function stillThere(mesh) {
+  let o = mesh;
+  for (; o !== scene; o = o.parent) if (!o || !o.visible) return false;
+  return true;
+}
+// Everything near (x, z) that a horse at this height cannot pass through
+const HORSE_SIDE = 0.5, HORSE_TOP = 2.6;
+function solidsNear(h, x, z) {
+  const near = [], racing = !!(COMP.on && COMP.on.ev.mode === 'horse');
+  const own = new Set(), cars = new Set(worldCars.map(c => c.obstacle));
+  own.add(h.obstacle);
+  if (racing) for (const o of horses) if (o.remote) own.add(o.obstacle);   // rivals never box you in
+  const consider = o => {
+    if (o.minX > x + 4 || o.maxX < x - 4 || o.minZ > z + 4 || o.maxZ < z - 4) return;
+    if (o.maxY <= 0.01 || o.minY >= HORSE_TOP || own.has(o)) return;
+    const low = o.maxY <= 1.35 && !cars.has(o);     // low enough to jump
+    if (low && h.y > 0.9) return;
+    near.push({ o, low });
+  };
+  for (const o of obstacles) consider(o);
+  for (const o of horseSolids) if (!(o.prop && COMP.on)) if (stillThere(o.mesh)) consider(o);
+  for (const v of vehicles) {
+    if (v.hidden || Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) > 8) continue;
+    near.push({ o: { minX: v.isBus ? -2.6 : -1.1, maxX: v.isBus ? 2.6 : 1.1,
+                     minZ: v.isBus ? -0.9 : -0.55, maxZ: v.isBus ? 0.9 : 0.55 }, v });
+  }
+  return near;
+}
+function solidGap(s, px, pz) {
+  if (s.v) {                                        // into the vehicle's own axes
+    const dx = px - s.v.mesh.position.x, dz = pz - s.v.mesh.position.z;
+    const c = Math.cos(s.v.yaw), n = Math.sin(s.v.yaw);
+    px = dx * c - dz * n; pz = dx * n + dz * c;
+  }
+  const o = s.o;
+  return Math.hypot(px - Math.max(o.minX, Math.min(px, o.maxX)), pz - Math.max(o.minZ, Math.min(pz, o.maxZ)));
+}
+function horseTouches(s, x, z, yaw) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  for (let d = HORSE_BODY.back; d <= HORSE_BODY.front; d += 0.25)
+    if (solidGap(s, x + fx * d, z + fz * d) < HORSE_SIDE) return true;
+  return false;
+}
+// Would this move put any part of the horse into something solid? If it is
+// already touching (a landing, a car pulling up) it may still move clear.
+function horseHitsSolid(h, near, x, z, yaw) {
+  for (const s of near) {
+    if (!horseTouches(s, x, z, yaw)) continue;
+    if (!horseTouches(s, h.x, h.z, h.yaw)) return true;
+    if (!s.low && solidGap(s, x, z) < solidGap(s, h.x, h.z) - 1e-6) return true;
+  }
+  return false;
+}
+// How far the horse reaches over the running rail (0 = clear of it)
+function overRail(x, z, yaw) {
+  const rx = HTRACK.rx - HTRACK.w / 2 - 0.6 + HORSE_SIDE, rz = HTRACK.rz - HTRACK.w / 2 - 0.6 + HORSE_SIDE;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  let over = 0;
+  for (let d = HORSE_BODY.back; d <= HORSE_BODY.front; d += 0.25)
+    over = Math.max(over, 1 - Math.hypot((x + fx * d - HTRACK.x) / rx, (z + fz * d - HTRACK.z) / rz));
+  return over;
+}
+function horseCanBe(h, near, x, z, yaw) {
+  if (horseHitsNPC(h, x, z, yaw) || horseHitsSolid(h, near, x, z, yaw)) return false;
+  const over = overRail(x, z, yaw);
+  return over === 0 || over < overRail(h.x, h.z, h.yaw);
+}
 function updateHorse(dt) {
   const h = horse;
   if (typeof competitionCountdown === 'function' && competitionCountdown()) {
@@ -1186,6 +1310,7 @@ function updateHorse(dt) {
     pos.set(h.x, 2.55 + (h.y || 0), h.z);
     return;
   }
+  const near = solidsNear(h, h.x, h.z);
   const throttle = moveForward();
   const steer = moveSide();
   if (throttle) h.speed += throttle * 9 * dt;
@@ -1193,27 +1318,39 @@ function updateHorse(dt) {
   h.speed = Math.max(-4, Math.min(12, h.speed));
   if (steer && Math.abs(h.speed) > 0.1) {
     const dy = -steer * 2.2 * Math.min(1, Math.abs(h.speed) / 4) * dt;
-    h.yaw += dy;
-    yaw += dy;
+    if (horseCanBe(h, near, h.x, h.z, h.yaw + dy)) {   // the head swings wide on a turn
+      h.yaw += dy;
+      yaw += dy;
+    }
   }
   // Space takes off over the training jumps; the horse clears about 1.5m
   if (keys['Space'] && h.onGround) { h.vy = 7.2; h.onGround = false; }
   h.vy = (h.vy || 0) - 18 * dt;
   h.y = Math.max(0, (h.y || 0) + h.vy * dt);
   if (h.y <= 0) { h.y = 0; h.vy = 0; h.onGround = true; }
+  // Meeting something at a shallow angle turns the horse along it, rather than
+  // jamming its nose there
+  const step = h.speed * dt;
+  const ahead = (a, d) => horseCanBe(h, near, h.x + Math.sin(h.yaw + a) * d, h.z + Math.cos(h.yaw + a) * d, h.yaw + a);
+  if (step > 0 && !ahead(0, step)) {
+    for (let a = 0.05; a <= 0.6; a += 0.05) {
+      const side = ahead(a, 1) ? 1 : ahead(-a, 1) ? -1 : 0;   // a clear metre that way, or it is head-on
+      if (!side) continue;
+      const turn = side * Math.min(a, 3 * dt);
+      if (horseCanBe(h, near, h.x, h.z, h.yaw + turn)) { h.yaw += turn; yaw += turn; }
+      break;
+    }
+  }
   const nx = h.x + Math.sin(h.yaw) * h.speed * dt;
   const nz = h.z + Math.cos(h.yaw) * h.speed * dt;
   // a horse goes anywhere on open ground, but not through walls or into water
   // Move along each axis in turn, so meeting a fence at an angle slides you
-  // along it instead of stopping you dead. And if the horse has somehow ended
-  // up inside something, let it move freely until it is out again — otherwise
-  // every direction reads as blocked and it is stuck there for good.
-  const wedged = spotBlocked(h.x, h.z);
+  // along it instead of stopping you dead.
   const canStand = (tx, tz) => {
     if (!inPaddock(tx, tz)) return false;
     if (inLake(tx, tz) || inPoolWater(tx, tz)) return false;
     if (inRaceInfield(tx, tz)) return false;      // the running rail keeps you on the turf
-    return wedged || h.y > 0.9 || !spotBlocked(tx, tz);  // airborne clears the jumps
+    return horseCanBe(h, near, tx, tz, h.yaw);    // airborne clears the jumps, not walls or people
   };
   if (!inPaddock(nx, nz) && !h.warned) {
     toast('The horse will not leave the sports park.');

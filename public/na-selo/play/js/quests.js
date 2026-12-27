@@ -2179,6 +2179,7 @@ function updateNPCs(dt, t) {
 // puzzle sub-progress, and the few world objects a finished quest leaves behind.
 const SP_KEY = 'villagewalk_sp';
 let spLoading = false;   // silences toasts/renders while a save is being replayed
+let spReady = false;     // no saving until the old save is loaded, or a quick refresh wipes it
 
 // Where you were last, so a refresh drops you back there instead of on your
 // porch. On-foot frames always count; driving, riding a horse and riding the
@@ -2189,7 +2190,7 @@ let lastFoot = null;
 function spNote(x, y, z, yaw) { lastFoot = { x, y, z, yaw }; }
 
 function spSave() {
-  if (spLoading) return;
+  if (spLoading || !spReady) return;
   try {
     localStorage.setItem(SP_KEY, JSON.stringify({
       v: 1,
