@@ -549,6 +549,7 @@ const POOL = { x: 180, z: -30, hw: 16, hd: 11, depth: 1.7, surface: -0.35 };
   g.position.set(POOL.x, 0, POOL.z);
   scene.add(g);
   const T = houseTransform(POOL.x, POOL.z, 0);
+  addNoHorses(POOL.x, POOL.z, POOL.hw + t / 2, POOL.hd + t / 2);
   T.addBox(0, -POOL.hd, POOL.hw, t / 2);
   T.addBox(0, POOL.hd, POOL.hw, t / 2);
   T.addBox(POOL.hw, 0, t / 2, POOL.hd);
@@ -1121,7 +1122,37 @@ let horse = null;      // the horse being ridden
 let swimming = false;
 let rowing = false;
 
+// Horses are only for riding in your own time, or in the derby
+function ridingAllowed() {
+  return !mg && (!COMP.on || COMP.on.ev.mode === 'horse');
+}
+function sendToStall(h) {
+  const i = horses.indexOf(h);
+  h.x = STABLE.x - 12 + (i + 0.5) * 2.4; h.z = STABLE.z + 1.2; h.yaw = 0;
+  h.y = 0; h.vy = 0; h.speed = 0;
+  syncHorse(h);
+}
+// A loose horse never stands on a course that is in use: it goes to its stall.
+// Every device checks this, so it holds whoever is looking after the horses.
+function clearHorsesOff() {
+  const areas = [];
+  if (COMP.on) areas.push(eventBounds(COMP.on.ev));
+  for (const key of liveVenues()) {
+    const f = ROPED[key];
+    if (f) areas.push({ x0: f.cx - f.rx, x1: f.cx + f.rx, z0: f.cz - f.rz, z1: f.cz + f.rz });
+    else if (key === 'golf') areas.push(VENUE_BOUNDS.Golf);
+  }
+  if (!areas.length && !mg) return;
+  for (const h of horses) {
+    if (h === horse || h.remote) continue;
+    const reach = 2.5;                              // no nose or tail over the line either
+    if (mg ? h.z !== STABLE.z + 1.2
+           : areas.some(b => b && h.x > b.x0 - reach && h.x < b.x1 + reach && h.z > b.z0 - reach && h.z < b.z1 + reach))
+      sendToStall(h);
+  }
+}
 function mountHorse(h) {
+  if (!ridingAllowed()) return;
   horse = h;
   h.speed = 0;
   // its own box would block every step it takes, so park it while it is ridden
@@ -1211,7 +1242,10 @@ function buildHorseSolids() {
     if (inRaceInfield(cx, cz) && !prop) return;                  // the running rail has its own test
     const o = { minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z,
                 minY: b.min.y, maxY: b.max.y, mesh, prop };
-    if (obstacles.some(k => k.maxY > 0.2 && boxGap(k, o) < 0.15)) return;   // already solid
+    const leaves = mesh.geometry.type === 'IcosahedronGeometry' && b.min.y > 1;
+    const covers = k => leaves ? boxGap(k, o) < 0.15         // a horse may stand under a tree
+      : o.minX > k.minX - 0.2 && o.maxX < k.maxX + 0.2 && o.minZ > k.minZ - 0.2 && o.maxZ < k.maxZ + 0.2;
+    if (obstacles.some(k => k.maxY > 0.2 && covers(k))) return;   // already solid
     horseSolids.push(o);
   };
   const walk = (o, prop) => {
@@ -1231,6 +1265,10 @@ function buildHorseSolids() {
     for (const c of o.children) walk(c, prop);
   };
   walk(scene, false);
+  // any horse left indoors by an older save goes back to its stall
+  for (const h of horses)
+    if (noHorses.some(o => h.x > o.minX - 0.5 && h.x < o.maxX + 0.5 && h.z > o.minZ - 0.5 && h.z < o.maxZ + 0.5))
+      sendToStall(h);
 }
 function boxGap(a, b) {
   return Math.max(a.minX - b.maxX, b.minX - a.maxX, a.minZ - b.maxZ, b.minZ - a.maxZ);
@@ -1255,6 +1293,7 @@ function solidsNear(h, x, z) {
     near.push({ o, low });
   };
   for (const o of obstacles) consider(o);
+  for (const o of noHorses) consider(o);
   for (const o of horseSolids) if (!(o.prop && COMP.on)) if (stillThere(o.mesh)) consider(o);
   for (const v of vehicles) {
     if (v.hidden || Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) > 8) continue;
@@ -1456,7 +1495,7 @@ function sportsInteract(cand, grounded) {
   }
   if (swimming) { cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
   if (!grounded) return;
-  for (const h of horses)
+  if (ridingAllowed()) for (const h of horses)
     if (Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
       cand(h.x, h.z, 2.6, `Press E to ride the ${h.name.toLowerCase()} horse`, () => mountHorse(h));
   if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, 'Press E to take the rowing boat', boardBoat);
@@ -1543,6 +1582,7 @@ function updateSports(dt) {
     ball.vx = ball.vz = 0;
     ball.mesh.position.set(ball.x, ball.r, ball.z);
   } else updateBall(dt);
+  clearHorsesOff();
   updateGolf(dt);   // everyone rolls their own golf ball
   updateArrows(dt);
   swingTick(dt);

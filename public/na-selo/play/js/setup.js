@@ -70,6 +70,11 @@ const mat = {
 // Platforms: walkable tops (stairs, second floor).
 const obstacles = [];
 const platforms = [];
+// Whole footprints of buildings people can walk into but horses cannot
+const noHorses = [];
+function addNoHorses(cx, cz, halfX, halfZ) {
+  noHorses.push({ minX: cx - halfX, maxX: cx + halfX, minZ: cz - halfZ, maxZ: cz + halfZ, minY: 0, maxY: 1e9 });
+}
 function addObstacle(cx, cz, halfX, halfZ, minY = 0, maxY = 1e9) {
   const o = { minX: cx - halfX, maxX: cx + halfX, minZ: cz - halfZ, maxZ: cz + halfZ, minY, maxY };
   obstacles.push(o);

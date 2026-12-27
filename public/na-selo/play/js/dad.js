@@ -24,6 +24,8 @@ let dadDoor = null, DOOR_GAP = null, doorBlock = null;
 
   const t = 0.18, h = 2.9, doorW = 1.4, doorH = 2.2;
   const ix = w / 2 - t, iz = d / 2 - t, fz = d / 2 - t / 2;
+  addNoHorses(x, z, w / 2, d / 2);
+  addNoHorses(x, z + fz + 1.25, 2.65, 1.3);     // the veranda
   const segW = (w - 2 * t - doorW) / 2;
 
   const wall = (wid, hei, dep, lx, ly, lz, collide = true, m = dadRed) => {

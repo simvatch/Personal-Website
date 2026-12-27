@@ -349,6 +349,8 @@ function buildHouse(x, z, rotY, w, d, h, wallMat, roofMat, variant, signText) {
 
   const t = 0.15, doorW = 1.3, doorH = 2.15;
   const ix = w / 2 - t, iz = d / 2 - t; // interior half-extents
+  const side = Math.round(Math.sin(rotY)) !== 0;
+  addNoHorses(x, z, (side ? d : w) / 2, (side ? w : d) / 2);
 
   function wallBox(wid, hei, dep, lx, ly, lz, collide = true) {
     const m = fbox(g, wid, hei, dep, wallMat, lx, ly, lz);
