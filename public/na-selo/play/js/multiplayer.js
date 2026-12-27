@@ -72,15 +72,17 @@ function groupStartIdx() {
 // finishing quest number n credits it against everyone who was in the lobby for it
 function recordTeamProgress(n) {
   let changed = false;
+  const room = lobbyRecords().map(r => r.uid);
   for (const rp of remotePlayers.values()) {
     const u = uidOf(rp);
     if (!u) continue;
     if ((myPairs[u] || 0) < n) { myPairs[u] = n; changed = true; }
-    // every peer in the room applies this same completion, so their own tally
-    // with us also becomes n — update our cached copy now rather than waiting
-    // on their next 'hi' handshake, or the group start index never advances.
+    // every peer in the room applies this same completion, so their tallies with
+    // us and with each other also become n — update our cached copies now rather
+    // than waiting on their next 'hi' handshake, or the group start index never
+    // advances.
     if (!rp.pairs) rp.pairs = {};
-    if ((rp.pairs[myAp.uid] || 0) < n) rp.pairs[myAp.uid] = n;
+    for (const o of room) if (o !== u && (rp.pairs[o] || 0) < n) rp.pairs[o] = n;
   }
   if (changed) localStorage.setItem(TEAM_KEY, JSON.stringify(myPairs));
 }
@@ -208,6 +210,32 @@ function applyCarsSnapshot(cars, skip) {
   });
 }
 
+// Joining while at the wheel: keep the car if it is free there, or step out of it
+function applyJoinCars(cars) {
+  const i = playerCar ? worldCars.indexOf(playerCar) : -1, theirs = cars && cars[i];
+  applyCarsSnapshot(cars, c => c === playerCar);
+  if (!theirs) return;
+  const c = playerCar;
+  if (theirs.drv && theirs.drv !== myId()) {
+    c.driver = theirs.drv;
+    placeCar(c, theirs);
+    loseCar(c);
+    return;
+  }
+  c.driver = myId();
+  placeCar(c, { x: c.x, z: c.z, yaw: c.yaw, cols: theirs.cols });
+  netSend({ t: 'carTake', i });
+}
+// Put me back on my feet when somebody else has my car
+function loseCar(c) {
+  driving = false;
+  playerCar = null;
+  [pos.x, pos.z] = exitSpot(c.x, c.z, c.yaw);
+  pos.y = PLAYER.height;
+  vel.y = 0;
+  toast('Someone else got there first!');
+}
+
 function claimCar(i) {
   const c = worldCars[i];
   if (c.driver && c.driver !== myId()) { toast('Someone is already driving that!'); return; }
@@ -291,7 +319,7 @@ function hostFreeHorse(h, i) {
   hostBroadcast(horseMsg(i));
 }
 
-function myId() { return net.mode === 'host' ? 'host' : (net.peer ? net.peer.id : 'me'); }
+function myId() { return net.mode === 'host' ? 'host' : net.mode && net.peer ? net.peer.id : 'me'; }   // still 'me' while connecting
 function playerCount() { return 1 + remotePlayers.size; }
 function nameOf(pid) {
   if (pid === GONE) return HAND.goneName;
@@ -458,40 +486,72 @@ function makeAvatar(ap) {
 // The local copies live on the camera (only I see those), so remote players get a
 // clone of the same mesh parented to their avatar's right hand instead.
 function heldKeys() {
-  return Object.keys(hands).filter(k => hands[k].visible && hands[k].parent.visible);
+  const held = Object.keys(hands).filter(k => hands[k].visible && hands[k].parent.visible)
+    .flatMap(k => [k, ...(spares[k] || []).map(() => k)]);   // two loaves, two entries
+  // what I am swinging or shooting with is in my right hand, ahead of any errands
+  return held.sort((a, b) => SPORT_KIT.includes(hands[b]) - SPORT_KIT.includes(hands[a]));
 }
 function heldWater() { return bucket.visible && bucket.userData.water.visible ? 1 : 0; }
 
-// side 1 is the right hand, side 0 the left, for anyone carrying two things
-function setRemoteHeld(rp, key, water, side = 1) {
-  const tag = key ? key + (key === 'bucket' && water ? '+w' : '') : null;
-  if (rp.heldTag[side] === tag) return;
-  rp.heldTag[side] = tag;
-  if (rp.held[side]) { rp.av.arms[side].remove(rp.held[side]); rp.held[side] = null; }
-  if (!key || !hands[key]) return;
-  const item = hands[key].clone(true);
-  const hold = item.userData.remote;
-  item.position.set(0, -0.72, 0.12); // just past the hand, in front of the avatar
-  item.rotation.set(0, 0, 0);
-  if (hold) {
-    item.scale.setScalar(hold.s);
-    item.position.set(...hold.p);
-    item.rotation.set(...hold.r);
+// One thing to a hand is held as usual; more are shared out and piled up in each
+function setRemoteHeld(rp, load, water) {
+  const tag = load.join() + (water ? '+w' : '');
+  if (rp.heldTag === tag) return;
+  rp.heldTag = tag;
+  for (const item of rp.held) item.removeFromParent();
+  rp.held = [];
+  const known = load.filter(k => hands[k]);
+  // a club or a bow needs the right hand to itself
+  const kit = known.length && SPORT_KIT.includes(hands[known[0]]);
+  const right = known.filter((k, i) => kit ? i === 0 : i % 2 === 0);
+  const left = known.filter((k, i) => kit ? i > 0 : i % 2 === 1);
+  fillHand(rp, rp.av.arms[1], right, water);
+  fillHand(rp, rp.av.arms[0], left, water);
+}
+function fillHand(rp, arm, keys, water) {
+  const items = keys.map(key => {
+    const item = hands[key].clone(true), hold = item.userData.remote;
+    if (hold) item.scale.setScalar(hold.s);
+    item.position.set(...(hold ? hold.p : [0, -0.72, 0.12]));    // just past the hand, in front of the avatar
+    item.rotation.set(...(hold ? hold.r : [0, 0, 0]));
+    item.visible = true;
+    if (key === 'bucket') {
+      const w = item.getObjectByName('water');
+      if (w) w.visible = !!water;
+    }
+    return item;
+  });
+  if (items.length > 1) pileUp(items);
+  for (const item of items) { arm.add(item); rp.held.push(item); } // parented to the arm, so it swings along with the walk cycle
+}
+// Stacked from the palm up, in front of the arm, and never above the shoulder
+const PILE = { base: -0.7, tall: 0.75, wide: 0.3, z: 0.27 };
+function pileUp(items) {
+  const box = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
+  const measure = item => { item.position.set(0, 0, 0); item.updateMatrixWorld(true); box.setFromObject(item); box.getSize(size); };
+  let total = 0;
+  for (const item of items) {
+    measure(item);
+    const fit = Math.min(1, PILE.wide / Math.max(size.x, size.y, size.z));
+    item.scale.multiplyScalar(fit);
+    total += size.y * fit;
   }
-  item.visible = true;
-  if (key === 'bucket') {
-    const w = item.getObjectByName('water');
-    if (w) w.visible = !!water;
+  const squeeze = Math.min(1, PILE.tall / total);
+  let y = PILE.base;
+  for (const item of items) {
+    item.scale.multiplyScalar(squeeze);
+    measure(item);
+    box.getCenter(mid);
+    item.position.set(-mid.x, y - box.min.y, PILE.z - mid.z);
+    y += size.y;
   }
-  rp.av.arms[side].add(item); // parented to the arm, so it swings along with the walk cycle
-  rp.held[side] = item;
 }
 
 function addRemote(id, ap, pose) {
   removeRemote(id);
   const av = makeAvatar(ap);
   scene.add(av.group);
-  const rp = { id, name: ap.name, ap, av, walk: 0, held: [null, null], heldTag: [null, null],
+  const rp = { id, name: ap.name, ap, av, walk: 0, held: [], heldTag: '',
                cur: { x: -46, y: PLAYER.height, z: -22, yaw: 0 }, tgt: pose || null };
   if (pose) Object.assign(rp.cur, pose);
   rp.ballMesh = golfBallMesh(typeof ap.ball === 'number' ? ap.ball : GOLF_BALL_COLOURS[0]);
@@ -527,7 +587,7 @@ function setRemoteAp(id, ap) {
   if (!same) {                         // a new ball alone needs no new body
     scene.remove(rp.av.group);
     rp.av = makeAvatar(ap);
-    rp.held = [null, null]; rp.heldTag = [null, null]; // new arms — the next pose re-attaches the item
+    rp.held = []; rp.heldTag = ''; // new arms — the next pose re-attaches the item
     scene.add(rp.av.group);
   }
   if (rp.ballMesh && typeof ap.ball === 'number') rp.ballMesh.material.color.setHex(ap.ball);
@@ -785,7 +845,7 @@ function clientOnData(d) {
       for (const p of d.players) addRemote(p.id, p.ap, p.pose);
       applyMpSnapshot(d.mp);
       keepOwnWorld();
-      applyCarsSnapshot(d.cars); // cars sit where the host says they are
+      applyJoinCars(d.cars); // cars sit where the host says they are
       applyHorsesSnapshot(d.horses);
       setCrew(d.crew || []);
       if (rowing) joinCrew();
@@ -808,13 +868,7 @@ function clientOnData(d) {
         c.x = d.x; c.z = d.z; c.yaw = d.yaw;
         syncCar(c);
       }
-      if (wasMine && d.drv && d.drv !== myId()) { // lost the race for this car
-        driving = false;
-        playerCar = null;
-        pos.set(c.x + Math.cos(c.yaw) * 1.7, PLAYER.height, c.z - Math.sin(c.yaw) * 1.7);
-        vel.y = 0;
-        toast('Someone else got there first!');
-      }
+      if (wasMine && d.drv && d.drv !== myId()) loseCar(c); // lost the race for this car
       break;
     }
     case 'carPaint': {
@@ -2180,8 +2234,7 @@ function mpUpdate(dt) {
     rp.av.legs[1].rotation.x = -swing;
     rp.av.arms[0].rotation.x = -swing * 0.7;
     rp.av.arms[1].rotation.x = swing * 0.7;
-    setRemoteHeld(rp, t.h || null, t.hw);
-    setRemoteHeld(rp, t.h2 || null, 0, 0);
+    setRemoteHeld(rp, t.h ? [t.h, ...(t.h2 || [])] : [], t.hw);
     // the stroke or the draw itself, not just the club or the bow sat in hand
     if (t.h === 'club' && t.sw !== undefined) aiSwingPose(rp, t.sw);
     else if (t.h === 'bow' && t.dr !== undefined) {
@@ -2296,9 +2349,9 @@ function mpUpdate(dt) {
     poseT = 0.1;
     const msg = { t: 'pose', ...snapPose(), b: myActivity(),
                   m: driving ? 1 : riding ? 2 : horse ? 3 : rowing ? 4 : swimming ? 5 : 0 };
-    const [held, held2] = heldKeys();
-    if (held2) msg.h2 = held2;
-    if (held) { msg.h = held; if (held === 'bucket') msg.hw = heldWater(); }
+    const [held, ...more] = heldKeys();
+    if (held) { msg.h = held; msg.hw = heldWater(); }
+    if (more.length) msg.h2 = more;
     // how far into the stroke or the draw I am, so it plays out for anyone
     // watching rather than just jumping the ball or the arrow
     if (typeof swingT !== 'undefined' && swingT > 0) msg.sw = +(1 - swingT / SWING_TIME).toFixed(2);

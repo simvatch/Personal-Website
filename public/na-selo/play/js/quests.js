@@ -676,7 +676,7 @@ const quests = [
   { id: 'racket', giver: spN.tennis, turnin: spN.groundsman, startReady: true, title: 'A Racket for the Groundsman',
     desc: 'The tennis coach restrung a racket for the groundsman. Run it over to the football pitch.',
     statusReady: 'Take the racket to the groundsman by the pitch.',
-    hand: 'racket', handOn: 'active', turninLabel: 'Press E to hand over the racket',
+    hand: 'spareRacket', handOn: 'active', turninLabel: 'Press E to hand over the racket',
     bubbleReady: 'He is over by the pitch. (E)', bubbleDone: 'Much obliged!' },
   { id: 'refresh', giver: spN.cafe, turnin: spN.coach, startReady: true, title: 'Refreshments Round',
     desc: 'The park café has a tray ready for the swimming coach, who has not eaten since dawn.',
@@ -1103,7 +1103,7 @@ addPoint('forge', 81, 11, 2, 'Press E to collect the ore', 'Iron ore', makeRockM
 addPoint('forge', 78, 14, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
 addPoint('festival', 0, 0, 3.4, 'Press E to hang the festival lantern', null, null,
   q => {
-    hands.lantern.visible = false;
+    putDown('lantern', q.id);
     wellLantern.visible = true;
     toast('The founder\'s lantern glows over the well once more');
     setReady(q);
@@ -1792,7 +1792,41 @@ const hands = { bucket, bread: breadHand, letter: letterHand, boat: boatHand,
                 basket: basketHand, mug: mugHand, cake: cakeHand,
                 scroll: scrollHand, lantern: lanternHand, tray: trayHand,
                 racket: racketHand, javelin: javelinHand, flowers: flowersHand,
-                sushi: sushiHand };
+                sushi: sushiHand,
+                // the groundsman's, not the one a tennis match gives and takes away
+                spareRacket: handItem(makeRacketMesh(), 0.26, -0.44, -0.7, -0.4) };
+
+// ---- Carrying any number of things ----
+// Each item belongs to the quest that gave it, so handing one loaf over never
+// takes another quest's loaf with it. Repeats are clones of the first.
+const carriedFor = {};   // item -> the quests it is being carried for
+const spares = {};       // item -> the clones shown beside the first
+const SPARE_GAP = { letter: 0.12 };   // clear of a second loaf as well
+function carry(key, questId) {
+  (carriedFor[key] = carriedFor[key] || new Set()).add(questId);
+  showCarried(key);
+}
+function putDown(key, questId) {
+  if (carriedFor[key] && carriedFor[key].delete(questId)) showCarried(key);
+}
+function showCarried(key) {
+  const n = carriedFor[key].size, list = spares[key] = spares[key] || [];
+  hands[key].visible = n > 0;
+  while (list.length > Math.max(0, n - 1)) list.pop().removeFromParent();
+  while (list.length < n - 1) {
+    const spare = hands[key].clone(true);
+    spare.visible = true;
+    spare.position.set(0, 0, 0);
+    spare.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(spare).getSize(new THREE.Vector3());
+    // clear of the first, towards the middle of the view
+    const step = (size.x + (SPARE_GAP[key] || 0.03)) * (hands[key].position.x > 0 ? -1 : 1);
+    spare.position.copy(hands[key].position);
+    spare.position.x += step * (list.length + 1);
+    list.push(spare);
+    hands[key].parent.add(spare);
+  }
+}
 
 // ---- Quest state helpers ----
 const greeted = new Set();
@@ -1825,7 +1859,7 @@ function acceptQuest(q) {
   q.state = q.startReady ? 'ready' : 'active';
   toast(`Quest accepted: ${q.title}`);
   if (q.bubbleActive) setBubble(q.giver, q.bubbleActive);
-  if (q.hand && q.handOn === 'active') hands[q.hand].visible = true;
+  if (q.hand && q.handOn === 'active') carry(q.hand, q.id);
   markGreeted(q.giver);
   updateMarkers();
   renderQuests();
@@ -1834,7 +1868,7 @@ function acceptQuest(q) {
 
 function setReady(q) {
   q.state = 'ready';
-  if (q.hand && q.handOn === 'ready') hands[q.hand].visible = true;
+  if (q.hand && q.handOn === 'ready') carry(q.hand, q.id);
   if (q.bubbleReady) setBubble(q.turnin, q.bubbleReady);
   toast(q.readyToast || `${q.title}: objective complete!`);
   updateMarkers();
@@ -1844,7 +1878,7 @@ function setReady(q) {
 
 function completeQuest(q) {
   q.state = 'done';
-  if (q.hand) hands[q.hand].visible = false;
+  if (q.hand) putDown(q.hand, q.id);
   if (q.id === 'water') bucket.userData.water.visible = false;
   if (q.bubbleDone) setBubble(q.turnin, q.bubbleDone);
   toast(`Quest complete: ${q.title}`);
@@ -2265,12 +2299,13 @@ function spRestore() {
   // the quest states rather than being saved separately
   for (const q of quests) {
     if (q.hand && q.handOn !== 'stage' && (q.state === 'ready' || (q.handOn === 'active' && q.state === 'active')))
-      hands[q.hand].visible = true;
+      carry(q.hand, q.id);
     if (q.state === 'done' && q.bubbleDone) setBubble(q.turnin, q.bubbleDone);
     else if (q.state === 'ready' && q.bubbleReady) setBubble(q.turnin, q.bubbleReady);
     else if (q.state === 'active' && q.bubbleActive) setBubble(q.giver, q.bubbleActive);
   }
 
+  if (wellLantern.visible) putDown('lantern', 'festival');   // already hung on the well
   dadRestore();
   spLoading = false;
   updateMarkers();

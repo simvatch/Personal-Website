@@ -712,6 +712,7 @@ function endCompetition(msg) {
   racketT = 0;
   clearJavelins();
   clearField();
+  if (sid && !leaving) { SPEC.over = myActivity(); SPEC.overT = performance.now() + 1500; }
   COMP.on = null;
   clearCourseNPCs();
   if (sid) sesAsk({ t: leaving ? 'sesQuit' : 'sesOver', sid });
@@ -728,8 +729,10 @@ const SPORT_KIT = [racketHand, javelinHand, clubHand, bowHand];
 const carried = new THREE.Group();
 camera.add(carried);
 function stowCarried() {
-  for (const k in hands)
-    if (!SPORT_KIT.includes(hands[k]) && hands[k].parent !== carried) carried.add(hands[k]);
+  for (const k in hands) {
+    if (SPORT_KIT.includes(hands[k])) continue;
+    for (const item of [hands[k], ...(spares[k] || [])]) if (item.parent !== carried) carried.add(item);
+  }
   carried.visible = !COMP.on;
 }
 

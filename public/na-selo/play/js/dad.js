@@ -1578,7 +1578,7 @@ stagePoints('stablewatch', 1, [[120, -68.5], [96.5, -88], [143.5, -88]], 3.4,
 // -- 8. mumsword: the letter, three stops, the kitchen --
 stagePoint('mumsword', 0, BUNGALOW.x + 2.2, BUNGALOW.z - 3.0, 2.0,
            'Press E to take the letter', null, makeLetterProp(),
-           q => { hands.letter.visible = true;
+           q => { carry('letter', 'mumsword');
                   toast('Sealed, and addressed in a very careful hand.');
                   stageHit(q); }, 0.93);
 stagePoints('mumsword', 1, [[52, -2.6], [0, 0], [-13.5, 0]], 3.0,
@@ -1687,11 +1687,11 @@ stagePoint('thetruth', 2, maren.group.position.x + 1.2, maren.group.position.z +
 stagePoint('threeplates', 0, -45.4, -31.6, 2.4, 'Press E to set a third place at the table',
            null, null, q => { toast('Three plates, and the good ones.'); setThirdPlace(true); stageHit(q); return 'keep'; });
 stagePoint('threeplates', 1, 62.4, 6.4, 2.6, 'Press E to ask the baker for a loaf', null, null,
-           q => { hands.bread.visible = true;
+           q => { carry('bread', 'threeplates');
                   toast('"For the three of you? Take the big one."'); stageHit(q); return 'keep'; });
 stagePoint('threeplates', 2, 11, 45, 2.6, 'Press E to pick flowers for the table', null, makeFlowerMesh(),
-           q => { hands.bread.visible = false;
-                  hands.tableFlowers.visible = true;
+           q => { putDown('bread', 'threeplates');
+                  carry('tableFlowers', 'threeplates');
                   toast('The ones your mother always liked.'); stageHit(q); return 'keep'; });
 
 // What his quests put in your hands and on the table, after a reload
@@ -1701,16 +1701,16 @@ function dadRestore() {
     const s = q.state === 'active' ? q.stage : q.state === 'ready' ? 98 : q.state === 'done' ? 99 : -1;
     return s >= from && s < to;
   };
-  if (at('mumsword', 1)) hands.letter.visible = true;
-  if (at('threeplates', 2, 3)) hands.bread.visible = true;
-  if (at('threeplates', 3)) hands.tableFlowers.visible = true;
+  if (at('mumsword', 1, 99)) carry('letter', 'mumsword');
+  if (at('threeplates', 2, 3)) carry('bread', 'threeplates');
+  if (at('threeplates', 3, 99)) carry('tableFlowers', 'threeplates');
   if (at('threeplates', 1, 100)) setThirdPlace(true);
 }
 
 // Home, at the teal house: Mum in her kitchen, Dad come in from the sports
 // park at last, and the two of them together at the table you set for three.
 function familyEnding() {
-  hands.tableFlowers.visible = false;
+  putDown('tableFlowers', 'threeplates');
   dad.group.position.set(-45.9, 0.16, -32.5);
   dad.group.rotation.y = 0.6;
   dad.home = { x: -45.9, z: -32.5 };

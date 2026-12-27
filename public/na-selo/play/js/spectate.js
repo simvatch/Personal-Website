@@ -7,7 +7,7 @@
 // that, with a rope round the venue that they cannot cross.
 const shows = new Map();        // sender's id → the match they are showing
 const ropes = new Map();        // venue → the rope round it
-const SPEC = { t: 0, n: 0, fx: [], warned: -1e9 };
+const SPEC = { t: 0, n: 0, fx: [], warned: -1e9, over: null, overT: 0 };
 const SHOW_REACH = 130;         // metres from a venue that the detail is worth sending
 
 // ==================== where the ropes go ====================
@@ -34,6 +34,8 @@ function liveVenues() {
   const out = new Set();
   if (net.mode && !COMP.on)
     for (const rp of remotePlayers.values()) if (rp.tgt && rp.tgt.b) out.add(rp.tgt.b);
+  // my own match has only just ended: the others' last positions still say they are playing
+  if (performance.now() < SPEC.overT) out.delete(SPEC.over);
   return out;
 }
 function venueLive(key) { return liveVenues().has(key); }
@@ -130,7 +132,7 @@ function holdBehindRope() {
     }
 }
 function ropeWarn() {
-  if (performance.now() - SPEC.warned < 6000) return;
+  if (performance.now() - SPEC.warned < 6000 || performance.now() < SPEC.overT) return;   // never over my own result
   SPEC.warned = performance.now();
   toast('A match is on — you can watch from behind the rope.');
 }
