@@ -190,10 +190,11 @@ function handDone() {
   net.conns.sort((a, b) => place(a) - place(b));
   hostSendOrder();
   for (const pid of lost) hostForget(pid);
+  worldCars.forEach((c, i) => { if (c.driver === GONE && !c.temp) hostFreeCar(c, i); });
+  hostBroadcast({ t: 'cars', cars: carsSnapshot() });
   hostBroadcast({ t: 'settled' });
   handFlush();
   hostSesDrop(GONE);
-  worldCars.forEach((c, i) => { if (c.driver === GONE && !c.temp) hostFreeCar(c, i); });
   hostBroadcastBoard();
   hostSyncTeamStart();
 }

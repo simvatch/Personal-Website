@@ -130,9 +130,14 @@ try { // recall where each car was left (as a hint for the nearest slot), and an
   assignParking(worldCars);
   worldCars.forEach(c => painted.includes(c) ? rebuildCarMesh(c) : syncCar(c));
 } catch (e) {}
+// My own cars and horses, set aside while I am in somebody else's village
+let ownWorld = null;
+function carLayout() {
+  return worldCars.filter(c => !c.temp).map(c =>
+    ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3), cols: c.cols }));
+}
 function saveCars() {
-  localStorage.setItem(CARS_KEY, JSON.stringify(worldCars.map(c =>
-    ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3), cols: c.cols }))));
+  localStorage.setItem(CARS_KEY, JSON.stringify(ownWorld ? ownWorld.cars : carLayout()));
 }
 addEventListener('beforeunload', saveCars);
 
@@ -145,27 +150,57 @@ try { // restore where each horse was left, rather than back in its stall
     if (isFinite(s.x) && isFinite(s.z)) { h.x = s.x; h.z = s.z; h.yaw = s.yaw || 0; syncHorse(h); }
   });
 } catch (e) {}
+function horseLayout() {
+  return horses.map(h => ({ x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }));
+}
 function saveHorses() {
-  localStorage.setItem(HORSES_KEY, JSON.stringify(horses.map(h =>
-    ({ x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }))));
+  localStorage.setItem(HORSES_KEY, JSON.stringify(ownWorld ? ownWorld.horses : horseLayout()));
 }
 addEventListener('beforeunload', saveHorses);
 
-function carsSnapshot() {
-  return worldCars.map(c => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3),
-                               drv: c.driver, cols: c.cols }));
+// Set my own layout aside on joining
+function keepOwnWorld() {
+  if (!ownWorld) ownWorld = { cars: carLayout(), horses: horseLayout() };
 }
-function applyCarsSnapshot(cars) {
+// Put my own layout back on leaving, except what I am using
+function restoreOwnWorld() {
+  if (!ownWorld) return;
+  const own = ownWorld, wasClear = !spotBlocked(pos.x, pos.z);
+  ownWorld = null;
+  own.cars.forEach((s, i) => {
+    const c = worldCars[i];
+    placeCar(c, c === playerCar ? { x: c.x, z: c.z, yaw: c.yaw, cols: s.cols } : s);
+  });
+  own.horses.forEach((s, i) => {
+    const h = horses[i];
+    if (h === horse) return;
+    h.x = s.x; h.z = s.z; h.yaw = s.yaw; h.y = 0;
+    syncHorse(h);
+  });
+  // Step clear of anything put back on top of me
+  if (wasClear && !driving && !riding && !horse && !rowing && spotBlocked(pos.x, pos.z))
+    [pos.x, pos.z] = exitSpot(pos.x, pos.z, yaw);
+}
+// Move a car, repainting it only if its colours changed
+function placeCar(c, s) {
+  c.x = s.x; c.z = s.z; c.yaw = s.yaw;
+  const cols = s.cols || {};
+  if (JSON.stringify(cols) === JSON.stringify(c.cols)) { syncCar(c); return; }
+  c.cols = cols;
+  rebuildCarMesh(c);
+}
+
+function carsSnapshot() {
+  return worldCars.filter(c => !c.temp).map(c =>
+    ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3), drv: c.driver, cols: c.cols }));
+}
+function applyCarsSnapshot(cars, skip) {
   if (!cars) return;
   cars.forEach((s, i) => {
     const c = worldCars[i];
-    if (!c) return;
-    c.x = s.x; c.z = s.z; c.yaw = s.yaw;
+    if (!c || (skip && skip(c, i))) return;
     c.driver = s.drv || null;
-    if (s.cols && (s.cols.body || s.cols.trim || s.cols.wheel)) {
-      c.cols = s.cols;
-      rebuildCarMesh(c);
-    } else syncCar(c);
+    placeCar(c, s);
   });
 }
 
@@ -449,7 +484,7 @@ function updateMpHud() {
 function netSend(msg) {
   if (!net.mode) return;
   if (net.mode === 'host') { msg.id = 'host'; hostBroadcast(msg); }
-  else if (HAND.on || HAND.settling) { if (/^(sd|ses)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
+  else if (HAND.on || HAND.settling) { if (/^(sd|ses|car)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
   else if (net.host && net.host.open) net.host.send(msg);
 }
 function hostBroadcast(msg, except) {
@@ -657,12 +692,15 @@ function clientOnData(d) {
       }
       for (const p of d.players) addRemote(p.id, p.ap, p.pose);
       applyMpSnapshot(d.mp);
+      keepOwnWorld();
       applyCarsSnapshot(d.cars); // cars sit where the host says they are
       sessionBoard = d.board || null;
       for (const r of d.rivals || []) rememberScores(r.uid, r.name, r.scores);
       if (scoreboardOpen) renderScoreboard();
       break;
     }
+    // The new host's cars, minus mine and any I have still to report
+    case 'cars': applyCarsSnapshot(d.cars, (c, i) => c === playerCar || HAND.queue.some(m => /^car/.test(m.t) && m.i === i)); break;
     case 'carSt': {
       const c = worldCars[d.i];
       if (!c) break;
@@ -721,6 +759,7 @@ function clientReset() {
   vehNet.on = false; // back to simulating traffic locally
   for (const v of vehicles) delete v.sT;
   for (const c of worldCars) if (playerCar !== c) c.driver = null; // everyone else is gone
+  restoreOwnWorld();
   remoteScores.clear();
   sessionBoard = null;
   if (scoreboardOpen) renderScoreboard();
