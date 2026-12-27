@@ -134,10 +134,9 @@ function hostStart(s) {
   s.party = s.ready.slice();
   s.lead = s.party.includes('host') ? 'host' : s.party[0];
   // a derby only uses horses nobody else is out riding
-  const ridden = new Set([...remotePlayers.values()].filter(r => !s.party.includes(r.id) && r.tgt && r.tgt.m === 3).map(r => r.tgt.hi));
-  if (horse && !s.party.includes('host')) ridden.add(horses.indexOf(horse));
+  const ridden = h => h.rider && !s.party.includes(h.rider);
   sesAll(s, { t: 'sesStart', order: s.party, lead: s.lead, seed: (Math.random() * 1e9) | 0, wait: 4000,
-              court: s.court, horses: horses.map((h, i) => i).filter(i => !ridden.has(i)) });
+              court: s.court, horses: horses.map((h, i) => i).filter(i => !ridden(horses[i])) });
 }
 // Somebody turned it down, walked out or lost their connection
 function hostLeave(s, pid) {

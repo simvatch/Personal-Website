@@ -151,7 +151,8 @@ try { // restore where each horse was left, rather than back in its stall
   });
 } catch (e) {}
 function horseLayout() {
-  return horses.map(h => ({ x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }));
+  // one an event has moved is saved where it will go back to
+  return horses.map(h => h.back || h).map(s => ({ x: +s.x.toFixed(2), z: +s.z.toFixed(2), yaw: +s.yaw.toFixed(3) }));
 }
 function saveHorses() {
   localStorage.setItem(HORSES_KEY, JSON.stringify(ownWorld ? ownWorld.horses : horseLayout()));
@@ -160,7 +161,9 @@ addEventListener('beforeunload', saveHorses);
 
 // Set my own layout aside on joining
 function keepOwnWorld() {
-  if (!ownWorld) ownWorld = { cars: carLayout(), horses: horseLayout() };
+  if (ownWorld) return;
+  ownWorld = { cars: carLayout(), horses: horseLayout() };
+  for (const h of horses) h.back = null;
 }
 // Put my own layout back on leaving, except what I am using
 function restoreOwnWorld() {
@@ -173,6 +176,7 @@ function restoreOwnWorld() {
   });
   own.horses.forEach((s, i) => {
     const h = horses[i];
+    h.back = null;
     if (h === horse) return;
     h.x = s.x; h.z = s.z; h.yaw = s.yaw; h.y = 0;
     syncHorse(h);
@@ -230,6 +234,61 @@ function freeMyCar() {
     netSend({ t: 'carPark', i, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3) });
   playerCar = null;
   saveCars();
+}
+
+// ---- shared horses: claimed and released like the cars (host is the referee) ----
+function horseSpot(h) { return { x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }; }
+function horseMsg(i) { return { t: 'horseSt', i, rdr: horses[i].rider, ...horseSpot(horses[i]) }; }
+function inDerby() { return !!COMP.on && COMP.on.ev.mode === 'horse'; }
+function claimHorse(h) {
+  // the derby hands out its own horses, so those are never refused
+  if (h.rider && h.rider !== myId() && !inDerby()) { toast('Someone is already riding that!'); return false; }
+  const i = horses.indexOf(h);
+  h.rider = myId();
+  if (net.mode === 'host') hostBroadcast(horseMsg(i));
+  else netSend({ t: 'horseTake', i, derby: inDerby() ? 1 : 0 });
+  return true;
+}
+// step off: the horse stays where it is and becomes free for everyone
+function freeMyHorse(h) {
+  if (h.rider !== myId()) return;
+  const i = horses.indexOf(h);
+  h.rider = null;
+  if (net.mode === 'host') hostBroadcast(horseMsg(i));
+  else if (net.mode) {
+    h.settle = true;                 // older snapshots must not drag it back
+    netSend({ t: 'horsePark', i, ...horseSpot(h) });
+  }
+}
+// Who has a horse and where it stands, as the host says
+function setHorse(d) {
+  const h = horses[d.i];
+  if (!h) return;
+  const mine = h === horse, parked = h.settle;
+  h.settle = false;
+  if (!d.rdr && (mine || parked)) {   // word back about my own parking: it is already where it belongs
+    if (sportSnap.h && sportSnap.h[d.i]) sportSnap.h[d.i] = [h.x, h.z, h.yaw];
+    return;
+  }
+  h.rider = d.rdr || null;
+  if (mine && (d.rdr === myId() || inDerby())) return;   // the derby swaps horses at the start line
+  h.x = d.x; h.z = d.z; h.yaw = d.yaw; h.y = 0;
+  syncHorse(h);
+  if (sportSnap.h && sportSnap.h[d.i]) sportSnap.h[d.i] = [d.x, d.z, d.yaw];
+  if (mine) loseHorse(h);
+}
+function applyHorsesSnapshot(list, skip) {
+  (list || []).forEach((d, i) => {
+    const h = horses[i];
+    if (!h || (skip && skip(h, i))) return;
+    if (h === horse && (!d.rdr || d.rdr === myId())) { h.rider = null; claimHorse(h); }   // still riding: claim it here too
+    else setHorse(d);
+  });
+}
+function hostFreeHorse(h, i) {
+  h.rider = null; h.y = 0;
+  syncHorse(h);
+  hostBroadcast(horseMsg(i));
 }
 
 function myId() { return net.mode === 'host' ? 'host' : (net.peer ? net.peer.id : 'me'); }
@@ -399,7 +458,7 @@ function makeAvatar(ap) {
 // The local copies live on the camera (only I see those), so remote players get a
 // clone of the same mesh parented to their avatar's right hand instead.
 function heldKey() {
-  for (const k in hands) if (hands[k].visible) return k;
+  for (const k in hands) if (hands[k].visible && hands[k].parent.visible) return k;
   return null;
 }
 function heldWater() { return bucket.visible && bucket.userData.water.visible ? 1 : 0; }
@@ -484,7 +543,7 @@ function updateMpHud() {
 function netSend(msg) {
   if (!net.mode) return;
   if (net.mode === 'host') { msg.id = 'host'; hostBroadcast(msg); }
-  else if (HAND.on || HAND.settling) { if (/^(sd|ses|car)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
+  else if (HAND.on || HAND.settling) { if (/^(sd|ses|car|horse)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
   else if (net.host && net.host.open) net.host.send(msg);
 }
 function hostBroadcast(msg, except) {
@@ -515,6 +574,7 @@ function hostGame() {
   net.peer = peer;
   peer.on('open', () => {
     net.mode = 'host'; net.code = code;
+    if (horse) horse.rider = 'host';
     showHostCode();
     updateMpHud(); renderQuests();
   });
@@ -552,7 +612,7 @@ function hostOnData(conn, d) {
       hostBroadcast({ t: 'rivals', who: [{ uid: d.ap && d.ap.uid, name: d.ap && d.ap.name, scores: d.scores }] }, conn);
       hostBroadcastBoard();
       hostSendOrder();
-      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), board: sessionBoard,
+      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), horses: horses.map((h, i) => horseMsg(i)), board: sessionBoard,
         rivals: [{ uid: myAp.uid, name: myAp.name, scores: myScores },
                  ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
                     .map(r => ({ uid: uidOf(r), name: r.name, scores: remoteScores.get(r.id) }))],
@@ -570,6 +630,23 @@ function hostOnData(conn, d) {
       if (!rp) break;
       rp.tgt = d; rp.fresh = true;
       if (document.hidden) hostSendPoses();   // no frames run in a tab nobody can see
+      break;
+    }
+    case 'horseTake': { // first come, first served, except for the derby's own
+      const h = horses[d.i];
+      if (!h) break;
+      if (!h.rider || h.rider === conn.peer || d.derby) {
+        setHorse({ ...horseMsg(d.i), rdr: conn.peer });
+        hostBroadcast({ ...horseMsg(d.i), rdr: conn.peer }, conn);
+      } else conn.send(horseMsg(d.i));
+      break;
+    }
+    case 'horsePark': {
+      const h = horses[d.i];
+      if (!h) break;
+      if (h.rider !== conn.peer) { conn.send(horseMsg(d.i)); break; }
+      setHorse({ ...d, rdr: null });
+      hostBroadcast(horseMsg(d.i));   // the rider too, so they know it is settled
       break;
     }
     case 'ap': setRemoteAp(conn.peer, d.ap); hostBroadcast({ t: 'ap', id: conn.peer, ap: d.ap }, conn); break;
@@ -642,6 +719,7 @@ function hostForget(pid) {
     removeRemote(pid);
   }
   worldCars.forEach((c, i) => { if (c.driver === pid && !c.temp) hostFreeCar(c, i); });
+  horses.forEach((h, i) => { if (h.rider === pid) hostFreeHorse(h, i); });
   remoteScores.delete(pid);
 }
 
@@ -694,6 +772,7 @@ function clientOnData(d) {
       applyMpSnapshot(d.mp);
       keepOwnWorld();
       applyCarsSnapshot(d.cars); // cars sit where the host says they are
+      applyHorsesSnapshot(d.horses);
       sessionBoard = d.board || null;
       for (const r of d.rivals || []) rememberScores(r.uid, r.name, r.scores);
       if (scoreboardOpen) renderScoreboard();
@@ -701,6 +780,8 @@ function clientOnData(d) {
     }
     // The new host's cars, minus mine and any I have still to report
     case 'cars': applyCarsSnapshot(d.cars, (c, i) => c === playerCar || HAND.queue.some(m => /^car/.test(m.t) && m.i === i)); break;
+    case 'horses': applyHorsesSnapshot(d.horses, (h, i) => HAND.queue.some(m => /^horse/.test(m.t) && m.i === i)); break;
+    case 'horseSt': setHorse(d); break;
     case 'carSt': {
       const c = worldCars[d.i];
       if (!c) break;
@@ -759,6 +840,7 @@ function clientReset() {
   vehNet.on = false; // back to simulating traffic locally
   for (const v of vehicles) delete v.sT;
   for (const c of worldCars) if (playerCar !== c) c.driver = null; // everyone else is gone
+  for (const h of horses) { h.rider = h === horse ? 'me' : null; h.settle = false; }
   restoreOwnWorld();
   remoteScores.clear();
   sessionBoard = null;
@@ -2096,9 +2178,11 @@ function mpUpdate(dt) {
     const drv = t.m === 1;
     const bus = t.m === 2 && vehicles[t.bi] ? vehicles[t.bi] : null;
     // a remote rider's horse follows them: without this they appear to float
-    const mount = t.m === 3 && horses[t.hi] ? horses[t.hi] : null;
+    const mount = t.m === 3 && horses[t.hi] && horses[t.hi].rider === rp.id ? horses[t.hi] : null;
     if (rp.mount && rp.mount !== mount) { rp.mount.remote = false; rp.mount = null; }
     if (mount && mount !== horse) {
+      if (t.b === 'racecourse') keepSpot(mount);          // it goes back after the derby
+      else if (rp.mount !== mount) mount.back = null;
       rp.mount = mount;
       mount.remote = true;                 // the host's snapshot leaves it alone
       const k2 = Math.min(1, dt * 10);
@@ -2146,11 +2230,19 @@ function mpUpdate(dt) {
       rp.av.group.position.set(rp.cur.x, 0.45, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
       for (const part of rp.av.legs) part.rotation.x = -1.2;
+    } else if (mount && mount !== horse) {
+      // in the saddle, facing the way the horse runs
+      rp.av.group.position.set(mount.x - Math.sin(mount.yaw) * 0.1, mount.y + 0.95, mount.z - Math.cos(mount.yaw) * 0.1);
+      rp.av.group.rotation.y = mount.yaw;
+      for (const part of rp.av.legs) part.rotation.x = -0.5;
+      for (const part of rp.av.arms) part.rotation.x = -0.9;
     } else {
       rp.av.group.position.set(rp.cur.x, rp.cur.y - PLAYER.height, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI; // view yaw → model facing
-      if (t.m === 3) for (const part of rp.av.legs) part.rotation.x = -0.5; // astride
     }
+    const splay = mount && mount !== horse ? 0.35 : 0;      // knees either side of the horse
+    rp.av.legs[0].rotation.z = splay;
+    rp.av.legs[1].rotation.z = -splay;
     // move the shared car they're driving (never my own)
     const racer = drv && t.rc;
     let car = racer ? worldCars.find(c => c.temp && c.driver === rp.id) : drv ? worldCars[t.ci] : null;

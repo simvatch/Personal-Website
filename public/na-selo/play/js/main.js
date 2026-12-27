@@ -81,7 +81,7 @@ function animate() {
     } else {
     // nobody jumps the gun: during a minigame's 3-2-1 you can look around but
     // not move off the start line
-    const held = mgCountingDown() || competitionCountdown();
+    const held = mgCountingDown() || competitionCountdown() || competitionStandStill();
     const forward = held ? 0 : moveForward();
     const strafe = held ? 0 : moveSide();
 

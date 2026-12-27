@@ -1996,6 +1996,7 @@ function nearestInteract() {
   const inFixture = typeof competitionPaused === 'function' && competitionPaused();
   for (const q of quests) {
     if (!grounded || inFixture) break;
+    if ((q.state === 'ready' ? q.turnin : q.giver).raceHidden) continue;   // off a course somebody is using
     const g = q.giver.group.position, t = q.turnin.group.position;
     if (questAvailable(q)) cand(g.x, g.z, 3, 'Press E to talk', () => acceptQuest(q));
     else if (q.state === 'active' && q.remind)

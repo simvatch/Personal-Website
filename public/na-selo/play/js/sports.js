@@ -239,7 +239,7 @@ function addHorse(name, colour, x, z, yaw) {
   mesh.rotation.y = yaw - Math.PI / 2;  // the model's nose is +x, travel is +z
   mesh.traverse(o => { if (o.isMesh) o.castShadow = true; });
   scene.add(mesh);
-  const h = { name, colour, x, z, yaw, speed: 0, y: 0, vy: 0, onGround: true, mesh,
+  const h = { name, colour, x, z, yaw, speed: 0, y: 0, vy: 0, onGround: true, rider: null, mesh,
               obstacle: addObstacle(x, z, 1.1, 1.1, 0, 2.6) };
   horses.push(h);
   // Calibrate the box to the horse's actual (slimmer, yaw-aligned) footprint
@@ -1072,8 +1072,10 @@ function swingTick(dt) {
   const atButts = !horse && !rowing && !swimming &&
                   Math.abs(pos.x - ARCHERY.x) < 8 && Math.abs(pos.z - ARCHERY.z) < 8;
   const hunting = !horse && !rowing && !swimming && hasBow() && wolvesShootable();
-  clubHand.visible = nearBall || swingT > 0;
-  bowHand.visible = atButts || hunting || drawT > 0;
+  // during an event, only in the sport that uses it
+  const other = id => !!COMP.on && COMP.on.ev.id !== id;
+  clubHand.visible = !other('golf') && (nearBall || swingT > 0);
+  bowHand.visible = !other('archery') && (atButts || hunting || drawT > 0);
   if (swingT > 0) {
     swingT = Math.max(0, swingT - dt);
     const p = 1 - swingT / SWING_TIME;
@@ -1132,27 +1134,51 @@ function sendToStall(h) {
   h.y = 0; h.vy = 0; h.speed = 0;
   syncHorse(h);
 }
+// Where a horse was before an event moved it, so it can go back afterwards
+function keepSpot(h) { if (!h.back) h.back = { x: h.x, z: h.z, yaw: h.yaw }; }
+function returnHorses(areas) {
+  if (mg || COMP.on) return;
+  let moved = false;
+  for (const h of horses) {
+    const s = h.back;
+    if (!s || h === horse || h.remote || h.rider || areas.some(b => onArea(b, s))) continue;
+    h.x = s.x; h.z = s.z; h.yaw = s.yaw;
+    h.y = 0; h.vy = 0; h.speed = 0;
+    h.back = null;
+    syncHorse(h);
+    moved = true;
+  }
+  if (moved) saveHorses();
+}
+// no nose or tail over the line either
+function onArea(b, h, reach = 2.5) {
+  return h.x > b.x0 - reach && h.x < b.x1 + reach && h.z > b.z0 - reach && h.z < b.z1 + reach;
+}
 // A loose horse never stands on a course that is in use: it goes to its stall.
 // Every device checks this, so it holds whoever is looking after the horses.
 function clearHorsesOff() {
   const areas = [];
-  if (COMP.on) areas.push(eventBounds(COMP.on.ev));
+  if (COMP.on) areas.push(eventBounds(COMP.on.ev), playArea(COMP.on.ev));
   for (const key of liveVenues()) {
     const f = ROPED[key];
-    if (f) areas.push({ x0: f.cx - f.rx, x1: f.cx + f.rx, z0: f.cz - f.rz, z1: f.cz + f.rz });
+    if (key === 'javelin') areas.push(playArea(eventById('javelin')));   // as far as a throw can land
+    else if (f) areas.push({ x0: f.cx - f.rx, x1: f.cx + f.rx, z0: f.cz - f.rz, z1: f.cz + f.rz });
     else if (key === 'golf') areas.push(VENUE_BOUNDS.Golf);
   }
+  returnHorses(areas);
   if (!areas.length && !mg) return;
   for (const h of horses) {
-    if (h === horse || h.remote) continue;
-    const reach = 2.5;                              // no nose or tail over the line either
-    if (mg ? h.z !== STABLE.z + 1.2
-           : areas.some(b => b && h.x > b.x0 - reach && h.x < b.x1 + reach && h.z > b.z0 - reach && h.z < b.z1 + reach))
+    if (h === horse || h.remote || h.rider) continue;
+    if (mg ? h.z !== STABLE.z + 1.2 : areas.some(b => onArea(b, h))) {
+      keepSpot(h);
       sendToStall(h);
+    }
   }
 }
 function mountHorse(h) {
-  if (!ridingAllowed()) return;
+  if (!ridingAllowed() || !claimHorse(h)) return;
+  if (COMP.on) keepSpot(h);
+  else h.back = null;               // taken out for a ride, so it stays where it is left
   horse = h;
   h.speed = 0;
   // its own box would block every step it takes, so park it while it is ridden
@@ -1196,7 +1222,18 @@ function dismountHorse() {
   pos.set(ex, PLAYER.height, ez);
   vel.y = 0;
   horse = null;
+  freeMyHorse(h);                   // anyone may take it now
   saveHorses();
+}
+// Put me back on my feet when somebody else has my horse
+function loseHorse(h) {
+  h.speed = 0;
+  const [ex, ez] = exitSpot(h.x, h.z, h.yaw);
+  obstacles.push(h.obstacle);
+  pos.set(ex, PLAYER.height, ez);
+  vel.y = 0;
+  horse = null;
+  toast('Someone else got there first!');
 }
 // Inside the running rail is the infield, not the course — a horse cannot cut
 // across the middle of the racecourse.
@@ -1493,10 +1530,10 @@ function sportsInteract(cand, grounded) {
     if (!held && near > 0.72) cand(pos.x, pos.z, 99, 'Press E to step ashore', leaveBoat);
     return;
   }
-  if (swimming) { cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
+  if (swimming) { if (!held) cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
   if (!grounded) return;
   if (ridingAllowed()) for (const h of horses)
-    if (Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
+    if (!h.rider && Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
       cand(h.x, h.z, 2.6, `Press E to ride the ${h.name.toLowerCase()} horse`, () => mountHorse(h));
   if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, 'Press E to take the rowing boat', boardBoat);
   // the poolside: you have to be standing on the deck beside the water
@@ -1557,7 +1594,7 @@ function applySportSnapshot(dt) {
   if (sportSnap.h)
     horses.forEach((h, i) => {
       const t = sportSnap.h[i];
-      if (!t || h === horse || h.remote) return;   // not ones being ridden
+      if (!t || h === horse || h.remote || h.rider || h.settle) return;   // not ones being ridden or just parked
       h.x += (t[0] - h.x) * k;
       h.z += (t[1] - h.z) * k;
       let d = t[2] - h.yaw;

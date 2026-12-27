@@ -86,8 +86,13 @@ function holdOnTrack(ev) {
   const o = ev.oval;
   const dx = pos.x - o.x, dz = pos.z - o.z;
   const u = Math.hypot(dx / o.rx, dz / o.rz);   // 1 = on the centre line
-  if (u >= 1) return;                           // outside the line: the venue box has it
   const r = Math.hypot(dx, dz);
+  if (u >= 1) {                                 // no running round the outside of the hurdles either
+    const k = Math.min(1, 1 / u + (o.w / 2) / r);
+    pos.x = o.x + dx * k;
+    pos.z = o.z + dz * k;
+    return;
+  }
   if (r < 1e-4) { pos.x = o.x; pos.z = o.z + o.rz; return; } // dead centre: put them on the track
   const k = Math.min(1 / u, Math.max(1, 1 / u - INFIELD_SLACK / r));
   pos.x = o.x + dx * k;
@@ -207,6 +212,8 @@ function compRand() { return (COMP.on && COMP.on.rng) ? COMP.on.rng() : Math.ran
 // Casual play (the loose ball, the golf ball, wandering horses) is paused while
 // a fixture is on, so a stray kick cannot interfere with a match.
 function competitionPaused() { return !!COMP.on; }
+// Throwers, jumpers and archers stay on their mark for the whole event
+function competitionStandStill() { return !!COMP.on && COMP.on.ev.kind === 'score'; }
 // Nobody moves until the countdown reaches zero — and that has to cover the
 // ready-up wait too: clicking Ready hides the rules and locks the mouse back
 // on straight away, before everyone else in the lobby necessarily has, so
@@ -216,9 +223,9 @@ function competitionCountdown() {
   return !!COMP.on && (COMP.on.phase === 'count' || COMP.on.phase === 'intro');
 }
 // you are committed once a mounted or afloat event begins: no stepping off
-// the horse or out of the boat mid-race
+// the horse, out of the boat or out of the pool mid-race
 function competitionHoldsMount() {
-  return !!COMP.on && (COMP.on.ev.mode === 'horse' || COMP.on.ev.mode === 'boat');
+  return !!COMP.on && ['horse', 'boat', 'swim'].includes(COMP.on.ev.mode);
 }
 // javelins fly straight across the spine road — see JAV_ROAD_HOLD in world.js
 function javelinBlocksTraffic() {
@@ -553,7 +560,7 @@ function buildField() {
     if (teamGame) ai.team = team;
     c.field.push(ai);
   }
-  clearCourseNPCs(ev);
+  clearCourseNPCs();
   if (ev.kind === 'race') placeOnStartLine();
   else goToVenue(ev);
   if (ev.kind === 'score') lineUpField(ev);
@@ -575,6 +582,7 @@ function placeOnStartLine() {
   c.path = path;
   c.dist = ev.raceDist || pathLen(path) * (ev.laps && ev.oval ? ev.laps : 1);
   const start = pathAt(path, 0);
+  if (horse) keepSpot(horse);
   // the entrant needs the right craft too — take a horse or the boat for them
   if (ev.mode === 'horse' && horse && c.horses) dismountHorse();   // everyone takes the mount they are given
   if (ev.mode === 'horse' && !horse) {
@@ -585,7 +593,7 @@ function placeOnStartLine() {
     // field order is identical everywhere by now, so
     // handing out horses by each entrant's fixed slot in it never collides.
     const idx = c.field.findIndex(f => f.isMe);
-    const free = c.horses && c.horses.length ? c.horses.map(i => horses[i]) : horses.filter(h => !h.remote);
+    const free = c.horses && c.horses.length ? c.horses.map(i => horses[i]) : horses.filter(h => !h.rider);
     const mine = (free.length ? free : horses)[(idx < 0 ? 0 : idx) % (free.length || horses.length)];
     if (mine) mountHorse(mine);
   }
@@ -698,13 +706,13 @@ function endCompetition(msg) {
   // box, steps you off it) instead of just cutting away and leaving it looking
   // ridden by nobody, mid-stride, to anyone still looking at it
   if (typeof horse !== 'undefined' && horse) dismountHorse();
-  restoreCourseNPCs();
   clearJump();
   racketHand.visible = false;
   racketT = 0;
   clearJavelins();
   clearField();
   COMP.on = null;
+  clearCourseNPCs();
   if (sid) sesAsk({ t: leaving ? 'sesQuit' : 'sesOver', sid });
   if (menuUp && msg) grabMouse();
   javMeterEl.style.display = 'none';
@@ -712,13 +720,27 @@ function endCompetition(msg) {
   renderStandings(null);
 }
 
+// ---- anything carried is put away during an event ----
+// Only the sport's own kit stays out. The items sit in a group that is hidden as
+// a whole, so quests can still put things in your hands or take them away.
+const SPORT_KIT = [racketHand, javelinHand, clubHand, bowHand];
+const carried = new THREE.Group();
+camera.add(carried);
+function stowCarried() {
+  for (const k in hands)
+    if (!SPORT_KIT.includes(hands[k]) && hands[k].parent !== carried) carried.add(hands[k]);
+  carried.visible = !COMP.on;
+}
+
 // ---- per-frame ----
 function updateCompetition(dt) {
+  stowCarried();
+  clearCourseNPCs();                 // before the start as well as during play
   const c = COMP.on;
   if (!c) return;
   if (c.phase === 'intro') return;   // reading the rules, waiting for the others to ready up
   holdInsideBounds(c.ev);
-  if (tennisPvP(c)) holdOnOwnSide(c);
+  if (c.ev.kind === 'rally' && c.game) holdOnOwnSide(c);
   updateJavelinFlights(dt);
   updateJumpFlight(dt);
   if (c.phase === 'count') {
@@ -739,7 +761,6 @@ function updateCompetition(dt) {
   }
   if (c.phase !== 'run') return;
   c.elapsed += dt;
-  clearCourseNPCs(c.ev);   // catch anyone who has wandered onto the course since it started
   updateRacket(dt);
   if (c.ev.kind === 'race') updateRace(dt);
   else if (c.ev.kind === 'score') updateScoreEvent(dt);
@@ -753,33 +774,59 @@ function updateCompetition(dt) {
 // A villager whose wander patch overlaps a track ends up stood on the racing
 // line, and the field runs straight through them. For the length of a fixture
 // anyone inside the course is taken off it and put back afterwards.
-const hiddenNPCs = [];
-function onCourse(ev, x, z) {
+const hiddenNPCs = new Set();
+// The part of a venue that has to be clear: the roped area, all the links for
+// golf, and for the javelin everywhere a throw can land.
+const JAV_REACH = 55;
+function playArea(ev, court = COMP.on && COMP.on.court) {
+  if (ev.id === 'golf') return GOLF_BOUNDS;
+  const f = ev.id === 'tennis' ? ROPED[court ? 'court1' : 'court'] : ROPED[COMP_PLACES[ev.id].key];
+  return { x0: f.cx - f.rx, x1: ev.id === 'javelin' ? ev.spot[0] + JAV_REACH : f.cx + f.rx,
+           z0: f.cz - f.rz, z1: f.cz + f.rz };
+}
+// reach: how much further out than (x, z) counts, for someone who wanders
+function onCourse(ev, x, z, reach = 0, court = 0) {
   const o = ev.oval;
-  if (!o) return false;
+  if (!o) {
+    const b = playArea(ev, court), m = reach + 1.5;
+    return x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m;
+  }
   const dx = x - o.x, dz = z - o.z;
   const r = Math.hypot(dx, dz);
   const u = Math.hypot(dx / o.rx, dz / o.rz);
-  const edge = (o.w || 6) / 2 + 1.5;                 // the band, plus a little clearance
-  return u <= 1 + (r ? edge / r : 0);                // on the track, or inside it
+  const edge = (o.w || 6) / 2 + 1.5 + reach;         // the band, plus a little clearance
+  return u <= 1 || r * (1 - 1 / u) <= edge;          // on the track, or inside it
 }
-function clearCourseNPCs(ev) {
-  if (!ev.oval || typeof npcs === 'undefined') return;
+// The course I am on, or the roped-off ones I could be watching
+function busyCourses() {
+  if (COMP.on) return [[COMP.on.ev, COMP.on.court]];
+  const out = [];
+  for (const key of liveVenues()) {
+    const ev = EVENTS.find(e => COMP_PLACES[e.id].key === key.replace(/^court1$/, 'court'));
+    if (ev && ev.id !== 'golf') out.push([ev, key === 'court1' ? 1 : 0]);   // the links have no rope
+  }
+  return out;
+}
+function clearCourseNPCs() {
+  const busy = busyCourses();
+  if (!busy.length && !hiddenNPCs.size) return;
   for (const n of npcs) {
-    if (n.raceHidden) continue;   // already off the course from an earlier sweep
-    if (!onCourse(ev, n.group.position.x, n.group.position.z)) continue;
-    n.raceHidden = true;
-    n.group.visible = false;
-    if (n.marker) n.marker.visible = false;
-    hiddenNPCs.push(n);
+    // on it now, or with a wander patch that would bring them onto it
+    const off = busy.some(([ev, court]) =>
+      onCourse(ev, n.group.position.x, n.group.position.z, 0, court) ||
+      (n.radius > 0 && onCourse(ev, n.home.x, n.home.z, n.radius + 0.8, court)));
+    if (off && !n.raceHidden) {
+      n.raceHidden = true;
+      n.wasShown = n.group.visible;
+      n.group.visible = false;
+      if (n.marker) n.marker.visible = false;
+      hiddenNPCs.add(n);
+    } else if (!off && n.raceHidden) {
+      n.raceHidden = false;
+      n.group.visible = n.wasShown;
+      hiddenNPCs.delete(n);
+    }
   }
-}
-function restoreCourseNPCs() {
-  for (const n of hiddenNPCs) {
-    n.raceHidden = false;
-    n.group.visible = true;
-  }
-  hiddenNPCs.length = 0;
 }
 
 // A belt-and-braces rail for the AI: whatever the lane maths works out to, a
@@ -1726,8 +1773,8 @@ function competeInteract(cand, grounded) {
     const me = c.field.find(f => f.isMe);
     if (me && (me.attempt || 0) < c.ev.attempts && c.ev.id !== 'archery') {
       const go = c.ev.id === 'javelin' ? 'throw' : 'jump';
-      if (!GAUGE.flying)
-        cand(c.ev.spot[0], c.ev.spot[1], 9,
+      if (!GAUGE.flying && !fieldJumping())
+        cand(c.ev.spot[0], c.ev.spot[1], 12,   // reaches the outside lanes of a full field
              GAUGE.stage === 'idle'
                ? `Press E to line up your ${go} (${(me.attempt || 0) + 1}/${c.ev.attempts})`
                : GAUGE.stage === 'angle' ? 'Press E to set the angle'
@@ -1905,7 +1952,7 @@ function placeTennis() {
     f.av.group.rotation.y = k ? 0 : Math.PI;
   });
 }
-// Real opponent, real net: keep each player fenced to their own baseline half
+// Keep each player fenced to their own baseline half
 // and the width of the court, so nobody can just walk round the net to poach
 // the other side's shots. Anyone watching stays off the court.
 function holdOnOwnSide(c) {

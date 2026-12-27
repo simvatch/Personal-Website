@@ -288,13 +288,25 @@ body.touch #mgIntro .introQuit, body.touch .mgIntro .introQuit { padding: 10px 1
 /* The javelin's aim and power gauge: a marker sweeping a scale, stopped with E.
    Sits opposite the standings so the two never overlap. */
 #javMeter {
-  position: absolute; right: 14px; bottom: 250px; z-index: 6; display: none;
+  position: absolute; right: 14px; bottom: 274px; z-index: 6; display: none;
   background: rgba(30,22,12,0.86); border: 1px solid rgba(255,230,160,0.45);
   border-radius: 8px; color: #f0e2c0; font-family: Georgia, serif;
   padding: 8px 10px; text-align: center; pointer-events: none;
 }
 #javMeter h3 { margin: 0 0 4px; font-size: 0.95rem; color: #ffd98a; }
 #javMeter p { margin: 4px 0 0; font-size: 0.75rem; opacity: 0.8; }
+/* shrinks with the window, so the top is never cut off */
+#javCanvas { height: clamp(100px, calc(100vh - 409px), 250px); }
+/* in a short window it stands beside the map instead of on top of it */
+@media (max-height: 640px) {
+  #javMeter { right: 250px; bottom: 14px; }
+  #javCanvas { height: clamp(100px, calc(100vh - 150px), 250px); }
+}
+/* and above the E prompt when there is no width to spare either */
+@media (max-height: 640px) and (max-width: 1000px) {
+  #javMeter { bottom: calc(14% + 48px); }
+  #javCanvas { height: clamp(90px, calc(86vh - 130px), 250px); }
+}
 #compBoard {
   position: absolute; left: 14px; bottom: 14px; z-index: 6; display: none;
   background: rgba(30,22,12,0.86); border: 1px solid rgba(255,230,160,0.45);
@@ -457,8 +469,8 @@ body.touch #toast { top: 60px; font-size: 0.95rem; padding: 7px 16px; max-width:
 body.touch #compBoard { left: calc(12px + env(safe-area-inset-left)); top: 62px; bottom: auto; min-width: 150px; padding: 6px 10px; }
 body.touch #compBoard .row { font-size: 0.78rem; }
 body.touch #healthHud { top: 60px; }
-body.touch #javMeter { right: calc(104px + env(safe-area-inset-right)); bottom: 100px; }
-body.touch #javCanvas { height: 170px; }
+body.touch #javMeter { right: calc(124px + env(safe-area-inset-right)); bottom: 100px; }
+body.touch #javCanvas { height: clamp(90px, calc(100vh - 190px), 170px); }
 body.touch #quests { top: 62px; max-height: calc(100vh - 100px); box-sizing: border-box; max-width: 70vw; touch-action: pan-y; }
 .tapRow { gap: 10px; margin-top: 12px; }
 .tapRow button {
@@ -498,7 +510,7 @@ body.touch #fixList button, body.touch #salonStyles button { padding: 11px 4px; 
   #sbSide, #sbCanvas { width: 120px; }
   body.touch #prompt { bottom: 228px; max-width: 70vw; }
   body.touch #toast { top: 150px; max-width: 80vw; }
-  body.touch #javMeter { right: 12px; bottom: 236px; }
+  body.touch #javMeter { right: 12px; bottom: 274px; }
   body.touch #matchBoard { top: 132px; }
 }
 @media (max-height: 520px) {

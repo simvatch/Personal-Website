@@ -136,6 +136,7 @@ function renameId(from, to) {
     if (from in mg.tally) { mg.tally[to] = mg.tally[from]; delete mg.tally[from]; }
   }
   for (const c of worldCars) c.driver = swap(c.driver);
+  for (const h of horses) h.rider = swap(h.rider);
   if (mpQ.aBy) mpQ.aBy = swap(mpQ.aBy);
 }
 function takeOver(peer) {
@@ -191,7 +192,9 @@ function handDone() {
   hostSendOrder();
   for (const pid of lost) hostForget(pid);
   worldCars.forEach((c, i) => { if (c.driver === GONE && !c.temp) hostFreeCar(c, i); });
+  horses.forEach((h, i) => { if (h.rider === GONE) hostFreeHorse(h, i); });
   hostBroadcast({ t: 'cars', cars: carsSnapshot() });
+  hostBroadcast({ t: 'horses', horses: horses.map((h, i) => horseMsg(i)) });
   hostBroadcast({ t: 'settled' });
   handFlush();
   hostSesDrop(GONE);
