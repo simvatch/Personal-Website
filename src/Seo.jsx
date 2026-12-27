@@ -36,6 +36,11 @@ const pages = {
     description:
       'A lane based arcade game built in Godot with GDScript and exported to WebAssembly so it runs directly in the browser.'
   },
+  '/na-selo': {
+    title: 'Na Selo | Simona Vatcheva',
+    description:
+      'A 3D village game with a single player storyline and multiplayer quests, sports and minigames, built in JavaScript with Three.js and PeerJS.'
+  },
   '/jay': {
     title: 'Jay | Simona Vatcheva',
     description:

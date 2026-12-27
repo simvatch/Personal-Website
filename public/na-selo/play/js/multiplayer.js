@@ -1,0 +1,2561 @@
+// multiplayer.js — PeerJS multiplayer, team quests, minigames, wardrobe
+// Part of Na Selo. Files share one global scope and load in order (see index.html).
+'use strict';
+
+// ==================== Local multiplayer (PeerJS, host + join code) ====================
+const net = { mode: null, peer: null, conns: [], host: null, code: null };
+const remotePlayers = new Map(); // id -> remote player record
+let uiOpen = false;
+
+// ---- appearance (persisted) ----
+const AP_KEY = 'villagewalk_ap';
+let myAp = { name: 'Player' + Math.floor(10 + Math.random() * 90),
+             skin: '#e8b890', hair: '#3a2a18', eye: '#2a4a8a', shirt: '#4878c8', pants: '#4a4a5c',
+             style: 'short',
+             // your golf ball, picked once and kept — see claimBallColour for how
+             // a clash with someone already in the lobby is settled
+             ball: GOLF_BALL_COLOURS[Math.floor(Math.random() * GOLF_BALL_COLOURS.length)] };
+try { Object.assign(myAp, JSON.parse(localStorage.getItem(AP_KEY) || '{}')); } catch (e) {}
+if (typeof myAp.ball !== 'number') myAp.ball = GOLF_BALL_COLOURS[0];
+setMyGolfColour(myAp.ball);
+// Two players on the same green with the same ball cannot tell them apart, so
+// one of them moves to the first free one. Only ever the one with the higher id:
+// if both moved they would land on the same colour again and swap for ever.
+function claimBallColour() {
+  const others = [...remotePlayers.values()].filter(rp => rp.ap);
+  if (!others.some(rp => rp.ap.ball === myAp.ball && String(rp.ap.uid) < myAp.uid)) return;
+  const taken = new Set(others.map(rp => rp.ap.ball));
+  const free = GOLF_BALL_COLOURS.find(c => !taken.has(c));
+  if (free === undefined) return;    // more players than colours: share
+  myAp.ball = free;
+  setMyGolfColour(myAp.ball);
+  saveAp();
+  netSend({ t: 'ap', ap: myAp });
+}
+function saveAp() { localStorage.setItem(AP_KEY, JSON.stringify(myAp)); }
+
+// ---- who you are, between sessions ----
+// PeerJS hands out a fresh peer id every time you connect, so team-quest history
+// is keyed on this instead: a random id kept in this browser and carried in your
+// appearance, which every player already receives.
+if (!myAp.uid) {
+  myAp.uid = 'u' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  saveAp();
+}
+
+// ---- team-quest history, one tally per person you have played with ----
+// pairs[their uid] = how many team quests the two of you have finished together.
+const TEAM_KEY = 'villagewalk_team';
+let myPairs = {};
+try { myPairs = JSON.parse(localStorage.getItem(TEAM_KEY) || '{}') || {}; } catch (e) {}
+
+function uidOf(rp) { return rp && rp.ap && rp.ap.uid; }
+// everyone in the lobby, as { uid, pairs } — the host is the only one who holds
+// the others' tallies, so only the host computes the group's starting quest
+function lobbyRecords() {
+  return [{ uid: myAp.uid, pairs: myPairs },
+          ...[...remotePlayers.values()].map(rp => ({ uid: uidOf(rp), pairs: rp.pairs || {} }))]
+         .filter(r => r.uid);
+}
+// The team starts wherever the least-experienced pairing in the room has got to:
+// two veterans carry on, but the moment a newcomer joins, the whole lobby drops
+// back to the quest they have all done together (none, for a stranger).
+function groupStartIdx() {
+  const recs = lobbyRecords();
+  if (recs.length < 2) return mpQ.idx;
+  let min = Infinity;
+  for (let i = 0; i < recs.length; i++)
+    for (let j = i + 1; j < recs.length; j++)
+      min = Math.min(min, Math.min(recs[i].pairs[recs[j].uid] || 0, recs[j].pairs[recs[i].uid] || 0));
+  return Math.max(0, Math.min(min, mpQuests.length));
+}
+// finishing quest number n credits it against everyone who was in the lobby for it
+function recordTeamProgress(n) {
+  let changed = false;
+  for (const rp of remotePlayers.values()) {
+    const u = uidOf(rp);
+    if (!u) continue;
+    if ((myPairs[u] || 0) < n) { myPairs[u] = n; changed = true; }
+    // every peer in the room applies this same completion, so their own tally
+    // with us also becomes n — update our cached copy now rather than waiting
+    // on their next 'hi' handshake, or the group start index never advances.
+    if (!rp.pairs) rp.pairs = {};
+    if ((rp.pairs[myAp.uid] || 0) < n) rp.pairs[myAp.uid] = n;
+  }
+  if (changed) localStorage.setItem(TEAM_KEY, JSON.stringify(myPairs));
+}
+
+// ---- shared cars: claiming, releasing, painting (host is the referee) ----
+// Every car's spawn spot doubles as a parking slot (its own bay, in whichever
+// car park or garage it started in). On reload we no longer trust the saved
+// x/z literally — a car left in the middle of the road would just sit there
+// as a jam — instead each car is dropped into the nearest free slot to where
+// it was left. Slots are claimed nearest-first and removed from the pool, so
+// two cars never land on the same bay; if the closest car park is full, the
+// nearest still-open slot is naturally in a different one.
+const PARKING_SLOTS = worldCars.map(c => ({ x: c.x, z: c.z, yaw: c.yaw }));
+// Matches the globally closest (car, slot) pair first, then the next closest
+// among what's left, and so on — not car-array order. Order-based matching
+// would let an earlier car claim a slot a later car was actually nearer to
+// (e.g. a van left far away "winning" the garage over a pickup parked right
+// outside it, just because the van comes first in the list).
+function assignParking(cars) {
+  const pending = cars.slice();
+  const free = PARKING_SLOTS.slice();
+  while (pending.length && free.length) {
+    let bestC = 0, bestS = 0, bestD = Infinity;
+    for (let ci = 0; ci < pending.length; ci++) {
+      const c = pending[ci];
+      for (let si = 0; si < free.length; si++) {
+        const d = Math.hypot(free[si].x - c.x, free[si].z - c.z);
+        if (d < bestD) { bestD = d; bestC = ci; bestS = si; }
+      }
+    }
+    const slot = free.splice(bestS, 1)[0];
+    const c = pending.splice(bestC, 1)[0];
+    c.x = slot.x; c.z = slot.z; c.yaw = slot.yaw;
+  }
+}
+const CARS_KEY = 'villagewalk_cars';
+try { // recall where each car was left (as a hint for the nearest slot), and any paint job
+  const saved = JSON.parse(localStorage.getItem(CARS_KEY) || '[]');
+  const painted = [];
+  saved.forEach((s, i) => {
+    if (!s || !worldCars[i]) return;
+    const c = worldCars[i];
+    const cols = s.cols || s; // older saves stored just the cols object
+    if (cols && (cols.body || cols.trim || cols.wheel)) { c.cols = cols; painted.push(c); }
+    if (isFinite(s.x) && isFinite(s.z)) { c.x = s.x; c.z = s.z; c.yaw = s.yaw || 0; }
+  });
+  assignParking(worldCars);
+  worldCars.forEach(c => painted.includes(c) ? rebuildCarMesh(c) : syncCar(c));
+} catch (e) {}
+function saveCars() {
+  localStorage.setItem(CARS_KEY, JSON.stringify(worldCars.map(c =>
+    ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3), cols: c.cols }))));
+}
+addEventListener('beforeunload', saveCars);
+
+// ---- the stable's horses: same idea, just position and heading (no paint) ----
+const HORSES_KEY = 'villagewalk_horses';
+try { // restore where each horse was left, rather than back in its stall
+  (JSON.parse(localStorage.getItem(HORSES_KEY) || '[]')).forEach((s, i) => {
+    if (!s || !horses[i]) return;
+    const h = horses[i];
+    if (isFinite(s.x) && isFinite(s.z)) { h.x = s.x; h.z = s.z; h.yaw = s.yaw || 0; syncHorse(h); }
+  });
+} catch (e) {}
+function saveHorses() {
+  localStorage.setItem(HORSES_KEY, JSON.stringify(horses.map(h =>
+    ({ x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }))));
+}
+addEventListener('beforeunload', saveHorses);
+
+function carsSnapshot() {
+  return worldCars.map(c => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3),
+                               drv: c.driver, cols: c.cols }));
+}
+function applyCarsSnapshot(cars) {
+  if (!cars) return;
+  cars.forEach((s, i) => {
+    const c = worldCars[i];
+    if (!c) return;
+    c.x = s.x; c.z = s.z; c.yaw = s.yaw;
+    c.driver = s.drv || null;
+    if (s.cols && (s.cols.body || s.cols.trim || s.cols.wheel)) {
+      c.cols = s.cols;
+      rebuildCarMesh(c);
+    } else syncCar(c);
+  });
+}
+
+function claimCar(i) {
+  const c = worldCars[i];
+  if (c.driver && c.driver !== myId()) { toast('Someone is already driving that!'); return; }
+  c.driver = myId();
+  playerCar = c;
+  driving = true;
+  yaw = c.yaw + Math.PI;
+  pitch = 0;
+  if (net.mode === 'host') hostBroadcast({ t: 'carSt', i, drv: 'host' });
+  else netSend({ t: 'carTake', i });
+  toast('W / S — drive · A / D — steer · E — get out');
+}
+
+// step out: the car stays where it is and becomes free for everyone
+function freeMyCar() {
+  const c = playerCar;
+  if (!c) return;
+  const i = worldCars.indexOf(c);
+  c.driver = null;
+  syncCar(c);
+  if (net.mode === 'host')
+    hostBroadcast({ t: 'carSt', i, drv: null, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3) });
+  else
+    netSend({ t: 'carPark', i, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3) });
+  playerCar = null;
+  saveCars();
+}
+
+function myId() { return net.mode === 'host' ? 'host' : (net.peer ? net.peer.id : 'me'); }
+function playerCount() { return 1 + remotePlayers.size; }
+function nameOf(pid) {
+  if (pid === GONE) return HAND.goneName;
+  if (pid === myId()) return myAp.name;
+  const rp = remotePlayers.get(pid);
+  return rp ? rp.name : 'Player';
+}
+
+// ---- avatars for remote players ----
+function makeNameSprite(name) {
+  const cv = document.createElement('canvas');
+  let c2 = cv.getContext('2d');
+  c2.font = 'bold 44px Georgia, serif';
+  cv.width = Math.max(60, Math.ceil(c2.measureText(name).width) + 24);
+  cv.height = 58;
+  c2 = cv.getContext('2d');
+  c2.font = 'bold 44px Georgia, serif';
+  c2.textAlign = 'center'; c2.textBaseline = 'middle';
+  c2.lineWidth = 8; c2.strokeStyle = 'rgba(20,14,8,0.85)';
+  c2.strokeText(name, cv.width / 2, 30);
+  c2.fillStyle = '#ffffff';
+  c2.fillText(name, cv.width / 2, 30);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  spr.scale.set(cv.width * 0.006, cv.height * 0.006, 1);
+  return spr;
+}
+
+// ---- hairstyles (cut at the salon on the market square) ----
+// Each builder returns meshes in avatar space: the head is a 0.24 sphere at y 1.62,
+// and the face looks down +z.
+const HAIR_STYLES = [
+  { id: 'short',    name: 'Short crop' },
+  { id: 'bob',      name: 'Bob' },
+  { id: 'long',     name: 'Long' },
+  { id: 'ponytail', name: 'Ponytail' },
+  { id: 'bun',      name: 'Top bun' },
+  { id: 'pigtails', name: 'Pigtails' },
+  { id: 'afro',     name: 'Afro' },
+  { id: 'mohawk',   name: 'Mohawk' },
+  { id: 'bald',     name: 'Clean shave' },
+];
+function makeHair(style, hairM) {
+  const out = [];
+  const add = (geo, x, y, z, rx = 0) => {
+    const m = new THREE.Mesh(geo, hairM);
+    m.position.set(x, y, z);
+    m.rotation.x = rx;
+    out.push(m);
+    return m;
+  };
+  // The eyes sit at y 1.60 and stick out to z 0.26, so any hair wider than the
+  // skull has to stay BEHIND them or it swallows the face. Everything here is
+  // built from two kinds of solid piece: a cap that hugs the crown (it ends
+  // above the brow), and volumes placed at the sides and back of the head.
+  // Nothing crosses the face, and nothing is a thin open shell — those read as
+  // floating arcs up close.
+  const crown = (r, sweep, cy = 1.64) =>
+    add(new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI * sweep), 0, cy, 0);
+  // a rounded lump of hair: a sphere squashed to shape, so nothing reads as a
+  // hard-edged box stuck to the head
+  const blob = (r, sx, sy, sz, x, y, z) => {
+    const m = add(new THREE.SphereGeometry(r, 12, 8), x, y, z);
+    m.scale.set(sx, sy, sz);
+    return m;
+  };
+  // matching lumps down both sides of the head, tucked back past the cheekbone
+  const sides = (r, sx, sy, sz, x, y, z) => { blob(r, sx, sy, sz, -x, y, z); blob(r, sx, sy, sz, x, y, z); };
+  switch (style) {
+    case 'bald':
+      break;
+    case 'bob':
+      crown(0.265, 0.42, 1.63);
+      sides(0.13, 0.72, 1.55, 1.1, 0.2, 1.52, -0.05);                 // down to the jaw
+      blob(0.16, 1.45, 1.15, 0.8, 0, 1.52, -0.16);                    // and round the back
+      break;
+    case 'long':
+      crown(0.258, 0.42);
+      sides(0.13, 0.72, 2.1, 1.1, 0.2, 1.44, -0.04);
+      blob(0.17, 1.35, 2.0, 0.75, 0, 1.4, -0.17);                     // falls down the back
+      break;
+    case 'ponytail':
+      crown(0.255, 0.44);
+      blob(0.15, 1.15, 0.95, 0.65, 0, 1.58, -0.16);                   // swept back to the nape
+      add(new THREE.SphereGeometry(0.085, 8, 6), 0, 1.56, -0.24);     // the tie
+      add(new THREE.CylinderGeometry(0.055, 0.03, 0.44, 8), 0, 1.34, -0.3, 0.33);
+      break;
+    case 'bun':
+      crown(0.255, 0.4);
+      add(new THREE.SphereGeometry(0.11, 10, 8), 0, 1.88, -0.04);
+      break;
+    case 'pigtails':
+      crown(0.255, 0.44);
+      blob(0.15, 1.15, 0.8, 0.65, 0, 1.62, -0.15);                    // gathered at the back
+      for (const sx of [-1, 1]) {          // bobble sits against the head, tail hangs from it
+        blob(0.1, 0.65, 0.9, 1.0, sx * 0.21, 1.66, -0.05);
+        add(new THREE.SphereGeometry(0.085, 8, 6), sx * 0.25, 1.58, -0.06);
+        add(new THREE.CylinderGeometry(0.055, 0.03, 0.3, 8), sx * 0.27, 1.42, -0.08);
+      }
+      break;
+    case 'afro': {                          // a cluster of puffs — big, round, and solid
+      const puffs = [[0, 1.87, -0.04, 0.2], [0, 1.7, -0.22, 0.19],
+                     [-0.22, 1.75, -0.05, 0.18], [0.22, 1.75, -0.05, 0.18],
+                     [-0.19, 1.58, -0.14, 0.16], [0.19, 1.58, -0.14, 0.16],
+                     [-0.13, 1.82, 0.11, 0.15], [0.13, 1.82, 0.11, 0.15]];
+      for (const [px, py, pz, pr] of puffs)
+        add(new THREE.SphereGeometry(pr, 10, 8), px, py, pz);
+      break;
+    }
+    case 'mohawk':
+      crown(0.25, 0.3);
+      for (let i = 0; i < 7; i++) { // crest running front to back, tallest in the middle
+        const h = 0.3 - Math.abs(i - 3) * 0.05;
+        add(new THREE.BoxGeometry(0.1, h, 0.08), 0, 1.83 + h / 2, 0.21 - i * 0.07);
+      }
+      break;
+    default: // 'short'
+      crown(0.255, 0.34);
+  }
+  return out;
+}
+
+function makeAvatar(ap) {
+  const g = new THREE.Group();
+  const shirtM = new THREE.MeshLambertMaterial({ color: ap.shirt });
+  const skinM = new THREE.MeshLambertMaterial({ color: ap.skin });
+  const pantsM = new THREE.MeshLambertMaterial({ color: ap.pants });
+  const hairM = new THREE.MeshLambertMaterial({ color: ap.hair });
+  const legs = [], arms = [];
+  for (const sx of [-0.13, 0.13]) {
+    const hip = new THREE.Group();
+    hip.position.set(sx, 0.72, 0);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.72, 0.22), pantsM);
+    leg.position.y = -0.36; leg.castShadow = true;
+    hip.add(leg); g.add(hip); legs.push(hip);
+  }
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.65, 0.32), shirtM);
+  torso.position.y = 1.05; torso.castShadow = true; g.add(torso);
+  for (const sx of [-0.36, 0.36]) {
+    const sh = new THREE.Group();
+    sh.position.set(sx, 1.3, 0);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.6, 0.18), shirtM);
+    arm.position.y = -0.28; arm.castShadow = true; sh.add(arm);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.16), skinM);
+    hand.position.y = -0.6; sh.add(hand);
+    g.add(sh); arms.push(sh);
+  }
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), skinM);
+  head.position.y = 1.62; head.castShadow = true; g.add(head);
+  for (const piece of makeHair(ap.style, hairM)) g.add(piece);
+  for (const ex of [-0.085, 0.085]) {
+    const white = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), mat.white);
+    white.position.set(ex, 1.6, 0.2); g.add(white);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 5),
+                                new THREE.MeshLambertMaterial({ color: ap.eye }));
+    iris.position.set(ex, 1.6, 0.235); g.add(iris);
+  }
+  const nameSpr = makeNameSprite(ap.name || 'Player');
+  nameSpr.position.y = 2.12;
+  g.add(nameSpr);
+  return { group: g, legs, arms };
+}
+
+// ---- held items: whatever is in my hands, mirrored into everyone else's hands ----
+// The local copies live on the camera (only I see those), so remote players get a
+// clone of the same mesh parented to their avatar's right hand instead.
+function heldKey() {
+  for (const k in hands) if (hands[k].visible) return k;
+  return null;
+}
+function heldWater() { return bucket.visible && bucket.userData.water.visible ? 1 : 0; }
+
+function setRemoteHeld(rp, key, water) {
+  const tag = key ? key + (key === 'bucket' && water ? '+w' : '') : null;
+  if (rp.heldTag === tag) return;
+  rp.heldTag = tag;
+  if (rp.held) { rp.av.arms[1].remove(rp.held); rp.held = null; }
+  if (!key || !hands[key]) return;
+  const item = hands[key].clone(true);
+  item.position.set(0, -0.72, 0.12); // just past the hand, in front of the avatar
+  item.rotation.set(0, 0, 0);
+  item.visible = true;
+  if (key === 'bucket') {
+    const w = item.getObjectByName('water');
+    if (w) w.visible = !!water;
+  }
+  rp.av.arms[1].add(item); // right hand, so it swings along with the walk cycle
+  rp.held = item;
+}
+
+function addRemote(id, ap, pose) {
+  removeRemote(id);
+  const av = makeAvatar(ap);
+  scene.add(av.group);
+  const rp = { id, name: ap.name, ap, av, walk: 0, held: null, heldTag: null,
+               cur: { x: -46, y: PLAYER.height, z: -22, yaw: 0 }, tgt: pose || null };
+  if (pose) Object.assign(rp.cur, pose);
+  rp.ballMesh = golfBallMesh(typeof ap.ball === 'number' ? ap.ball : GOLF_BALL_COLOURS[0]);
+  rp.ballMesh.visible = false;             // only shown once they have played a shot
+  scene.add(rp.ballMesh);
+  remotePlayers.set(id, rp);
+  updateMpHud(); renderQuests();
+  claimBallColour();                       // make sure our colours still differ
+  return rp;
+}
+function dropRig(rp) {
+  if (rp.rig) { scene.remove(rp.rig.mesh); rp.rig = null; }
+}
+function dropRaceCar(rp) {
+  if (rp.raceCar) { scene.remove(rp.raceCar.mesh); rp.raceCar = null; }
+}
+function removeRemote(id) {
+  const rp = remotePlayers.get(id);
+  if (!rp) return;
+  scene.remove(rp.av.group);
+  if (rp.ballMesh) scene.remove(rp.ballMesh);
+  dropRaceCar(rp);
+  dropRig(rp);
+  if (rp.mount) rp.mount.remote = false;
+  remotePlayers.delete(id);
+  updateMpHud(); renderQuests();
+}
+function setRemoteAp(id, ap) {
+  const rp = remotePlayers.get(id);
+  if (!rp) return;
+  const looks = a => JSON.stringify({ ...a, ball: 0 }), same = looks(ap) === looks(rp.ap);
+  rp.ap = ap; rp.name = ap.name;
+  if (!same) {                         // a new ball alone needs no new body
+    scene.remove(rp.av.group);
+    rp.av = makeAvatar(ap);
+    rp.held = null; rp.heldTag = null; // new arms — the next pose re-attaches the item
+    scene.add(rp.av.group);
+  }
+  if (rp.ballMesh && typeof ap.ball === 'number') rp.ballMesh.material.color.setHex(ap.ball);
+  claimBallColour();
+}
+
+// ---- networking ----
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const mpStatusEl = document.getElementById('mpStatus');
+const mpHudEl = document.getElementById('mpHud');
+function mpStatus(msg) { mpStatusEl.textContent = msg; }
+function updateMpHud() {
+  if (!net.mode) { mpHudEl.style.display = 'none'; return; }
+  const n = playerCount();
+  mpHudEl.style.display = 'block';
+  mpHudEl.textContent = (net.mode === 'host' ? `HOSTING · code ${net.code}` : `JOINED ${net.code}`) +
+                        ` · ${n} player${n > 1 ? 's' : ''}`;
+}
+function netSend(msg) {
+  if (!net.mode) return;
+  if (net.mode === 'host') { msg.id = 'host'; hostBroadcast(msg); }
+  else if (HAND.on || HAND.settling) { if (/^(sd|ses)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
+  else if (net.host && net.host.open) net.host.send(msg);
+}
+function hostBroadcast(msg, except) {
+  for (const c of net.conns) if (c !== except && c.open) c.send(msg);
+}
+
+function showHostCode() {
+  const codeEl = document.getElementById('mpCodeShow');
+  codeEl.textContent = net.code;
+  codeEl.style.display = 'block';
+  mpStatus('Hosting! Friends enter this code and press Join:');
+}
+function wireHost(peer) {
+  peer.on('connection', conn => {
+    conn.on('data', d => hostOnData(conn, d));
+    conn.on('close', () => hostDrop(conn));
+    conn.on('error', () => hostDrop(conn));
+  });
+  peer.on('error', e => { if (e.type === 'unavailable-id' && net.mode === 'host' && net.peer === peer) stepDown(); });
+  // the introductions server can drop us without touching anyone already playing
+  peer.on('disconnected', () => { if (net.peer === peer && !peer.destroyed) setTimeout(() => { if (peer.disconnected && !peer.destroyed) peer.reconnect(); }, 2000); });
+}
+function hostGame() {
+  if (net.mode || net.peer) return;
+  const code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  mpStatus('Starting host...');
+  const peer = new Peer('villagewalk-' + code);
+  net.peer = peer;
+  peer.on('open', () => {
+    net.mode = 'host'; net.code = code;
+    showHostCode();
+    updateMpHud(); renderQuests();
+  });
+  wireHost(peer);
+  peer.on('error', e => {
+    if (net.mode || net.peer !== peer) return;   // only while this one is starting up
+    mpStatus('Host error: ' + e.type + ' — try again');
+    peer.destroy(); net.peer = null;
+  });
+}
+
+// Everyone's latest position in one message a tick, rather than one each
+function hostSendPoses(mine) {
+  const p = mine ? [{ ...mine, id: 'host' }] : [];
+  for (const rp of remotePlayers.values()) if (rp.fresh) { p.push({ ...rp.tgt, id: rp.id }); rp.fresh = false; }
+  if (p.length) hostBroadcast({ t: 'poses', p });
+}
+function snapPose() {
+  return { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2), yaw: +yaw.toFixed(3),
+           gx: +golf.x.toFixed(2), gz: +golf.z.toFixed(2) };
+}
+
+function hostOnData(conn, d) {
+  switch (d.t) {
+    case 'bye': hostDrop(conn); break;
+    case 'hi': {
+      if (d.back && handBack(conn, d)) break;
+      const stale = net.conns.find(c => c.peer === conn.peer);
+      if (stale) hostDrop(stale);
+      net.conns.push(conn);
+      const joiner = addRemote(conn.peer, d.ap, null);
+      joiner.pairs = d.pairs || {};
+      remoteScores.set(conn.peer, d.scores || null);
+      rememberScores(d.ap && d.ap.uid, d.ap && d.ap.name, d.scores);
+      hostBroadcast({ t: 'rivals', who: [{ uid: d.ap && d.ap.uid, name: d.ap && d.ap.name, scores: d.scores }] }, conn);
+      hostBroadcastBoard();
+      hostSendOrder();
+      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), board: sessionBoard,
+        rivals: [{ uid: myAp.uid, name: myAp.name, scores: myScores },
+                 ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
+                    .map(r => ({ uid: uidOf(r), name: r.name, scores: remoteScores.get(r.id) }))],
+        players: [{ id: 'host', ap: myAp, pose: snapPose() },
+                  ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
+                     .map(r => ({ id: r.id, ap: r.ap, pose: r.tgt }))] });
+      hostBroadcast({ t: 'join', id: conn.peer, ap: d.ap }, conn);
+      toast(`${d.ap.name} joined the village!`);
+      hostBroadcast({ t: 'toast', msg: `${d.ap.name} joined the village!` }, conn);
+      hostSyncTeamStart();
+      break;
+    }
+    case 'pose': {
+      const rp = remotePlayers.get(conn.peer);
+      if (!rp) break;
+      rp.tgt = d; rp.fresh = true;
+      if (document.hidden) hostSendPoses();   // no frames run in a tab nobody can see
+      break;
+    }
+    case 'ap': setRemoteAp(conn.peer, d.ap); hostBroadcast({ t: 'ap', id: conn.peer, ap: d.ap }, conn); break;
+    case 'carTake': { // first come, first served — the host referees
+      const c = worldCars[d.i];
+      if (!c) break;
+      if (!c.driver || c.driver === conn.peer) {
+        c.driver = conn.peer;
+        hostBroadcast({ t: 'carSt', i: d.i, drv: conn.peer }, conn);
+      } else {
+        conn.send({ t: 'carSt', i: d.i, drv: c.driver,
+                    x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3) });
+      }
+      break;
+    }
+    case 'carPark': {
+      const c = worldCars[d.i];
+      if (!c || c.driver !== conn.peer) break;
+      c.driver = null;
+      c.x = d.x; c.z = d.z; c.yaw = d.yaw;
+      syncCar(c);
+      hostBroadcast({ t: 'carSt', i: d.i, drv: null, x: d.x, z: d.z, yaw: d.yaw }, conn);
+      break;
+    }
+    case 'carPaint': {
+      const c = worldCars[d.i];
+      if (!c) break;
+      c.cols = d.cols;
+      rebuildCarMesh(c);
+      hostBroadcast({ t: 'carPaint', i: d.i, cols: d.cols }, conn);
+      break;
+    }
+    case 'mpReq': startMpQuest(); break;
+    case 'mpHit': hostMpHit(conn.peer, d.i); break;
+    // a casual kick: clients ask, the host kicks (not while a match has the ball)
+    case 'kick': if (ownBall() && !(COMP.on && COMP.on.goals)) { ball.vx = d.vx; ball.vz = d.vz; } break;
+    case 'scoreUpd': {
+      remoteScores.set(conn.peer, d.scores);
+      const rp = remotePlayers.get(conn.peer);
+      rememberScores(uidOf(rp), rp && rp.name, d.scores);
+      hostBroadcast({ t: 'rivals', who: [{ uid: uidOf(rp), name: rp && rp.name, scores: d.scores }] }, conn);
+      hostBroadcastBoard();
+      break;
+    }
+    case 'show': hostShow(conn.peer, d); break;
+    default: hostSesMsg(conn.peer, d);
+  }
+}
+function hostDrop(conn) {
+  const i = net.conns.indexOf(conn);
+  if (i < 0) return;                 // already dealt with
+  net.conns.splice(i, 1);
+  hostSendOrder();
+  hostForget(conn.peer);
+  hostSyncTeamStart();
+  hostBroadcastBoard();
+}
+// free a car where it stands
+function hostFreeCar(c, i) {
+  c.driver = null;
+  syncCar(c);
+  hostBroadcast({ t: 'carSt', i, drv: null, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(3) });
+}
+function hostForget(pid) {
+  const rp = remotePlayers.get(pid);
+  if (rp) {
+    toast(`${rp.name} left.`);
+    hostSesDrop(pid);
+    hostBroadcast({ t: 'leave', id: pid });
+    removeRemote(pid);
+  }
+  worldCars.forEach((c, i) => { if (c.driver === pid && !c.temp) hostFreeCar(c, i); });
+  remoteScores.delete(pid);
+}
+
+function joinGame(code) {
+  if (net.mode || net.peer || !code || code.length < 4) { if (!code || code.length < 4) mpStatus('Enter the 5-letter code first.'); return; }
+  mpStatus('Connecting...');
+  const peer = new Peer();
+  net.peer = peer;
+  peer.on('error', e => {
+    if (net.mode) { if (HAND.on && HAND.fail) HAND.fail(); return; }
+    if (net.peer !== peer) return;
+    mpStatus('Could not join (' + e.type + ') — check the code.');
+    peer.destroy(); net.peer = null;
+    if (HAND.retry > 0) { HAND.retry--; setTimeout(() => joinGame(code), 2000); }
+  });
+  peer.on('open', () => {
+    const conn = peer.connect('villagewalk-' + code.toUpperCase().trim(), { reliable: true });
+    conn.on('open', () => {
+      HAND.retry = 0;
+      net.mode = 'client'; net.host = conn; net.code = code.toUpperCase().trim();
+      conn.send({ t: 'hi', ap: myAp, scores: myScores, pairs: myPairs });
+      mpStatus(`Joined ${net.code}! ${playWord()} to play.`);
+      updateMpHud(); renderQuests();
+    });
+    wireToHost(conn);
+  });
+}
+function wireToHost(conn) {
+  HAND.heard = performance.now();
+  conn.on('data', d => { if (net.host === conn) { HAND.heard = performance.now(); clientOnData(d); } });
+  conn.on('close', () => { if (net.host === conn) hostLost(); });
+}
+function clientOnData(d) {
+  switch (d.t) {
+    case 'bye': hostLost(); break;
+    case 'hb': break;
+    case 'order': HAND.order = d.o; break;
+    case 'moved': handMoved(d); break;
+    case 'show': onShow(d.from, d); break;
+    case 'showFx': if (!COMP.on) spawnRemoteFx(d.m); break;
+    case 'settled': HAND.settling = false; handFlush(); break;
+    case 'welcome': {
+      if (HAND.on) {                 // the same host after all, but it had given us up
+        HAND.on = false;
+        if (compShared(COMP.on)) endCompetition('You lost the connection for a moment, so the game is over.');
+        else if (mg) mgFinish('You lost the connection for a moment, so the game is over.');
+        for (const id of [...remotePlayers.keys()]) removeRemote(id);
+      }
+      for (const p of d.players) addRemote(p.id, p.ap, p.pose);
+      applyMpSnapshot(d.mp);
+      applyCarsSnapshot(d.cars); // cars sit where the host says they are
+      sessionBoard = d.board || null;
+      for (const r of d.rivals || []) rememberScores(r.uid, r.name, r.scores);
+      if (scoreboardOpen) renderScoreboard();
+      break;
+    }
+    case 'carSt': {
+      const c = worldCars[d.i];
+      if (!c) break;
+      const wasMine = playerCar === c;
+      c.driver = d.drv || null;
+      if (d.x !== undefined && !(wasMine && d.drv === myId())) {
+        c.x = d.x; c.z = d.z; c.yaw = d.yaw;
+        syncCar(c);
+      }
+      if (wasMine && d.drv && d.drv !== myId()) { // lost the race for this car
+        driving = false;
+        playerCar = null;
+        pos.set(c.x + Math.cos(c.yaw) * 1.7, PLAYER.height, c.z - Math.sin(c.yaw) * 1.7);
+        vel.y = 0;
+        toast('Someone else got there first!');
+      }
+      break;
+    }
+    case 'carPaint': {
+      const c = worldCars[d.i];
+      if (!c) break;
+      c.cols = d.cols;
+      rebuildCarMesh(c);
+      break;
+    }
+    case 'veh': {
+      vehNet.on = true;
+      vehNet.cyc = d.cyc;
+      for (let i = 0; i < vehicles.length; i++) {
+        vehicles[i].sT = d.s[i];
+        vehicles[i].waitT = d.w[i];
+      }
+      break;
+    }
+    case 'join': addRemote(d.id, d.ap, null); break;
+    case 'leave': removeRemote(d.id); break;
+    case 'poses':
+      for (const p of d.p) { const rp = remotePlayers.get(p.id); if (rp) rp.tgt = p; }
+      break;
+    case 'ap': setRemoteAp(d.id, d.ap); break;
+    case 'toast': toast(d.msg); break;
+    case 'mp': applyMpSnapshot(d); if (d.msg) toast(d.msg); break;
+    case 'scoreBoard': sessionBoard = d.board; if (scoreboardOpen) renderScoreboard(); break;
+    case 'rivals': for (const r of d.who || []) rememberScores(r.uid, r.name, r.scores); break;
+    case 'sport': sportSnap.b = d.b; sportSnap.g = d.g; sportSnap.bo = d.bo; sportSnap.h = d.h; break;
+    default: sesOnMsg(d);
+  }
+}
+function clientReset() {
+  if (compShared(COMP.on)) endCompetition('Fixture over — the host left.');
+  const wasPlaying = !!mg;
+  sesReset();
+  for (const id of [...remotePlayers.keys()]) removeRemote(id);
+  specClear();
+  mgCleanup();
+  vehNet.on = false; // back to simulating traffic locally
+  for (const v of vehicles) delete v.sT;
+  for (const c of worldCars) if (playerCar !== c) c.driver = null; // everyone else is gone
+  remoteScores.clear();
+  sessionBoard = null;
+  if (scoreboardOpen) renderScoreboard();
+  HAND.on = HAND.settling = false; HAND.queue = [];
+  net.mode = null; net.host = null; net.code = null;
+  if (net.peer) { net.peer.destroy(); net.peer = null; }
+  if (wasPlaying) toast('Minigame over — the host left.');
+  updateMpHud(); renderQuests();
+}
+
+// ---- 40 team quests (require 2+ players; started at the plaza team board) ----
+const mpQuests = [
+  { t: 'gather', x: 0, z: 0, r: 4, title: 'Meet at the Well', desc: 'Warm-up: every player stands at the plaza well together.' },
+  { t: 'sync2', a: [-8, -8], b: [8, 8], la: 'south-west lamp', lb: 'north-east lamp', win: 6, title: 'Twin Flames', desc: 'Two players light opposite plaza lamps within six seconds of each other.' },
+  { t: 'collect', item: 'streamer', pts: [[-6, 14], [7, 15], [14, -6], [-14, 6], [0, -14], [-15, -13]], title: 'Scattered Streamers', desc: 'The wind blew festival streamers across the plaza. Collect all six as a team.' },
+  { t: 'relay', a: [64, 4], b: [1.5, -56.5], la: 'bakery door', lb: 'big-house porch', title: 'Hot Handoff', desc: 'One player picks up bread at the bakery; a DIFFERENT player must receive it at the big house porch.' },
+  { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Stage Huddle', desc: 'The whole team gathers at the plaza stage.' },
+  { t: 'collect', item: 'mushroom', pts: [[-21, -5], [22, -6], [-7, -23], [7, 21], [24, 8], [-23, 7], [8, -22], [-8, 23]], title: 'Mushroom Muster', desc: 'Eight mushrooms for the festival soup, spread all around the plaza ring.' },
+  { t: 'sync2', a: [52, 0], b: [0, 0], la: 'market square', lb: 'plaza well', win: 30, title: 'Market & Square', desc: 'Split up! One player signals from the market while another answers from the well — within 30 seconds.' },
+  { t: 'relay', a: [49, -37], b: [49, -47], la: 'maze gate', lb: 'maze heart', title: 'Maze Relay', desc: 'One player marks the maze entrance, then a DIFFERENT player must reach the maze heart.' },
+  { t: 'gather', x: 96, z: 15, r: 4, title: 'Summit Meeting', desc: "Every player climbs the eastern hill to the founder's cairn." },
+  { t: 'collect', item: 'litter', pts: [[28, -28], [28, 28], [-28, 28], [-28, -28], [0, 31], [0, -31], [31, 0], [-31, 0]],
+    // one distinct piece of rubbish per spot, in the same order as pts
+    items: ['apple core', 'banana peel', 'fish skeleton', 'bottle', 'plastic fork', 'knife', 'pizza box', 'can'],
+    title: 'Ring Litter Patrol', desc: 'Tidy the inner ring road for the parade — litter at all eight spots.' },
+  { t: 'sync2', a: [8, 24.4], b: [8, -24.4], la: 'north shelter', lb: 'south shelter', win: 20, title: 'Two Stops', desc: 'Check both inner bus shelters within 20 seconds of each other.' },
+  { t: 'relay', a: [0, -1.8], b: [-46.5, -31.5], la: 'the well', lb: "Mum's kitchen", title: 'Water Chain', desc: 'Draw water at the well; a DIFFERENT player delivers word to Mum in the kitchen.' },
+  { t: 'gather', x: -39.25, z: -30, r: 3.5, title: 'Pit Crew', desc: 'Team meeting in the garage, around the sports car.' },
+  { t: 'collect', item: 'confetti bag', pts: [[44, -4], [60, -4], [47, 7], [57, 7], [52, -8], [52, 14], [43, 14], [61, 14], [46, -8], [58, -8]], title: 'Confetti Crumbs', desc: 'Ten bags of confetti are hidden around the market square.' },
+  { t: 'sync2', a: [69.6, 6.5], b: [-67.6, 6], la: 'east ring shelter', lb: 'west ring shelter', win: 75, title: 'Crosstown Signals', desc: 'Signal from the east AND west ring-road shelters within 75 seconds — take the car or the bus!' },
+  { t: 'relay', a: [44.5, 6.5], b: [52, -3], la: 'the forge', lb: "the founder's statue", title: 'Iron Errand', desc: "Collect a bracket from the forge; a DIFFERENT player fits it at the founder's plinth." },
+  { t: 'gather', x: 49, z: -47, r: 2.5, title: 'Heart of Hedges', desc: 'The ENTIRE team meets in the heart of the hedge maze.' },
+  { t: 'collect', item: 'lost lantern', pts: [[-46, -14], [20, -46], [-24, 44], [64, 22], [-60, 14], [36, -18], [-6, 66], [70, 14], [-27, -45], [12, 50]], title: 'Lost Lanterns', desc: 'Ten festival lanterns blew away across the whole village. Split up and find them all.' },
+  { t: 'sync2', a: [0, 74], b: [0, -74], la: 'north ring road', lb: 'south ring road', win: 60, title: 'Poles Apart', desc: 'One player on the northern ring road, one on the southern — signal within 60 seconds.' },
+  { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Curtain Call', desc: 'The whole troupe takes a bow together at the plaza stage!' },
+
+  // ---- the next twenty range further afield and demand tighter teamwork ----
+  { t: 'gather', x: 100, z: 0, r: 4, title: 'Avenue Meet', desc: 'Everyone regroups out on the new avenue before pressing on to the park.' },
+  { t: 'sync2', a: [68, 30], b: [104, -10], la: 'avenue north corner', lb: 'avenue south corner', win: 45, title: 'Avenue Echo', desc: 'Signal from both ends of the avenue within 45 seconds — it is a fair run between them.' },
+  { t: 'collect', item: 'bunting roll', pts: [[70, 10], [90, -6], [110, 14], [128, -8], [144, 10], [158, -6], [176, 14], [96, 20], [120, -18], [150, 22]], title: 'Bunting the Avenue', desc: 'Ten rolls of bunting need stringing the length of the avenue.' },
+  { t: 'relay', a: [110, -30.5], b: [166, -30], la: 'the stables', lb: 'the pool hall', title: 'Stable to Pool', desc: 'One player grabs a feed bucket at the stables; a DIFFERENT player must deliver it to the pool hall.' },
+  { t: 'gather', x: 180, z: 18, r: 3, title: 'Pitchside Huddle', desc: 'The team huddles on the football pitch before the big kick-off.' },
+  { t: 'sync2', a: [118, 16], b: [102, 74], la: 'the running track', lb: 'the golf links', win: 40, title: 'Track & Links', desc: 'Signal from the track AND the golf links within 40 seconds — it is a long way between them.' },
+  { t: 'collect', item: 'rosette', pts: [[110, -30], [120, -68], [180, 18], [118, 16], [166, -30], [160, -46], [102, 74], [207, -75], [182, 84], [158, 20], [140, 54], [140, -54]], title: 'Rosettes All Round', desc: 'Twelve prize rosettes need collecting from every corner of the sports park.' },
+  { t: 'relay', a: [160, -46], b: [207, -75], la: 'the archery field', lb: 'the boathouse', title: 'Field to Boathouse', desc: 'One player recovers a stray arrow at the archery field; a DIFFERENT player must carry it to the boathouse.' },
+  { t: 'gather', x: 52, z: 0, r: 5, title: 'Full Village Roll Call', desc: 'Every last one of you gathers back in the market square to be counted.' },
+  { t: 'sync2', a: [-58, 22], b: [186, 18], la: 'the west lane', lb: 'the tennis courts', win: 90, title: 'West to Tennis', desc: 'Signal from the far west lane AND the tennis courts within 90 seconds — nearly the whole width of the map.' },
+  { t: 'collect', item: 'festival flag', pts: [[-40, -20], [40, -20], [-40, 20], [40, 20], [60, 10], [-60, 10], [90, -5], [130, 5], [170, -5], [0, 60], [0, -60], [110, -60], [200, -20], [-30, 60]], title: 'Flags for the Route', desc: 'Fourteen flags need planting the whole way along the parade route, from the village out to the park.' },
+  { t: 'relay', a: [10.5, 46], b: [112, -104], la: 'the north flower fields', lb: 'the old racecourse', title: 'North to the Course', desc: 'One player picks a bouquet up north; a DIFFERENT player must carry it all the way to the racecourse.' },
+  { t: 'gather', x: 112, z: -104, r: 4, title: 'Racecourse Reunion', desc: 'The team meets far out at the old racecourse, further than anyone has walked together yet.' },
+  { t: 'sync2', a: [-46, -7.6], b: [206, -64], la: 'the west quarter', lb: 'the boathouse lake', win: 50, title: 'Coast to Coast', desc: 'Signal from the western houses AND the boathouse lake within 50 seconds — take vehicles, you will need them.' },
+  { t: 'collect', item: 'lantern oil jar', pts: [[-30, -30], [30, -30], [-30, 30], [30, 30], [80, 0], [-80, 0], [0, 80], [0, -80], [120, 20], [120, -40], [160, 40], [160, -60], [200, -30], [-50, -40], [50, 60], [90, 90]], title: 'Oil for Every Lantern', desc: 'Sixteen jars of lantern oil are scattered the length and breadth of the village and park.' },
+  { t: 'relay', a: [102, 74], b: [-58, 22], la: 'the golf links', lb: 'the west lane', title: 'Links to the West', desc: 'One player takes a golf ball at the links; a DIFFERENT player must carry it clear across to the west lane.' },
+  { t: 'gather', x: -13.5, z: 0, r: 3, title: 'One Last Muster', desc: 'One final gathering at the plaza stage before the closing signal.' },
+  { t: 'sync2', a: [0, 74], b: [112, -104], la: 'the north ring road', lb: 'the old racecourse', win: 45, title: 'Ring to Racecourse', desc: 'Signal from the northern ring road AND the racecourse within 45 seconds — the longest stretch of all.' },
+  { t: 'collect', item: 'festival banner', pts: [[-60, -60], [60, -60], [-60, 60], [60, 60], [0, 3.2], [100, 0], [-100, 0], [150, 0], [180, 20], [180, -20], [140, 54], [140, -54], [207, -75], [102, 74], [-58, 22], [-46, -7.6], [10.5, 46], [112, -104]], title: 'Banners of the Whole Village', desc: 'Eighteen banners, one for every corner of the village and the park beyond — the biggest haul yet.' },
+  { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Grand Finale Bow', desc: 'Every player who ever wore a team badge takes one last bow together at the plaza stage!' },
+];
+let mpQ = { idx: 0, state: 'none', prog: 0, taken: [], aBy: null, aT: 0 };
+const mpOrbs = [];
+function activeMpQuest() { return mpQuests[mpQ.idx] || null; }
+function mpSnapshot() { return { t: 'mp', idx: mpQ.idx, state: mpQ.state, prog: mpQ.prog, taken: mpQ.taken, aBy: mpQ.aBy }; }
+function applyMpSnapshot(s) {
+  if (!s) return;
+  if (s.fin) recordTeamProgress(s.fin);
+  mpQ.idx = s.idx; mpQ.state = s.state; mpQ.prog = s.prog;
+  mpQ.taken = s.taken || []; mpQ.aBy = s.aBy || null;
+  rebuildMpOrbs(); renderQuests();
+}
+function broadcastMp(msg, fin) {
+  const s = mpSnapshot();
+  if (msg) s.msg = msg;
+  if (fin) s.fin = fin;   // fin = the quest number just finished, for the tallies
+  hostBroadcast(s);
+  applyMpSnapshot(s);
+  if (msg) toast(msg);
+}
+// Line the lobby up on the right quest. Never mid-quest: a roster change during
+// one is applied the moment it finishes.
+function hostSyncTeamStart() {
+  if (net.mode !== 'host' || mpQ.state === 'active') return;
+  const idx = groupStartIdx();
+  if (idx === mpQ.idx) return;
+  const back = idx < mpQ.idx;
+  mpQ.idx = idx; mpQ.prog = 0; mpQ.taken = []; mpQ.aBy = null;
+  broadcastMp(back ? `Team quests rewound to ${idx + 1}/${mpQuests.length} — the newest of you starts there.`
+                   : `Team quests resume at ${idx + 1}/${mpQuests.length} — welcome back!`);
+}
+
+function startMpQuest() {
+  if (net.mode !== 'host' || playerCount() < 2 || mpQ.state === 'active' || mpQ.idx >= mpQuests.length) return;
+  mpQ.state = 'active'; mpQ.prog = 0; mpQ.taken = []; mpQ.aBy = null;
+  broadcastMp(`Team quest started: ${activeMpQuest().title}`);
+}
+function completeMpQuest() {
+  const q = activeMpQuest();
+  mpQ = { idx: mpQ.idx + 1, state: 'none', prog: 0, taken: [], aBy: null, aT: 0 };
+  broadcastMp(`Team quest complete: ${q.title} (${mpQ.idx}/${mpQuests.length})`, mpQ.idx);
+  hostSyncTeamStart();   // a newcomer who arrived mid-quest is taken into account now
+}
+function hostMpHit(pid, i) {
+  const q = activeMpQuest();
+  if (net.mode !== 'host' || !q || mpQ.state !== 'active') return;
+  if (q.t === 'collect') {
+    if (mpQ.taken.includes(i)) return;
+    mpQ.taken.push(i); mpQ.prog = mpQ.taken.length;
+    if (mpQ.prog >= q.pts.length) completeMpQuest();
+    else broadcastMp(`${mpItemName(q, i)} collected by ${nameOf(pid)} (${mpQ.prog}/${q.pts.length})`);
+  } else if (q.t === 'sync2' || q.t === 'relay') {
+    if (i === 0) { mpQ.aBy = pid; mpQ.aT = performance.now(); broadcastMp(`${nameOf(pid)} marked the first spot (${q.la})!`); }
+    else if (!mpQ.aBy) broadcastMp(`Mark the first spot (${q.la}) first!`);
+    else if (mpQ.aBy === pid) broadcastMp('A DIFFERENT player must take the second spot!');
+    else if (q.t === 'sync2' && (performance.now() - mpQ.aT) / 1000 > q.win) { mpQ.aBy = null; broadcastMp('Too slow — the window closed. Try again!'); }
+    else completeMpQuest();
+  }
+}
+// a gathering does not wait for anyone off playing a sport
+function gatherNeed() {
+  let n = myActivity() ? 0 : 1;
+  for (const rp of remotePlayers.values()) if (!rp.tgt || !rp.tgt.b) n++;
+  return Math.max(2, n);
+}
+function playersInZone(x, z, r) {
+  let n = Math.hypot(pos.x - x, pos.z - z) < r ? 1 : 0;
+  for (const rp of remotePlayers.values())
+    if (Math.hypot(rp.cur.x - x, rp.cur.z - z) < r) n++;
+  return n;
+}
+// ground-level spot marker (ring + small floating orb) — replaces the old
+// giant translucent pillars, which towered over the whole village
+function makeSpotMarker(color, r) {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.72, r, 26),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  g.add(ring);
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6),
+    new THREE.MeshBasicMaterial({ color }));
+  orb.position.y = 1.15;
+  g.add(orb);
+  return g;
+}
+
+// ---- litter props for Ring Litter Patrol: a different piece of rubbish per spot ----
+const litterMats = {
+  bone:  new THREE.MeshLambertMaterial({ color: 0xeae4d2 }),
+  card:  new THREE.MeshLambertMaterial({ color: 0xc9a271 }),
+  glass: new THREE.MeshLambertMaterial({ color: 0x3f7a45 }),
+  tin:   new THREE.MeshLambertMaterial({ color: 0xb9bfc6 }),
+  plast: new THREE.MeshLambertMaterial({ color: 0xf2f2ef }),
+  peel:  new THREE.MeshLambertMaterial({ color: 0xe3c34a }),
+  flesh: new THREE.MeshLambertMaterial({ color: 0xf2e2b8 }),
+  skin:  new THREE.MeshLambertMaterial({ color: 0xc0332e }),
+  stalk: new THREE.MeshLambertMaterial({ color: 0x6a4a28 }),
+  dark:  new THREE.MeshLambertMaterial({ color: 0x3a3a40 }),
+};
+function makeLitterMesh(kind) {
+  const g = new THREE.Group();
+  const put = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(x, y, z);
+    o.rotation.set(rx, ry, rz);
+    o.castShadow = true;
+    g.add(o);
+    return o;
+  };
+  switch (kind) {
+    case 'apple core': // eaten to the middle: pale core, red ends, stalk on top
+      put(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 10), litterMats.flesh, 0, 0.16, 0);
+      put(new THREE.CylinderGeometry(0.13, 0.06, 0.08, 10), litterMats.skin, 0, 0.28, 0);
+      put(new THREE.CylinderGeometry(0.06, 0.13, 0.08, 10), litterMats.skin, 0, 0.04, 0);
+      put(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 6), litterMats.stalk, 0, 0.37, 0);
+      break;
+    case 'banana peel': // three strips splayed out from the stalk
+      put(new THREE.CylinderGeometry(0.03, 0.03, 0.1, 6), litterMats.stalk, 0, 0.11, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        put(new THREE.CylinderGeometry(0.018, 0.07, 0.34, 6), litterMats.peel,
+            Math.cos(a) * 0.14, 0.05, Math.sin(a) * 0.14, Math.cos(a) * 1.35, 0, -Math.sin(a) * 1.35);
+      }
+      break;
+    case 'fish skeleton': { // spine, ribs, skull and tail fin
+      put(new THREE.CylinderGeometry(0.018, 0.018, 0.5, 6), litterMats.bone, 0, 0.05, 0, 0, 0, Math.PI / 2);
+      for (let i = -2; i <= 2; i++)
+        put(new THREE.CylinderGeometry(0.011, 0.011, 0.17, 5), litterMats.bone, i * 0.075, 0.05, 0, Math.PI / 2, 0, 0);
+      put(new THREE.SphereGeometry(0.06, 8, 6), litterMats.bone, 0.29, 0.06, 0);
+      put(new THREE.ConeGeometry(0.09, 0.14, 4), litterMats.bone, -0.31, 0.05, 0, 0, 0, Math.PI / 2);
+      break;
+    }
+    case 'bottle': // green glass, tipped over on its side
+      put(new THREE.CylinderGeometry(0.09, 0.09, 0.3, 10), litterMats.glass, 0, 0.09, 0, 0, 0, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.045, 0.075, 0.1, 8), litterMats.glass, -0.2, 0.09, 0, 0, 0, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.045, 0.045, 0.12, 8), litterMats.glass, -0.31, 0.09, 0, 0, 0, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 8), litterMats.skin, -0.38, 0.09, 0, 0, 0, Math.PI / 2);
+      break;
+    case 'plastic fork':
+      put(new THREE.BoxGeometry(0.3, 0.02, 0.055), litterMats.plast, 0.09, 0.02, 0);
+      put(new THREE.BoxGeometry(0.07, 0.02, 0.11), litterMats.plast, -0.09, 0.02, 0);
+      for (const tz of [-0.04, 0, 0.04])
+        put(new THREE.BoxGeometry(0.12, 0.018, 0.022), litterMats.plast, -0.18, 0.02, tz);
+      break;
+    case 'knife':
+      put(new THREE.BoxGeometry(0.17, 0.035, 0.05), litterMats.dark, 0.13, 0.03, 0);
+      put(new THREE.BoxGeometry(0.28, 0.016, 0.075), litterMats.tin, -0.08, 0.025, 0);
+      put(new THREE.ConeGeometry(0.038, 0.1, 4), litterMats.tin, -0.26, 0.025, 0, 0, Math.PI / 4, -Math.PI / 2);
+      break;
+    case 'pizza box': { // flat carton with the lid propped open, a crust left inside
+      put(new THREE.BoxGeometry(0.5, 0.05, 0.5), litterMats.card, 0, 0.025, 0);
+      const lid = put(new THREE.BoxGeometry(0.5, 0.04, 0.5), litterMats.card, 0, 0.19, -0.34, -1.15);
+      lid.castShadow = true;
+      put(new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6), litterMats.peel, 0.1, 0.07, 0.08, 0, 0, Math.PI / 2);
+      break;
+    }
+    case 'can': // drinks can on its side, dented lid
+      put(new THREE.CylinderGeometry(0.085, 0.085, 0.26, 12), litterMats.tin, 0, 0.085, 0, 0, 0, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.07, 0.07, 0.02, 12), litterMats.dark, 0.14, 0.085, 0, 0, 0, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.088, 0.088, 0.07, 12), litterMats.skin, 0, 0.085, 0, 0, 0, Math.PI / 2);
+      break;
+    default:
+      put(new THREE.SphereGeometry(0.12, 8, 6), litterMats.card, 0, 0.12, 0);
+  }
+  return g;
+}
+// ---- distinct pickup props for the other team-quest collectibles, so nothing
+// on the ground is left as a plain floating orb ----
+function makeStreamerMesh(color) {
+  // a curled paper streamer: a chain of short flat strips arcing on the ground
+  const g = new THREE.Group();
+  const m = new THREE.MeshLambertMaterial({ color });
+  const n = 7, r = 0.22;
+  for (let i = 0; i < n; i++) {
+    const a = (i / (n - 1)) * Math.PI * 1.3;
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.05), m);
+    strip.position.set(Math.cos(a) * r, 0.02 + Math.sin(i * 1.7) * 0.015, Math.sin(a) * r);
+    strip.rotation.y = a + Math.PI / 2;
+    strip.castShadow = true;
+    g.add(strip);
+  }
+  return g;
+}
+function makeConfettiBagMesh() {
+  // a cinched cloth pouch with a knotted neck, spilling a few flecks of confetti
+  const g = new THREE.Group();
+  const sack = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), new THREE.MeshLambertMaterial({ color: 0xd9c090 }));
+  sack.scale.set(1, 0.85, 1);
+  sack.position.y = 0.14;
+  sack.castShadow = true;
+  g.add(sack);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 0.08, 8), new THREE.MeshLambertMaterial({ color: 0xb08a54 }));
+  neck.position.y = 0.26;
+  g.add(neck);
+  const tie = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 5, 8), new THREE.MeshLambertMaterial({ color: 0x8a5a2a }));
+  tie.position.y = 0.29;
+  tie.rotation.x = Math.PI / 2;
+  g.add(tie);
+  const flecks = [0xd93030, 0x40c8e0, 0xffd435, 0x4a9c4a, 0xd94aa8];
+  for (let i = 0; i < 5; i++) {
+    const fleck = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.03), new THREE.MeshLambertMaterial({ color: flecks[i] }));
+    fleck.position.set(Math.cos(i * 1.5) * 0.2, 0.008, Math.sin(i * 1.5) * 0.2);
+    fleck.rotation.y = i;
+    g.add(fleck);
+  }
+  return g;
+}
+function makeBuntingRollMesh() {
+  // a partly-unrolled string of triangular pennants
+  const g = new THREE.Group();
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.16, 10), new THREE.MeshLambertMaterial({ color: 0xe8dcc0 }));
+  roll.rotation.z = Math.PI / 2;
+  roll.position.y = 0.06;
+  roll.castShadow = true;
+  g.add(roll);
+  const flagColors = [0xd93030, 0xffd435, 0x40c8e0, 0x4a9c4a, 0xd94aa8];
+  for (let i = 0; i < flagColors.length; i++) {
+    const flag = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 3), new THREE.MeshLambertMaterial({ color: flagColors[i] }));
+    flag.rotation.z = -Math.PI / 2;
+    flag.rotation.y = Math.PI / 2;
+    flag.position.set(0.1 + i * 0.1, 0.02, 0);
+    g.add(flag);
+  }
+  return g;
+}
+function makeRosetteMesh(color = 0xd93030) {
+  // a pleated prize rosette with two ribbon tails
+  const g = new THREE.Group();
+  const pleats = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.03, 14, 1, false),
+                                new THREE.MeshLambertMaterial({ color }));
+  pleats.castShadow = true;
+  g.add(pleats);
+  const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.035, 12), new THREE.MeshLambertMaterial({ color: 0xd9b23c }));
+  medal.position.y = 0.02;
+  g.add(medal);
+  for (const tx of [-0.045, 0.045]) {
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.18, 0.01), new THREE.MeshLambertMaterial({ color }));
+    tail.position.set(tx, -0.1, 0.11);
+    tail.rotation.x = -0.25;
+    tail.rotation.z = tx > 0 ? 0.15 : -0.15;
+    g.add(tail);
+  }
+  g.rotation.x = Math.PI / 2;
+  g.position.y = 0.1;
+  return g;
+}
+function makeFestivalFlagMesh(color = 0xd93030) {
+  // a small pennant planted on a stick
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.55, 6), mat.woodD);
+  pole.position.y = 0.275;
+  pole.castShadow = true;
+  g.add(pole);
+  const flag = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 3), new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
+  flag.rotation.z = -Math.PI / 2;
+  flag.rotation.x = Math.PI / 2;
+  flag.position.set(0.11, 0.46, 0);
+  g.add(flag);
+  return g;
+}
+function makeOilJarMesh() {
+  // a squat corked jar, amber oil visible through the neck
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.2, 10), new THREE.MeshLambertMaterial({ color: 0x8a6a44 }));
+  body.position.y = 0.1;
+  body.castShadow = true;
+  g.add(body);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.06, 10), new THREE.MeshLambertMaterial({ color: 0x8a6a44 }));
+  neck.position.y = 0.23;
+  g.add(neck);
+  const oil = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 10), new THREE.MeshLambertMaterial({ color: 0xd98a1e }));
+  oil.position.y = 0.27;
+  g.add(oil);
+  const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.05, 8), new THREE.MeshLambertMaterial({ color: 0xc9a271 }));
+  cork.position.y = 0.31;
+  g.add(cork);
+  return g;
+}
+function makeFestivalBannerMesh() {
+  // a banner strung between two short poles, planted on the ground
+  const g = new THREE.Group();
+  for (const px of [-0.32, 0.32]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 6), mat.woodD);
+    pole.position.set(px, 0.31, 0);
+    pole.castShadow = true;
+    g.add(pole);
+  }
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.24, 0.015), new THREE.MeshLambertMaterial({ color: 0xd93860 }));
+  cloth.position.set(0, 0.46, 0);
+  cloth.castShadow = true;
+  g.add(cloth);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.017), new THREE.MeshLambertMaterial({ color: 0xffd435 }));
+  stripe.position.set(0, 0.46, 0);
+  g.add(stripe);
+  return g;
+}
+// the name shown on the prompt and in the "collected by" message
+function mpItemName(q, i) { return (q.items && q.items[i]) || q.item; }
+
+function rebuildMpOrbs() {
+  for (const o of mpOrbs) scene.remove(o);
+  mpOrbs.length = 0;
+  const q = activeMpQuest();
+  if (!q || mpQ.state !== 'active') return;
+  const pillar = (x, z, color) => {
+    const m = makeSpotMarker(color, 1.1);
+    m.position.set(x, 0, z);
+    scene.add(m); mpOrbs.push(m);
+  };
+  if (q.t === 'gather') pillar(q.x, q.z, 0x40e0a0);
+  if (q.t === 'sync2' || q.t === 'relay') { pillar(q.a[0], q.a[1], 0x40c8e0); pillar(q.b[0], q.b[1], 0xff9440); }
+  if (q.t === 'collect')
+    for (let i = 0; i < q.pts.length; i++) {
+      if (mpQ.taken.includes(i)) continue;
+      let orb, y = 0;
+      const flagColors = [0xd93030, 0xffd435, 0x40c8e0, 0x4a9c4a, 0xd94aa8, 0xff9440];
+      switch (q.item) {
+        case 'mushroom': // a real purple toadstool, not a floating orb
+          orb = makeMushroomMesh(0x9a4fc8, 2.6, true);
+          break;
+        case 'litter': // a different piece of rubbish at every spot
+          orb = makeLitterMesh(mpItemName(q, i));
+          orb.scale.setScalar(1.7);
+          break;
+        case 'lost lantern':
+          orb = makeLanternMesh(2.6);
+          y = 0.5;
+          break;
+        case 'streamer':
+          orb = makeStreamerMesh(flagColors[i % flagColors.length]);
+          orb.scale.setScalar(1.6);
+          break;
+        case 'confetti bag':
+          orb = makeConfettiBagMesh();
+          orb.scale.setScalar(1.6);
+          break;
+        case 'bunting roll':
+          orb = makeBuntingRollMesh();
+          orb.scale.setScalar(1.6);
+          break;
+        case 'rosette':
+          orb = makeRosetteMesh(flagColors[i % flagColors.length]);
+          orb.scale.setScalar(2);
+          y = 0.3;
+          break;
+        case 'festival flag':
+          orb = makeFestivalFlagMesh(flagColors[i % flagColors.length]);
+          orb.scale.setScalar(1.4);
+          break;
+        case 'lantern oil jar':
+          orb = makeOilJarMesh();
+          orb.scale.setScalar(1.8);
+          break;
+        case 'festival banner':
+          orb = makeFestivalBannerMesh();
+          orb.scale.setScalar(1.3);
+          break;
+        default:
+          orb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6),
+                               new THREE.MeshBasicMaterial({ color: 0xffd435 }));
+          y = 0.6;
+      }
+      orb.position.set(q.pts[i][0], y, q.pts[i][1]);
+      orb.rotation.y = i * 0.9;
+      scene.add(orb); mpOrbs.push(orb);
+    }
+}
+function mpProgressText() {
+  const q = activeMpQuest();
+  if (!q) return '';
+  if (q.t === 'gather') return `${playersInZone(q.x, q.z, q.r)}/${gatherNeed()} players in the zone`;
+  if (q.t === 'collect') return `${mpQ.prog}/${q.pts.length} collected`;
+  return mpQ.aBy ? `First spot marked by ${nameOf(mpQ.aBy)} — a different player to the second spot!`
+                 : `Mark the first spot (${q.la}).`;
+}
+function mpQuestHTML() {
+  let h = '<p class="sect">Team quests (multiplayer)</p>';
+  if (playerCount() < 2) return h + '<p class="empty">Waiting for more players to join...</p>';
+  if (mpQ.idx >= mpQuests.length) return h + `<p class="empty">All ${mpQuests.length} team quests complete — what a crew!</p>`;
+  const q = activeMpQuest();
+  if (mpQ.state !== 'active')
+    return h + `<p class="empty">Next: <b>${q.title}</b> (${mpQ.idx + 1}/${mpQuests.length}) — start it at the team board by the plaza.</p>`;
+  return h + `<div class="quest"><h3>${q.title}</h3><p>${q.desc}</p><p class="status">${mpProgressText()}</p></div>`;
+}
+
+// ---- 5 competitive minigames (started at the coloured posts by the stage) ----
+// bounds: invisible fence (world AABB) that keeps racers inside the course
+const minigames = [
+  { title: 'Maze Race', t: 'seq', spawn: [49, -34], seq: [[49, -47]], hint: 'First to the maze heart wins!',
+    bounds: { x0: 36, x1: 70, z0: -68, z1: -31 } }, // fits the whole 15x15 hedge maze (x 38..68, z -36..-66)
+  { title: 'Ring Run', t: 'seq', spawn: [0, -26], seq: [[28, -28], [28, 28], [-28, 28], [-28, -28], [0, -28]], hint: 'Race the inner ring, corner to corner!',
+    bounds: { x0: -33, x1: 33, z0: -33, z1: 33 } },
+  // coins respawn somewhere else the moment they are grabbed, so the round always
+  // runs the full minute — the score is simply how many you collected
+  { title: 'Coin Scramble', t: 'scatter', spawn: [0, 0], count: 10, dur: 60, hint: 'How many coins can you grab in 60 seconds?',
+    bounds: { x0: -19, x1: 19, z0: -19, z1: 19 } },
+  { title: 'Lamplighter Dash', t: 'seq', spawn: [0, 0], seq: [[-8, -8], [8, -8], [-8, 8], [8, 8]], hint: 'Touch all four lamps — fastest wins!',
+    bounds: { x0: -13, x1: 13, z0: -13, z1: 13 } },
+  // A hurdle course laid out for the race and cleared away afterwards. `course`
+  // runs west to east along z, with [distance from the start, height] hurdles —
+  // a running jump peaks at 1.56m, so nothing here is taller than 1.0.
+  // An 84m course on the open grass north-east of the plaza, folded into a Z so
+  // it fits: east, left up the short leg, then west again. `path` is the racing
+  // line and `bars` are distances along it, so hurdles land square to whichever
+  // leg they sit on. Legs are axis-aligned — the hurdle colliders are AABBs.
+  // Hurdles sit 7m apart (a running jump covers about 6m) and none is placed on
+  // a corner; the checkpoints are the two corners plus the finish, so the turns
+  // have to be run rather than cut.
+  { title: 'Hurdle Dash', t: 'seq',
+    course: { path: [[110, 88], [146, 88], [146, 102], [112, 102]], lane: 3.2,
+      bars: [[8, 0.5], [15, 0.7], [22, 0.55], [29, 0.85], [41, 0.6],
+             [57, 0.75], [64, 0.9], [71, 0.65], [78, 1.0]] },
+    spawn: [110, 88], seq: [[146, 88], [146, 102], [112, 102]], cpR: 3,
+    hint: 'Nine hurdles, two hard turns — fastest to the finish wins!',
+    bounds: { x0: 104, x1: 154, z0: 82, z1: 108 } },
+  // a full lap of the outer ring road, at the wheel. Every racer is handed their
+  // own car on the start grid; checkpoints sit on the road's centre line, in the
+  // same direction the AI traffic flows (east along the south road first).
+  // Race up the boulder hill. Boulders roll the whole time (see updateHill) and
+  // a hit sends you back to the foot, so the fastest line is not always the
+  // straightest one.
+  { title: 'Boulder Climb', t: 'seq', hill: true, spawn: [HILL.foot[0], HILL.foot[1]],
+    seq: [[HILL.x, HILL.z]], cpR: 3.2,
+    hint: 'First to the summit — mind the boulders!',
+    bounds: { x0: HILL.x - HILL.baseHalf - 10, x1: HILL.x + HILL.baseHalf + 10,
+              z0: HILL.z - HILL.baseHalf - 10, z1: HILL.z + HILL.baseHalf + 10 } },
+  // lane: the ring road is two-way (AI traffic runs east along z -73, west along
+  // z -76), so the grid sits in the eastbound half — nobody starts facing oncoming cars
+  { title: 'Ring Road Lap', t: 'seq', car: true, cpR: 5, spawn: [0, -74], startYaw: Math.PI / 2, lane: 1.4,
+    seq: [[74, -74], [74, 0], [74, 74], [0, 74], [-72, 74], [-72, 0], [-72, -74], [0, -74]],
+    hint: 'One lap of the ring road — fastest time wins!',
+    bounds: { x0: -84, x1: 86, z0: -86, z1: 86 } },
+];
+const MG_OFFS = [[0, 0], [1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4], [1.4, 1.4], [-1.4, -1.4], [1.4, -1.4]];
+let mg = null;
+function mulberry(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t2 = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t2 = t2 + Math.imul(t2 ^ t2 >>> 7, 61 | t2) ^ t2;
+    return ((t2 ^ t2 >>> 14) >>> 0) / 4294967296;
+  };
+}
+function reqMg(i) {
+  if (!net.mode || playerCount() < 2) { toast('Minigames need at least 2 players — host or join a game!'); return; }
+  reqActivity('mg', i);
+}
+function mgLaunch(w, d) {
+  const def = minigames[w.id];
+  mg = { def, g: w.id, phase: 'intro', cd: 3.99, step: 0, seed: d.seed, myScore: 0,
+         spawnIdx: Math.max(0, d.order.indexOf(myId())), coins: [], beacon: null,
+         tally: {}, gen: new Array(def.count || 0).fill(0), props: null, tempCars: null,
+         callClock: def.dur || 0, nextCall: 30, winner: null,
+         party: d.order.slice(), sid: d.sid, lead: d.lead };
+  mgBegin();
+}
+// Someone has walked out or lost their connection
+function mgPlayerGone(d) {
+  mg.lead = d.lead;
+  mg.party = mg.party.filter(id => id !== d.id);
+  const car = (mg.tempCars || []).find(c => c.driver === d.id);
+  if (car) { removeWorldCar(car); mg.tempCars.splice(mg.tempCars.indexOf(car), 1); }
+  toast(`${d.name} left ${mg.def.title}.`);
+  if (!isLead(mg) || mg.party.length > 1) return;
+  leadEndMg(`${mg.def.title} over — everyone else left.`);
+}
+function leadEndMg(msg) {
+  sesSend(mg, { t: 'mgEnd', msg });
+  mgFinish(msg);
+}
+
+// Put away any panel that is open before something shared takes the screen
+function closeAllPanels() {
+  for (const id of ['wardrobe', 'wardrobePreview', 'fixtures', 'salon', 'carbox', 'carboxPreview', 'scoreboard',
+                    'statueBuild', 'lockPick', 'springGate', 'photoView', 'lettersView'])
+    document.getElementById(id).style.display = 'none';
+  sbOpen = scoreboardOpen = LOCK.open = GATE.open = PHOTO.open = LETTERS_STATE.open = false;
+  uiOpen = false;
+}
+
+// ---- minigame intro overlay: rules + picture, with Ready and Quit (see sessions.js) ----
+const mgIntroEl = document.getElementById('mgIntro');
+
+function drawMgGraphic(def) {
+  const cv = document.getElementById('mgIntroCanvas');
+  const c = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  c.fillStyle = '#9ec8e8'; c.fillRect(0, 0, W, H);            // sky
+  c.fillStyle = '#7aa86a'; c.fillRect(0, H * 0.58, W, H * 0.42); // grass
+  const runner = (x, y) => {
+    c.strokeStyle = '#2a2a2a'; c.lineWidth = 3; c.lineCap = 'round';
+    c.beginPath(); c.arc(x, y - 24, 6, 0, Math.PI * 2); c.stroke();
+    c.beginPath();
+    c.moveTo(x, y - 18); c.lineTo(x, y - 4);
+    c.moveTo(x, y - 14); c.lineTo(x + 10, y - 8);
+    c.moveTo(x, y - 14); c.lineTo(x - 8, y - 18);
+    c.moveTo(x, y - 4); c.lineTo(x + 9, y + 4);
+    c.moveTo(x, y - 4); c.lineTo(x - 9, y + 2);
+    c.stroke();
+  };
+  const racecar = (x, y) => {
+    c.fillStyle = '#d94848';
+    c.beginPath(); c.moveTo(x - 20, y); c.lineTo(x - 20, y - 9);
+    c.lineTo(x - 6, y - 9); c.lineTo(x + 1, y - 17); c.lineTo(x + 13, y - 17);
+    c.lineTo(x + 17, y - 9); c.lineTo(x + 22, y - 9); c.lineTo(x + 22, y); c.closePath(); c.fill();
+    c.fillStyle = '#2a2a2a';
+    for (const wx of [x - 12, x + 13]) { c.beginPath(); c.arc(wx, y, 5, 0, Math.PI * 2); c.fill(); }
+  };
+  if (def.hill) {    // stepped hill with boulders coming down and a climber below
+    const baseY = H * 0.92, peak = H * 0.2, x0 = 60, x1 = W - 60;
+    for (let t = 0; t < 8; t++) {
+      const f = t / 8, nf = (t + 1) / 8;
+      c.fillStyle = t % 3 === 2 ? '#6f7a63' : '#5f8a48';
+      const y = baseY - (baseY - peak) * f, h = (baseY - peak) / 8;
+      const w0 = (x1 - x0) / 2 * (1 - f), w1 = (x1 - x0) / 2 * (1 - nf);
+      c.beginPath();
+      c.moveTo(W / 2 - w0, y); c.lineTo(W / 2 + w0, y);
+      c.lineTo(W / 2 + w1, y - h); c.lineTo(W / 2 - w1, y - h);
+      c.closePath(); c.fill();
+    }
+    c.fillStyle = '#ffb040';                                  // the watchfire on top
+    c.beginPath(); c.moveTo(W / 2, peak - 16); c.lineTo(W / 2 + 9, peak); c.lineTo(W / 2 - 9, peak);
+    c.closePath(); c.fill();
+    c.fillStyle = '#7a6a58';                                  // boulders bouncing down
+    for (const [bx, by, br] of [[W / 2 - 46, baseY - 62, 11], [W / 2 + 34, baseY - 40, 9], [W / 2 + 62, baseY - 12, 12]]) {
+      c.beginPath(); c.arc(bx, by, br, 0, Math.PI * 2); c.fill();
+    }
+    runner(34, baseY - 4);
+  } else if (def.course) {
+    // the course seen from above, so the turns are obvious before you set off
+    const path = def.course.path;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [px, pz] of path) {
+      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+      minZ = Math.min(minZ, pz); maxZ = Math.max(maxZ, pz);
+    }
+    const pad = 34, k = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxZ - minZ));
+    const px = x => pad + (x - minX) * k, pz = z => pad + (z - minZ) * k;
+    c.strokeStyle = '#e8e2d0'; c.lineWidth = 15; c.lineJoin = 'round'; c.lineCap = 'round';
+    c.beginPath();
+    path.forEach(([x, z], i) => (i ? c.lineTo(px(x), pz(z)) : c.moveTo(px(x), pz(z))));
+    c.stroke();
+    c.strokeStyle = '#d94848'; c.lineWidth = 4;    // hurdles, square across the lane
+    for (const [d] of def.course.bars) {
+      const p = coursePoint(path, d);
+      c.save();
+      c.translate(px(p.x), pz(p.z));
+      c.rotate(-Math.atan2(p.dz, p.dx));
+      c.beginPath(); c.moveTo(0, -8); c.lineTo(0, 8); c.stroke();
+      c.restore();
+    }
+    c.fillStyle = '#ff70e8';                       // the two corners and the finish
+    for (let i = 1; i < path.length; i++) {
+      c.beginPath(); c.arc(px(path[i][0]), pz(path[i][1]), 6, 0, Math.PI * 2); c.fill();
+    }
+    runner(px(path[0][0]) - 4, pz(path[0][1]) + 6);
+    c.fillStyle = '#2a2a2a'; c.font = 'bold 12px Georgia'; c.textAlign = 'left';
+    c.fillText('start', px(path[0][0]) - 16, pz(path[0][1]) + 24);
+  } else if (def.t === 'scatter') {
+    for (let i = 0; i < 11; i++) { // scattered coins
+      const x = 60 + (i * 71) % 250, y = H * 0.6 + 10 + (i * 37) % 42;
+      c.fillStyle = '#f0c030';
+      c.beginPath(); c.ellipse(x, y, 9, 6, 0, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#a87818'; c.lineWidth = 1.5; c.stroke();
+    }
+    // stopwatch
+    c.fillStyle = '#f0f0f0'; c.beginPath(); c.arc(292, 40, 22, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#2a2a2a'; c.lineWidth = 3; c.stroke();
+    c.fillStyle = '#2a2a2a'; c.fillRect(288, 10, 8, 6);
+    c.font = 'bold 13px Georgia'; c.textAlign = 'center'; c.fillText('60s', 292, 45);
+    runner(34, H * 0.62 + 26);
+  } else {
+    const n = def.seq.length, y = H * 0.62, x0 = 84, x1 = W - 52;
+    c.strokeStyle = 'rgba(255,255,255,0.85)'; c.lineWidth = 3; c.setLineDash([7, 7]);
+    c.beginPath(); c.moveTo(40, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]);
+    for (let i = 0; i < n; i++) { // numbered checkpoints along the course
+      const x = n === 1 ? x1 : x0 + (x1 - x0) * (i / (n - 1));
+      c.fillStyle = '#ff70e8'; c.beginPath(); c.arc(x, y, 13, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#ffffff'; c.lineWidth = 2.5; c.stroke();
+      c.font = 'bold 14px Georgia'; c.fillStyle = '#ffffff'; c.textAlign = 'center';
+      c.fillText(String(i + 1), x, y + 5);
+    }
+    // chequered finish flag past the last checkpoint
+    c.strokeStyle = '#2a2a2a'; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(x1 + 18, y - 2); c.lineTo(x1 + 18, y - 46); c.stroke();
+    for (let r = 0; r < 3; r++)
+      for (let s = 0; s < 4; s++) {
+        c.fillStyle = (r + s) % 2 ? '#2a2a2a' : '#ffffff';
+        c.fillRect(x1 + 18 + s * 6, y - 46 + r * 6, 6, 6);
+      }
+    if (def.car) racecar(40, y); else runner(36, y);
+  }
+}
+
+function showMgIntro(def) {
+  uiOpen = true;
+  document.exitPointerLock();
+  document.getElementById('mgIntroTitle').textContent = def.title;
+  document.getElementById('mgIntroDesc').textContent = def.hint;
+  document.getElementById('mgIntroHow').textContent = touchWords((def.t === 'scatter'
+    ? 'Coins are scattered around the plaza, and every one you grab pops back up somewhere else. Collect as many as you can before the 60 seconds are up — the biggest haul wins.'
+    : def.course
+    ? 'Eighty-four metres, nine hurdles and two hard left turns. Tap Space to jump — the bars get taller as you go, and running into one stops you dead. Round both corner rings on the way; the pink ring always marks your next one. First to the finish wins.'
+    : def.hill
+    ? 'Climb the terraces to the watchfire at the summit. Boulders come down the slope the whole way — one hit and you wake up at the bottom and start again. First to the top wins.'
+    : 'Race through every checkpoint in order — the glowing pink ring (and the pink dot on your minimap) marks the next one. First player to the finish wins.')
+    + (def.car
+       ? ' You start at the wheel of your own car on the grid — stay on the asphalt, the whole lap is on the ring road.'
+       : ' You will be teleported to the start, and an invisible fence keeps everyone inside the course.'));
+  drawMgGraphic(def);
+  mgIntroEl.style.display = 'block';
+}
+function mgBegin() {
+  if (!mg || mg.phase !== 'intro') return;
+  mg.phase = 'count';
+  mg.cd = 3.99;
+  toast(`${mg.def.title} — everyone is ready!`);
+  // teleport to the start line right as the countdown begins, not once it ends,
+  // so players spend the 3-2-1 looking at the course instead of walking to it
+  riding = null;
+  // get off whatever we were on before the countdown teleports us to the line
+  if (typeof horse !== 'undefined' && horse) dismountHorse();
+  if (typeof rowing !== 'undefined' && rowing) leaveBoat();
+  if (typeof swimming !== 'undefined' && swimming) swimming = false;
+  if (typeof ferry !== 'undefined' && ferry) leaveFerry();
+  if (mg.def.car) mgGridStart();
+  else {
+    if (driving) { playerCar.speed = 0; driving = false; freeMyCar(); }
+    const off = MG_OFFS[mg.spawnIdx % MG_OFFS.length];
+    pos.set(mg.def.spawn[0] + off[0], PLAYER.height + 0.2, mg.def.spawn[1] + off[1]);
+    vel.y = 0;
+    if (mg.def.course) {   // face down the first leg, not wherever you happened to be looking
+      const p = coursePoint(mg.def.course.path, 0);
+      yaw = Math.atan2(-p.dx, -p.dz);
+      pitch = 0;
+    }
+  }
+  mgMakeTargets();
+}
+// Clear the ring road for a race. The AI gives way to any world car within 8m
+// ahead of it, so five race cars on the ring would freeze traffic solid — and a
+// stopped bus is a wall. Inner-ring traffic keeps running; the race never goes there.
+// The park loop shares the ring's east side, so routes that overlap it clear too.
+function usesRingRoad(R) {
+  const near = (a, b) => Math.abs(a - b) < 6;
+  return R === ROAD ||
+    ((near(R.x0, ROAD.x1) || near(R.x1, ROAD.x0) || near(R.x0, ROAD.x0) || near(R.x1, ROAD.x1)) && R.z0 < ROAD.z1 && R.z1 > ROAD.z0) ||
+    ((near(R.z0, ROAD.z1) || near(R.z1, ROAD.z0) || near(R.z0, ROAD.z0) || near(R.z1, ROAD.z1)) && R.x0 < ROAD.x1 && R.x1 > ROAD.x0);
+}
+function setTrafficHidden(on) {
+  for (const v of vehicles) {
+    if (!v.route || !usesRingRoad(v.route.R)) continue;
+    v.hidden = on;
+    v.mesh.visible = !on;
+  }
+}
+// Car races put a brand-new sports car on the grid for every racer, rather than
+// borrowing the village's cars: nobody can be left on foot because someone else
+// is out driving, and everyone gets the same machine. Every device builds the
+// same grid in party order, so worldCars indices still line up across the wire.
+// The cars are taken back out of the world when the race ends.
+function mgGridStart() {
+  const def = mg.def;
+  setTrafficHidden(true);
+  if (driving) { playerCar.speed = 0; driving = false; freeMyCar(); } // park the village car first
+  riding = null;
+  mg.tempCars = mg.party.map((id, k) => {
+    const c = addWorldCar('sports', def.spawn[0] - 4 - k * 4.5,
+                          def.spawn[1] + (def.lane || 0), def.startYaw);
+    c.temp = true;
+    c.driver = id;   // assigned by start number: no scramble, no contention
+    return c;
+  });
+  const mine = mg.tempCars[mg.spawnIdx];
+  playerCar = mine;
+  driving = true;
+  yaw = mine.yaw + Math.PI; // look down the road, the way the car points
+  pitch = 0;
+  pos.set(mine.x, carEyeY(mine.type), mine.z);
+  vel.y = 0;
+  toast('W / S — drive · A / D — steer');
+}
+// take the grid back out of the world once the race is over
+function mgClearRaceCars() {
+  if (!mg || !mg.tempCars) return;
+  for (const c of mg.tempCars) {
+    if (playerCar === c) {   // step out where there is room, rather than inside the car
+      const [ex, ez] = exitSpot(c.x, c.z, c.yaw);
+      driving = false;
+      playerCar = null;
+      pos.set(ex, PLAYER.height, ez);
+      vel.y = 0;
+    }
+    removeWorldCar(c);
+  }
+  mg.tempCars = null;
+}
+// Walk `dist` metres along a course path: where you are, and which way you face.
+// Returns the leg direction as a unit vector so hurdles can be laid square to it.
+function coursePoint(path, dist) {
+  let d = dist;
+  for (let i = 0; i < path.length - 1; i++) {
+    const [ax, az] = path[i], [bx, bz] = path[i + 1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (d <= len || i === path.length - 2) {
+      const t = len ? d / len : 0;
+      return { x: ax + (bx - ax) * t, z: az + (bz - az) * t,
+               dx: (bx - ax) / len, dz: (bz - az) / len };
+    }
+    d -= len;
+  }
+}
+function courseLength(path) {
+  let n = 0;
+  for (let i = 0; i < path.length - 1; i++)
+    n += Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]);
+  return n;
+}
+// Build the hurdles: a painted bar on two posts, solid up to its own height, so
+// you have to jump rather than walk through. Each one is turned to face along
+// the leg it stands on. Removed again at cleanup.
+function mgBuildCourse(c) {
+  mg.props = [];
+  const barMats = [new THREE.MeshLambertMaterial({ color: 0xd94848 }),
+                   new THREE.MeshLambertMaterial({ color: 0xf0f0f0 })];
+  const hw = c.lane;
+  for (const [d, h] of c.bars) {
+    const p = coursePoint(c.path, d);
+    const g = new THREE.Group();
+    for (const sz of [-hw, hw]) {                       // uprights
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, h + 0.1, 0.12), mat.woodD);
+      post.position.set(0, (h + 0.1) / 2, sz);
+      post.castShadow = true;
+      g.add(post);
+    }
+    for (let i = 0; i < 4; i++) {                       // striped bar across the lane
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, hw / 2), barMats[i % 2]);
+      seg.position.set(0, h, -hw + hw / 4 + i * (hw / 2));
+      seg.castShadow = true;
+      g.add(seg);
+    }
+    g.position.set(p.x, 0, p.z);
+    g.rotation.y = Math.atan2(p.dx, p.dz) + Math.PI / 2;   // bar square across the leg
+    scene.add(g);
+    // legs are axis-aligned, so the rotated hurdle still has an exact AABB
+    const alongX = Math.abs(p.dx) > 0.5;
+    mg.props.push({ group: g,
+      obs: addObstacle(p.x, p.z, alongX ? 0.2 : hw, alongX ? hw : 0.2, 0, h + 0.08) });
+  }
+  // low kerbs down both sides of every leg, so the course reads as a track
+  const kerbM = new THREE.MeshLambertMaterial({ color: 0xe8e2d0 });
+  for (let i = 0; i < c.path.length - 1; i++) {
+    const [ax, az] = c.path[i], [bx, bz] = c.path[i + 1];
+    const len = Math.hypot(bx - ax, bz - az) + (hw + 0.6) * 2; // overrun to close the corners
+    const yaw = Math.atan2(bx - ax, bz - az);
+    for (const side of [-1, 1]) {
+      const k = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, len), kerbM);
+      k.position.set((ax + bx) / 2 + Math.cos(yaw) * side * (hw + 0.6), 0.06,
+                     (az + bz) / 2 - Math.sin(yaw) * side * (hw + 0.6));
+      k.rotation.y = yaw;
+      scene.add(k);
+      mg.props.push({ group: k, obs: null }); // decorative: you can run over the kerb
+    }
+  }
+}
+function mgMakeTargets() {
+  if (mg.def.course) mgBuildCourse(mg.def.course);
+  if (mg.def.t === 'seq') {
+    mg.beacon = makeSpotMarker(0xff70e8, mg.def.cpR || 2.4);
+    mg.beacon.position.set(mg.def.seq[0][0], 0, mg.def.seq[0][1]);
+    scene.add(mg.beacon);
+  } else {
+    const rng = mulberry(mg.seed);
+    const gold = new THREE.MeshLambertMaterial({ color: 0xf0c030 });
+    for (let i = 0; i < mg.def.count; i++) {
+      const [cx2, cz2] = coinSpot(rng);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.07, 12), gold);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.set(cx2, 0.55, cz2);
+      scene.add(mesh);
+      mg.coins.push({ x: cx2, z: cz2, mesh, taken: false, sent: false });
+    }
+  }
+}
+// a random spot on the plaza for a coin. The host picks respawn spots and tells
+// everyone, so all devices agree; the seeded rng only lays out the opening set.
+function coinSpot(rnd = Math.random) {
+  const a = rnd() * Math.PI * 2, r = 4.5 + rnd() * 13;
+  return [Math.cos(a) * r, Math.sin(a) * r];
+}
+// keep a fresh coin away from whoever just grabbed one, so nobody can farm one spot
+function coinRespawnSpot() {
+  const here = [[pos.x, pos.z], ...[...remotePlayers.values()].map(r => [r.cur.x, r.cur.z])];
+  let best = coinSpot(), bestD = -1;
+  for (let k = 0; k < 8; k++) {
+    const [x, z] = k ? coinSpot() : best;
+    let d = Infinity;
+    for (const [px, pz] of here) d = Math.min(d, Math.hypot(x - px, z - pz));
+    if (d > bestD) { best = [x, z]; bestD = d; }
+    if (bestD > 6) break;
+  }
+  return best;
+}
+function coinRespawn(i, x, z) {
+  const c = mg && mg.coins[i];
+  if (!c) return;
+  mg.gen[i]++; // every device bumps the slot together, so claims stay comparable
+  c.x = x; c.z = z; c.taken = false; c.sent = false;
+  if (c.mesh) { c.mesh.position.set(x, 0.55, z); c.mesh.visible = true; }
+}
+function mgCleanup() {
+  if (!mg) return;
+  if (mg.def.car) { mgClearRaceCars(); setTrafficHidden(false); } // village gets its road back
+  for (const p of mg.props || []) {        // hurdles are only there for the race
+    scene.remove(p.group);
+    if (p.obs) removeObstacle(p.obs);
+  }
+  mg.props = null;
+  closePauseMenu(false);   // whoever takes the screen next asks for the mouse back
+  if (mg.beacon) scene.remove(mg.beacon);
+  for (const c of mg.coins) if (c.mesh) scene.remove(c.mesh);
+  const { sid, leaving } = mg;
+  mg = null;
+  sesAsk({ t: leaving ? 'sesQuit' : 'sesOver', sid });
+}
+function mgFinish(msg) {
+  // ending it from the pause menu leaves nobody holding the mouse: take it back
+  const wasPaused = !!(mg && mg.paused);
+  if (mg && mg.def.t === 'scatter' && mg.myScore > 0) recordOwnScore(mg.g, mg.myScore);
+  mgCleanup();
+  if (wasPaused) grabMouse();
+  toast(msg);
+}
+function leadMgDone(pid, ms) {
+  if (!mg || !isLead(mg) || mg.winner) return;
+  mg.winner = pid;
+  leadEndMg(`🏁 ${nameOf(pid)} wins ${mg.def.title} in ${(ms / 1000).toFixed(1)}s!`);
+}
+function leadCoin(pid, i, gen) {
+  if (!mg || !isLead(mg) || mg.phase !== 'run' || mg.def.t !== 'scatter') return;
+  if (!mg.coins[i] || gen !== mg.gen[i]) return; // a stale claim on an already-grabbed coin
+  const [x, z] = coinRespawnSpot();
+  sesSend(mg, { t: 'coinGot', i, id: pid, x: +x.toFixed(2), z: +z.toFixed(2) });
+  coinTaken(i, pid);
+  coinRespawn(i, x, z);
+}
+function leadEndCoins() {
+  const parts = Object.entries(mg.tally).sort((a, b) => b[1] - a[1]).map(([pid, n]) => `${nameOf(pid)}: ${n}`);
+  leadEndMg(`🪙 Coin Scramble over — ${parts.join(' · ') || 'no coins taken!'}`);
+}
+function coinTaken(i, id) {
+  if (!mg || !mg.coins[i]) return;
+  const c = mg.coins[i];
+  c.taken = true;
+  mg.tally[id] = (mg.tally[id] || 0) + 1;   // everyone keeps count, in case the lead leaves
+  if (c.mesh) c.mesh.visible = false;
+  if (id === myId()) { mg.myScore++; toast(`Coin! (${mg.myScore})`); }
+}
+// true while a minigame's 3-2-1 is running — the main loop holds players still
+function mgCountingDown() { return !!mg && mg.phase === 'count'; }
+function mgTick(dt) {
+  if (!mg) return;
+  if (mg.phase === 'count') {
+    const prev = Math.ceil(mg.cd);
+    mg.cd -= dt;
+    const now2 = Math.ceil(mg.cd);
+    if (now2 !== prev && now2 > 0) toast(`${mg.def.title}: ${now2}...`);
+    if (mg.cd <= 0) {
+      mg.phase = 'run'; mg.t0 = performance.now();
+      toast('GO!');
+    }
+    return;
+  }
+  if (mg.phase !== 'run') return;
+  // invisible course fence: keep the racer inside the play area
+  if (mg.def.bounds) {
+    const b = mg.def.bounds;
+    pos.x = Math.max(b.x0, Math.min(b.x1, pos.x));
+    pos.z = Math.max(b.z0, Math.min(b.z1, pos.z));
+  }
+  if (mg.def.t === 'seq') {
+    const [tx2, tz2] = mg.def.seq[mg.step];
+    if (Math.hypot(pos.x - tx2, pos.z - tz2) < (mg.def.cpR || 3)) {
+      mg.step++;
+      if (mg.step >= mg.def.seq.length) {
+        mg.phase = 'done';
+        const ms = performance.now() - mg.t0;
+        if (mg.beacon) { scene.remove(mg.beacon); mg.beacon = null; }
+        toast(`Finished in ${(ms / 1000).toFixed(1)}s — waiting for results...`);
+        recordOwnScore(mg.g, ms);
+        if (isLead(mg)) leadMgDone(myId(), ms);
+        else sesTellLead(mg, { t: 'mgDone', ms });
+        return;
+      } else {
+        toast(`Checkpoint ${mg.step}/${mg.def.seq.length}`);
+        mg.beacon.position.set(mg.def.seq[mg.step][0], 0, mg.def.seq[mg.step][1]);
+      }
+    }
+  } else {
+    // everyone runs the clock for the "30 seconds left" calls; the lead ends the round
+    mg.callClock -= dt;
+    if (mg.callClock <= 0 && isLead(mg)) { leadEndCoins(); return; }
+    if (mg.callClock <= mg.nextCall && mg.nextCall > 0) {
+      toast(`${mg.nextCall} seconds left — ${mg.myScore} coin${mg.myScore === 1 ? '' : 's'}!`);
+      mg.nextCall = mg.nextCall > 10 ? 10 : mg.nextCall > 5 ? 5 : mg.nextCall - 1;
+    }
+    for (let i = 0; i < mg.coins.length; i++) {
+      const c = mg.coins[i];
+      if (c.mesh && !c.taken) c.mesh.rotation.z += dt * 3;
+      if (!c.taken && !c.sent && Math.hypot(pos.x - c.x, pos.z - c.z) < 1.5) {
+        c.sent = true;
+        if (isLead(mg)) leadCoin(myId(), i, mg.gen[i]);
+        else sesTellLead(mg, { t: 'mgCoin', i, gen: mg.gen[i] });
+      }
+    }
+  }
+}
+
+// ==================== pause menu (X) ====================
+// Anything competitive can be stopped mid-play: the multiplayer minigames and
+// the sports fixtures at the booth. Everyone in the same game stops together;
+// a game of your own is only paused for you.
+const pauseEl = document.getElementById('pauseMenu');
+let pausedKind = null;   // 'mg' | 'comp' while the menu is up
+
+function gamePaused() {
+  return !!(mg && mg.paused) || !!(COMP.on && COMP.on.paused);
+}
+// which thing X would pause right now (nothing, once it is over)
+function pausableKind() {
+  if (mg && (mg.phase === 'count' || mg.phase === 'run')) return 'mg';
+  if (COMP.on && (COMP.on.phase === 'count' || COMP.on.phase === 'run')) return 'comp';
+  return null;
+}
+
+function openPauseMenu(kind, by) {
+  pausedKind = kind;
+  uiOpen = true;
+  document.exitPointerLock();
+  document.getElementById('pauseTitle').textContent =
+    'Paused — ' + (kind === 'mg' ? mg.def.title : COMP.on.ev.name);
+  document.getElementById('pauseSub').textContent =
+    by && by !== myAp.name ? `${by} paused the game.` : '';
+  document.getElementById('pauseHint').textContent = kind === 'mg' || compShared(COMP.on)
+      ? 'Everyone in this game is paused. Restarting starts it over for all of you; exiting only takes you out of it.'
+      : 'Restart plays the fixture again from set one; exit retires from it.';
+  pauseEl.style.display = 'block';
+}
+// relock: hand control back to the game. Skipped when something else is about
+// to take over the screen (a restart puts the minigame intro straight back up).
+function closePauseMenu(relock = true) {
+  if (pauseEl.style.display !== 'block') return;
+  pauseEl.style.display = 'none';
+  pausedKind = null;
+  uiOpen = false;
+  if (relock) grabMouse();
+}
+
+// ---- minigames: the host decides, everyone follows ----
+function mgSetPaused(on, by) {
+  if (!mg) return;
+  mg.paused = on;
+  if (on) mg.pausedAt = performance.now();
+  else mg.t0 += performance.now() - mg.pausedAt;   // time stood still
+  if (on) openPauseMenu('mg', by);
+  else { closePauseMenu(); toast('Resumed!'); }
+}
+
+// ---- fixtures: a real match against someone else in the lobby pauses for
+// both of you together, the same way a minigame does — X mid-derby used to
+// only freeze your own screen while the other rider carried on regardless.
+// Playing solo, or solo-with-AI inside a lobby (see fixSolo), stays local:
+// nobody else is actually in that fixture with you to pause.
+function compRestart() {
+  const c = COMP.on;
+  if (!c) return;
+  if (compShared(c)) {
+    sesAsk({ t: 'sesAgain', sid: c.sid });
+    return;
+  }
+  const { sets, useAI, diff } = c;
+  const id = c.ev.id;
+  endCompetition(null);
+  startCompetition(id, sets, useAI, diff);
+}
+function quitFixture() {
+  const shared = compShared(COMP.on);
+  COMP.on.leaving = true;
+  endCompetition(shared ? `You left ${COMP.on.ev.name}.` : 'Retired from the fixture.');
+}
+function compSetPaused(on, by) {
+  if (!COMP.on) return;
+  COMP.on.paused = on;
+  if (on) openPauseMenu('comp', by);
+  else { closePauseMenu(); toast('Resumed!'); }
+}
+function pauseGame() {
+  const kind = pausableKind();
+  if (!kind) return;
+  const g = kind === 'mg' ? mg : COMP.on;
+  if (compShared(g)) sesAsk({ t: 'sesPause', sid: g.sid, on: true });
+  else { g.paused = true; openPauseMenu(kind); }
+}
+function resumeGame() {
+  const g = mg && mg.paused ? mg : COMP.on;
+  if (!g || !g.paused) return;
+  if (compShared(g)) sesAsk({ t: 'sesPause', sid: g.sid, on: false });
+  else { g.paused = false; closePauseMenu(); }
+}
+
+addEventListener('keydown', e => {
+  if (e.code !== 'KeyX' || e.repeat) return;
+  if (e.target && e.target.tagName === 'INPUT') return;   // typing in a text field
+  if (gamePaused()) resumeGame();
+  else pauseGame();
+});
+document.getElementById('pauseResume').addEventListener('click', resumeGame);
+document.getElementById('pauseRestart').addEventListener('click', () => {
+  if (pausedKind === 'mg') {
+    sesAsk({ t: 'sesAgain', sid: mg.sid });
+  } else if (pausedKind === 'comp') {
+    closePauseMenu(!compShared(COMP.on));
+    compRestart();
+  }
+});
+document.getElementById('pauseExit').addEventListener('click', () => {
+  if (pausedKind === 'mg') {
+    mg.leaving = true;
+    mgFinish(`You left ${mg.def.title}.`);
+  } else if (pausedKind === 'comp') {
+    quitFixture();
+  }
+});
+
+// ---- world objects: team board + minigame posts ----
+{
+  const bg = new THREE.Group();
+  fbox(bg, 1.8, 1.1, 0.08, mat.woodL, 0, 1.75, 0);
+  fbox(bg, 0.12, 2.3, 0.12, mat.woodD, -0.8, 1.15, 0);
+  fbox(bg, 0.12, 2.3, 0.12, mat.woodD, 0.8, 1.15, 0);
+  const sign = makeSign('TEAM QUESTS');
+  sign.position.set(0, 2.5, 0);
+  bg.add(sign);
+  bg.position.set(6.5, 0, 12);
+  bg.rotation.y = Math.PI + 0.5;
+  scene.add(bg);
+  addObstacle(6.5, 12, 0.9, 0.25);
+}
+const MG_COLORS = [0xd94848, 0x4878c8, 0xe8d84a, 0x48a848, 0x8a5ca8, 0x7a6a58, 0xe08a30];
+const mgPosts = minigames.map((def, i) => {
+  const x = -17.5, z = -5 + i * 2.5;
+  const g2 = new THREE.Group();
+  fbox(g2, 0.12, 1.5, 0.12, mat.woodD, 0, 0.75, 0);
+  fbox(g2, 0.55, 0.55, 0.14, new THREE.MeshLambertMaterial({ color: MG_COLORS[i] }), 0, 1.55, 0);
+  g2.position.set(x, 0, z);
+  scene.add(g2);
+  addObstacle(x, z, 0.15, 0.15);
+  return { x, z };
+});
+
+// ---- high scores: local per device, aggregated across the current session ----
+// seq games: lower time wins. scatter (Coin Scramble): higher coin count wins.
+const SCORES_KEY = 'villagewalk_scores';
+let myScores = minigames.map(() => null); // [{ value, name }] | null, one slot per minigame
+try {
+  const saved = JSON.parse(localStorage.getItem(SCORES_KEY) || 'null');
+  if (Array.isArray(saved)) myScores = minigames.map((_, i) => saved[i] || null);
+} catch (e) {}
+// ---- everyone you have ever played with, and their best runs ----
+// Scores arrive over the wire while a lobby is up, but the board is worth
+// keeping afterwards: play solo and you still see the times to beat.
+const RIVALS_KEY = 'villagewalk_rivals';
+let rivals = {};   // uid -> { name, scores: [{ value, name } | null] }
+try { rivals = JSON.parse(localStorage.getItem(RIVALS_KEY) || '{}') || {}; } catch (e) {}
+
+function rememberScores(uid, name, scores) {
+  if (!uid || uid === myAp.uid || !Array.isArray(scores)) return;
+  const r = rivals[uid] || (rivals[uid] = { name, scores: [] });
+  if (name) r.name = name;                       // they may have renamed themselves
+  let changed = false;
+  minigames.forEach((def, i) => {
+    const s = scores[i];
+    if (!s || typeof s.value !== 'number') return;
+    if (scoreBetter(i, s.value, r.scores[i] ? r.scores[i].value : null)) {
+      r.scores[i] = { value: s.value, name: name || s.name };
+      changed = true;
+    }
+  });
+  if (changed || !rivals[uid].saved) {
+    rivals[uid].saved = true;
+    localStorage.setItem(RIVALS_KEY, JSON.stringify(rivals));
+  }
+  if (scoreboardOpen) renderScoreboard();
+}
+// what everyone has ever managed at one game, best first — you included
+function allTimeRows(gameIdx) {
+  const rows = [];
+  const mine = myScores[gameIdx];
+  if (mine) rows.push({ name: mine.name || myAp.name, value: mine.value, me: true });
+  for (const r of Object.values(rivals)) {
+    const s = r.scores && r.scores[gameIdx];
+    if (s) rows.push({ name: r.name || s.name, value: s.value });
+  }
+  rows.sort((a, b) => (minigames[gameIdx].t === 'scatter' ? b.value - a.value : a.value - b.value));
+  return rows;
+}
+
+function scoreBetter(gameIdx, value, against) {
+  if (against == null) return true;
+  return minigames[gameIdx].t === 'scatter' ? value > against : value < against;
+}
+function recordOwnScore(gameIdx, value) {
+  const cur = myScores[gameIdx];
+  if (!scoreBetter(gameIdx, value, cur ? cur.value : null)) return;
+  myScores[gameIdx] = { value, name: myAp.name };
+  localStorage.setItem(SCORES_KEY, JSON.stringify(myScores));
+  toast(`New personal best — ${minigames[gameIdx].title}!`);
+  if (net.mode === 'host') {
+    hostBroadcast({ t: 'rivals', who: [{ uid: myAp.uid, name: myAp.name, scores: myScores }] });
+    hostBroadcastBoard();
+  } else if (net.mode === 'client') netSend({ t: 'scoreUpd', scores: myScores });
+}
+// host-only: each connected player's declared scores, merged into one session board
+const remoteScores = new Map(); // peer id -> scores array
+let sessionBoard = null; // combined board (host computes; clients receive it)
+function computeSessionBoard() {
+  return minigames.map((def, i) => {
+    let best = myScores[i];
+    for (const arr of remoteScores.values()) {
+      const s = arr && arr[i];
+      if (s && scoreBetter(i, s.value, best ? best.value : null)) best = s;
+    }
+    return best || null;
+  });
+}
+function hostBroadcastBoard() {
+  sessionBoard = computeSessionBoard();
+  hostBroadcast({ t: 'scoreBoard', board: sessionBoard });
+  if (scoreboardOpen) renderScoreboard();
+}
+
+// ---- high score board (world object + interactable panel) ----
+{
+  const sb = new THREE.Group();
+  fbox(sb, 2.1, 1.4, 0.09, mat.woodL, 0, 1.9, 0);
+  fbox(sb, 0.12, 2.6, 0.12, mat.woodD, -0.95, 1.3, 0);
+  fbox(sb, 0.12, 2.6, 0.12, mat.woodD, 0.95, 1.3, 0);
+  const sign = makeSign('HIGH SCORES');
+  sign.position.set(0, 2.8, 0);
+  sb.add(sign);
+  sb.position.set(-17.5, 0, -8);
+  scene.add(sb);
+  addObstacle(-17.5, -8, 1.05, 0.25);
+}
+const scoreboardEl = document.getElementById('scoreboard');
+let scoreboardOpen = false;
+function fmtScore(gameIdx, value) {
+  return minigames[gameIdx].t === 'scatter'
+    ? `${value} coin${value === 1 ? '' : 's'}`
+    : `${(value / 1000).toFixed(2)}s`;
+}
+function renderScoreboard() {
+  const el = document.getElementById('scoreList');
+  // in a lobby the board is the live one the host keeps; on your own it is the
+  // full record — you and everyone you have ever played with, ranked
+  if (net.mode) {
+    const board = sessionBoard || computeSessionBoard();
+    el.innerHTML = '<p class="hint">Best across everyone currently playing</p>'
+      + minigames.map((def, i) => {
+          const s = board[i];
+          return `<div class="quest"><h3>${def.title}</h3><p class="status">` +
+                 (s ? `${fmtScore(i, s.value)} — ${esc(s.name)}` : 'No record yet') + '</p></div>';
+        }).join('');
+    return;
+  }
+  const others = Object.keys(rivals).length;
+  el.innerHTML = `<p class="hint">Every run on this device${others ? `, and ${others} player${others > 1 ? 's' : ''} you have played with` : ''}</p>`
+    + minigames.map((def, i) => {
+        const rows = allTimeRows(i);
+        if (!rows.length) return `<div class="quest"><h3>${def.title}</h3><p class="status">No record yet</p></div>`;
+        return `<div class="quest"><h3>${def.title}</h3>` + rows.map((r, rank) =>
+          `<p class="row${r.me ? ' me' : ''}"><span class="rank">${rank + 1}</span>` +
+          `<span class="who">${esc(r.name)}</span><span class="val">${fmtScore(i, r.value)}</span></p>`).join('') +
+          '</div>';
+      }).join('');
+}
+function openScoreboard() {
+  uiOpen = true;
+  scoreboardOpen = true;
+  document.exitPointerLock();
+  renderScoreboard();
+  scoreboardEl.style.display = 'block';
+}
+document.getElementById('sbDone').addEventListener('click', () => {
+  scoreboardEl.style.display = 'none';
+  scoreboardOpen = false;
+  uiOpen = false;
+  grabMouse();
+});
+
+// ---- interactions (called from nearestInteract) ----
+function mpInteract(cand, grounded, feet) {
+  // the wardrobe on the second floor of your house
+  if (feet > 2.5 && feet < 5)
+    cand(-43.6, -29.2, 2.2, 'Press E to open the wardrobe', openWardrobe);
+  if (!grounded) return;
+  // the styling chairs inside the HAIRDRESSER (house at 44,-12, chairs at local x -2.15)
+  cand(41.85, -13.1, 1.7, 'Press E to sit for a haircut', openSalon);
+  cand(41.85, -11.1, 1.7, 'Press E to sit for a haircut', openSalon);
+  cand(-17.5, -8, 2.4, 'Press E to view the high scores', openScoreboard);
+  cand(6.5, 12, 2.6, 'Press E: team quest board', () => {
+    if (!net.mode || playerCount() < 2) { toast('Team quests need at least 2 players — host or join a game!'); return; }
+    if (mpQ.idx >= mpQuests.length) { toast(`All ${mpQuests.length} team quests are done — what a crew!`); return; }
+    if (mpQ.state === 'active') { toast(`${activeMpQuest().title}: ${mpProgressText()}`); return; }
+    if (net.mode === 'host') startMpQuest();
+    else netSend({ t: 'mpReq' });
+  });
+  mgPosts.forEach((p, i) => cand(p.x, p.z, 2.2, `Press E to start minigame: ${minigames[i].title}`, () => reqMg(i)));
+  const q = activeMpQuest();
+  if (net.mode && q && mpQ.state === 'active') {
+    if (q.t === 'collect')
+      q.pts.forEach((pt, i) => {
+        if (!mpQ.taken.includes(i))
+          cand(pt[0], pt[1], 2, `Press E to collect the ${mpItemName(q, i)}`, () => sendMpHit(i), 2);
+      });
+    if (q.t === 'sync2' || q.t === 'relay') {
+      cand(q.a[0], q.a[1], 2.4, `Press E: first spot (${q.la})`, () => sendMpHit(0), 2);
+      cand(q.b[0], q.b[1], 2.4, `Press E: second spot (${q.lb})`, () => sendMpHit(1), 2);
+    }
+  }
+}
+function sendMpHit(i) {
+  if (net.mode === 'host') hostMpHit('host', i);
+  else netSend({ t: 'mpHit', i });
+}
+
+// ---- per-frame update ----
+let lastPose = '', lastPoseAt = 0;
+let poseT = 0, gatherT = 0, vehT = 0, sportT = 0;
+function mpUpdate(dt) {
+  previewTick(dt); // live wardrobe preview (works in single player too)
+  mirrorUpdate(dt); // the bedroom mirror renders before the main view does
+  carPrevTick(dt); // live car toolbox preview
+  for (const rp of remotePlayers.values()) {
+    const t = rp.tgt;
+    if (!t) continue;
+    const k = Math.min(1, dt * 10);
+    const ox = rp.cur.x, oz = rp.cur.z;
+    rp.cur.x += (t.x - rp.cur.x) * k;
+    rp.cur.y += (t.y - rp.cur.y) * k;
+    rp.cur.z += (t.z - rp.cur.z) * k;
+    let dy = (t.yaw || 0) - rp.cur.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    rp.cur.yaw += dy * k;
+    const sp = Math.hypot(rp.cur.x - ox, rp.cur.z - oz) / Math.max(dt, 1e-4);
+    rp.walk += dt * Math.min(11, sp * 2.2);
+    const swing = sp > 0.5 ? Math.sin(rp.walk * 8) * 0.5 : 0;
+    rp.av.legs[0].rotation.x = swing;
+    rp.av.legs[1].rotation.x = -swing;
+    rp.av.arms[0].rotation.x = -swing * 0.7;
+    rp.av.arms[1].rotation.x = swing * 0.7;
+    setRemoteHeld(rp, t.h || null, t.hw);
+    // the stroke or the draw itself, not just the club or the bow sat in hand
+    if (t.h === 'club' && t.sw !== undefined) aiSwingPose(rp, t.sw);
+    else if (t.h === 'bow' && t.dr !== undefined) {
+      rp.av.arms[0].rotation.x = -0.15 - t.dr * 0.9;
+      rp.av.arms[1].rotation.x = -0.15 - t.dr * 0.5;
+    }
+    // their golf ball, wherever they have knocked it to
+    if (rp.ballMesh && t.gx !== undefined) {
+      rp.ballMesh.visible = true;
+      rp.ballMesh.position.set(
+        rp.ballMesh.position.x + (t.gx - rp.ballMesh.position.x) * k, 0.16,
+        rp.ballMesh.position.z + (t.gz - rp.ballMesh.position.z) * k);
+    }
+    const drv = t.m === 1;
+    const bus = t.m === 2 && vehicles[t.bi] ? vehicles[t.bi] : null;
+    // a remote rider's horse follows them: without this they appear to float
+    const mount = t.m === 3 && horses[t.hi] ? horses[t.hi] : null;
+    if (rp.mount && rp.mount !== mount) { rp.mount.remote = false; rp.mount = null; }
+    if (mount && mount !== horse) {
+      rp.mount = mount;
+      mount.remote = true;                 // the host's snapshot leaves it alone
+      const k2 = Math.min(1, dt * 10);
+      mount.x += (t.hx - mount.x) * k2;
+      mount.z += (t.hz - mount.z) * k2;
+      let dh = (t.hy || 0) - mount.yaw;
+      mount.yaw += Math.atan2(Math.sin(dh), Math.cos(dh)) * k2;
+      mount.y = t.hj || 0;
+      syncHorse(mount);
+    }
+    // their own boat's position, kept regardless of whether I'm in mine too —
+    // a race needs this even while I am out on the lake myself (see updateRace)
+    if (t.m === 4) rp.boat = { x: t.bx, z: t.bz, yaw: t.by || 0 };
+    const racingBoat = t.m === 4 && t.b === 'lake' && !(COMP.on && COMP.on.ev.mode === 'boat');
+    if (racingBoat) {
+      if (!rp.rig) rp.rig = riggedBoat(rp.ap);
+      const m = rp.rig.mesh, k2 = rp.rig.seen ? Math.min(1, dt * 10) : 1;
+      rp.rig.seen = true;
+      m.position.set(m.position.x + (t.bx - m.position.x) * k2, BOAT_Y, m.position.z + (t.bz - m.position.z) * k2);
+      m.rotation.y = t.by || 0;
+    } else dropRig(rp);
+    if (t.m === 4 && !rowing && !racingBoat) {            // outside a race, the world has only the one boat
+      const k2 = Math.min(1, dt * 10);
+      boat.x += (t.bx - boat.x) * k2;
+      boat.z += (t.bz - boat.z) * k2;
+      let db = (t.by || 0) - boat.yaw;
+      boat.yaw += Math.atan2(Math.sin(db), Math.cos(db)) * k2;
+      boat.stroke += dt * 2;
+      syncBoat();
+    }
+    rp.av.group.visible = !drv && !racingBoat;
+    if (bus) {
+      // seat the avatar inside the bus, facing the way it drives
+      rp.av.group.position.set(bus.mesh.position.x, bus.mesh.position.y + 0.75, bus.mesh.position.z);
+      rp.av.group.rotation.y = bus.yaw + Math.PI / 2;
+      for (const part of [...rp.av.legs, ...rp.av.arms]) part.rotation.x = 0;
+    } else if (t.m === 5) {
+      // in the water: the shared swimming pose, so they are not standing on it
+      rp.av.group.position.set(rp.cur.x, 0, rp.cur.z);
+      rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
+      rp.swimT = (rp.swimT || 0) + dt;
+      swimPose(rp.av, rp.swimT, POOL.surface);
+    } else if (t.m === 4) {
+      // sitting in the boat, not standing on the water
+      rp.av.group.position.set(rp.cur.x, 0.45, rp.cur.z);
+      rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
+      for (const part of rp.av.legs) part.rotation.x = -1.2;
+    } else {
+      rp.av.group.position.set(rp.cur.x, rp.cur.y - PLAYER.height, rp.cur.z);
+      rp.av.group.rotation.y = rp.cur.yaw + Math.PI; // view yaw → model facing
+      if (t.m === 3) for (const part of rp.av.legs) part.rotation.x = -0.5; // astride
+    }
+    // move the shared car they're driving (never my own)
+    const racer = drv && t.rc;
+    let car = racer ? worldCars.find(c => c.temp && c.driver === rp.id) : drv ? worldCars[t.ci] : null;
+    if (racer && !car) {   // a race I am not in: a car just for looking at
+      if (!rp.raceCar) { rp.raceCar = { type: 'sports', x: t.cx, z: t.cz, yaw: t.cy, mesh: makeCarMesh('sports'), obstacle: {} }; scene.add(rp.raceCar.mesh); }
+      car = rp.raceCar;
+    } else dropRaceCar(rp);
+    if (car && car !== playerCar) {
+      const k2 = Math.min(1, dt * 10);
+      car.x += (t.cx - car.x) * k2;
+      car.z += (t.cz - car.z) * k2;
+      let dyw = (t.cy || 0) - car.yaw;
+      dyw = Math.atan2(Math.sin(dyw), Math.cos(dyw));
+      car.yaw += dyw * k2;
+      syncCar(car);
+    }
+  }
+  if (!net.mode) return;
+  poseT -= dt;
+  if (poseT <= 0) {
+    poseT = 0.1;
+    const msg = { t: 'pose', ...snapPose(), b: myActivity(),
+                  m: driving ? 1 : riding ? 2 : horse ? 3 : rowing ? 4 : swimming ? 5 : 0 };
+    const held = heldKey();
+    if (held) { msg.h = held; if (held === 'bucket') msg.hw = heldWater(); }
+    // how far into the stroke or the draw I am, so it plays out for anyone
+    // watching rather than just jumping the ball or the arrow
+    if (typeof swingT !== 'undefined' && swingT > 0) msg.sw = +(1 - swingT / SWING_TIME).toFixed(2);
+    if (typeof drawT !== 'undefined' && drawT > 0) msg.dr = +(1 - drawT / 0.4).toFixed(2);
+    if (riding) msg.bi = vehicles.indexOf(riding);
+    if (horse) {   // carry the horse with the rider, so it is not left in its stall
+      msg.hi = horses.indexOf(horse);
+      msg.hx = +horse.x.toFixed(2); msg.hz = +horse.z.toFixed(2);
+      msg.hy = +horse.yaw.toFixed(3); msg.hj = +(horse.y || 0).toFixed(2);
+    }
+    if (rowing) {
+      msg.bx = +boat.x.toFixed(2); msg.bz = +boat.z.toFixed(2); msg.by = +boat.yaw.toFixed(3);
+    }
+    if (driving && playerCar) {
+      if (playerCar.temp) msg.rc = 1; else msg.ci = worldCars.indexOf(playerCar);
+      msg.cx = +playerCar.x.toFixed(2); msg.cz = +playerCar.z.toFixed(2); msg.cy = +playerCar.yaw.toFixed(3);
+    }
+    // stood still: once a second is plenty
+    const now = JSON.stringify(msg), same = now === lastPose && performance.now() - lastPoseAt < 1000;
+    if (!same) { lastPose = now; lastPoseAt = performance.now(); }
+    if (net.mode === 'host') hostSendPoses(same ? null : msg);
+    else if (!same) netSend(msg);
+  }
+  if (net.mode === 'host') {
+    sportT -= dt;
+    if (sportT <= 0) {
+      sportT = 0.2;
+      hostBroadcast({ t: 'sport',
+        b: [+ball.x.toFixed(2), +ball.z.toFixed(2)],
+        bo: rowing ? null : [+boat.x.toFixed(2), +boat.z.toFixed(2), +boat.yaw.toFixed(3)],
+        h: horses.map(h => [+h.x.toFixed(1), +h.z.toFixed(1), +h.yaw.toFixed(2)]) });
+    }
+    vehT -= dt;
+    if (vehT <= 0) {
+      vehT = 0.15;
+      hostBroadcast({ t: 'veh',
+        s: vehicles.map(v => +v.s.toFixed(1)),
+        w: vehicles.map(v => +v.waitT.toFixed(1)),
+        cyc: +(clock.elapsedTime % 16).toFixed(2) });
+    }
+  }
+  if (net.mode === 'host') {
+    gatherT -= dt;
+    if (gatherT <= 0) {
+      gatherT = 0.25;
+      const q = activeMpQuest();
+      if (q && mpQ.state === 'active') {
+        if (q.t === 'gather') {
+          const n = playersInZone(q.x, q.z, q.r);
+          if (n !== mpQ.prog) { mpQ.prog = n; broadcastMp(); }
+          if (n >= gatherNeed()) completeMpQuest();
+        } else if (q.t === 'sync2' && mpQ.aBy && (performance.now() - mpQ.aT) / 1000 > q.win) {
+          mpQ.aBy = null;
+          broadcastMp('The window closed — mark the first spot again!');
+        }
+      }
+    }
+  }
+  sesTick(dt);
+  specTick(dt);
+  if (!mg || !mg.paused) mgTick(dt);
+}
+
+// remote players + team objectives on the minimap
+function mpMapDots(toX, toY) {
+  for (const rp of remotePlayers.values()) {
+    mmCtx.fillStyle = '#ffd700';
+    mmCtx.beginPath(); mmCtx.arc(toX(rp.cur.x), toY(rp.cur.z), 2.2, 0, Math.PI * 2); mmCtx.fill();
+  }
+  const q = activeMpQuest();
+  if (net.mode && q && mpQ.state === 'active') {
+    const dots = [];
+    if (q.t === 'gather') dots.push([q.x, q.z]);
+    if (q.t === 'collect') q.pts.forEach((p, i) => { if (!mpQ.taken.includes(i)) dots.push(p); });
+    if (q.t === 'sync2' || q.t === 'relay') dots.push(q.a, q.b);
+    mmCtx.fillStyle = '#40e0d0';
+    for (const [dx2, dz2] of dots) { mmCtx.beginPath(); mmCtx.arc(toX(dx2), toY(dz2), 2.4, 0, Math.PI * 2); mmCtx.fill(); }
+  }
+  if (mg && mg.phase === 'run' && mg.def.t === 'seq' && mg.step < mg.def.seq.length) {
+    const [tx2, tz2] = mg.def.seq[mg.step];
+    mmCtx.fillStyle = '#ff70e8';
+    mmCtx.beginPath(); mmCtx.arc(toX(tx2), toY(tz2), 3, 0, Math.PI * 2); mmCtx.fill();
+  }
+}
+
+// ---- wardrobe UI ----
+const wardEl = document.getElementById('wardrobe');
+const pvBox = document.getElementById('wardrobePreview');
+let pvRenderer = null, pvScene = null, pvCam = null, pvAvatar = null, pvSpin = 0;
+
+// the look currently shown in the wardrobe inputs (not yet saved)
+function draftAp() {
+  return {
+    name: document.getElementById('wName').value.trim() || myAp.name,
+    skin: document.getElementById('wSkin').value,
+    hair: document.getElementById('wHair').value,
+    eye: document.getElementById('wEye').value,
+    shirt: document.getElementById('wShirt').value,
+    pants: document.getElementById('wPants').value,
+    style: myAp.style, // the cut comes from the salon, not the wardrobe
+  };
+}
+// which panel the preview is currently mirroring (wardrobe or salon)
+let pvDraft = draftAp;
+function refreshPreview() {
+  if (!pvScene) return;
+  if (pvAvatar) pvScene.remove(pvAvatar.group);
+  pvAvatar = makeAvatar(pvDraft());
+  pvAvatar.group.rotation.y = pvSpin;
+  pvScene.add(pvAvatar.group);
+}
+function openPreview() {
+  if (!pvRenderer) {
+    pvRenderer = new THREE.WebGLRenderer({ canvas: document.getElementById('previewCanvas'),
+                                           antialias: true, alpha: true });
+    pvRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    pvRenderer.setSize(260, 340);   // the page size, so sharp screens do not double it
+    pvScene = new THREE.Scene();
+    pvScene.add(new THREE.HemisphereLight(0xcfe8ff, 0x556b3e, 1.25));
+    const dl = new THREE.DirectionalLight(0xfff2d0, 1.6);
+    dl.position.set(2, 3, 2.5);
+    pvScene.add(dl);
+    pvCam = new THREE.PerspectiveCamera(38, 260 / 340, 0.1, 20);
+    pvCam.position.set(0, 1.4, 4);   // far enough back for the name tag
+    pvCam.lookAt(0, 1.22, 0);
+    for (const id of ['wName', 'wSkin', 'wHair', 'wEye', 'wShirt', 'wPants'])
+      document.getElementById(id).addEventListener('input', refreshPreview);
+  }
+  refreshPreview();
+  pvBox.style.display = 'block';
+}
+function previewTick(dt) {
+  if (!pvAvatar || pvBox.style.display !== 'block') return;
+  pvSpin += dt * 0.9;
+  pvAvatar.group.rotation.y = pvSpin;
+  pvRenderer.render(pvScene, pvCam);
+}
+
+function openWardrobe() {
+  uiOpen = true;
+  pvDraft = draftAp;
+  document.exitPointerLock();
+  document.getElementById('wName').value = myAp.name;
+  document.getElementById('wSkin').value = myAp.skin;
+  document.getElementById('wHair').value = myAp.hair;
+  document.getElementById('wEye').value = myAp.eye;
+  document.getElementById('wShirt').value = myAp.shirt;
+  document.getElementById('wPants').value = myAp.pants;
+  wardEl.style.display = 'block';
+  openPreview();
+}
+document.getElementById('wDone').addEventListener('click', () => {
+  myAp.name = (document.getElementById('wName').value.trim() || myAp.name).slice(0, 12);
+  myAp.skin = document.getElementById('wSkin').value;
+  myAp.hair = document.getElementById('wHair').value;
+  myAp.eye = document.getElementById('wEye').value;
+  myAp.shirt = document.getElementById('wShirt').value;
+  myAp.pants = document.getElementById('wPants').value;
+  saveAp();
+  document.getElementById('mpName').value = myAp.name;
+  netSend({ t: 'ap', ap: myAp });
+  toast('Looking sharp!');
+  wardEl.style.display = 'none';
+  pvBox.style.display = 'none';
+  uiOpen = false;
+  grabMouse();
+});
+
+// ---- hair salon UI (the chair at the HAIRDRESSER on the market square) ----
+const salonEl = document.getElementById('salon');
+let salonStyle = 'short';
+
+function salonDraft() { return { ...myAp, style: salonStyle, hair: document.getElementById('sHair').value }; }
+function renderSalonStyles() {
+  const box = document.getElementById('salonStyles');
+  box.innerHTML = '';
+  for (const s of HAIR_STYLES) {
+    const b = document.createElement('button');
+    b.textContent = s.name;
+    if (s.id === salonStyle) b.className = 'on';
+    b.addEventListener('click', () => { salonStyle = s.id; renderSalonStyles(); refreshPreview(); });
+    box.appendChild(b);
+  }
+}
+function openSalon() {
+  uiOpen = true;
+  pvDraft = salonDraft;
+  document.exitPointerLock();
+  salonStyle = myAp.style || 'short';
+  document.getElementById('sHair').value = myAp.hair;
+  renderSalonStyles();
+  salonEl.style.display = 'block';
+  openPreview();
+}
+document.getElementById('sHair').addEventListener('input', refreshPreview);
+document.getElementById('sSit').addEventListener('click', () => {
+  myAp.style = salonStyle;
+  myAp.hair = document.getElementById('sHair').value;
+  saveAp();
+  netSend({ t: 'ap', ap: myAp }); // everyone else sees the new cut straight away
+  toast(`New look: ${HAIR_STYLES.find(s => s.id === salonStyle).name}!`);
+  salonEl.style.display = 'none';
+  pvBox.style.display = 'none';
+  pvDraft = draftAp;
+  uiOpen = false;
+  grabMouse();
+});
+
+// ---- car toolbox UI (same idea as the wardrobe, for your car) ----
+const carboxEl = document.getElementById('carbox');
+const cpBox = document.getElementById('carboxPreview');
+let cpRenderer = null, cpScene = null, cpCam = null, cpCar = null, cpSpin = 0;
+let cpTarget = null; // the world car being painted
+
+function draftCarCols() {
+  return { body: document.getElementById('cBody').value,
+           trim: document.getElementById('cTrim').value,
+           wheel: document.getElementById('cWheel').value };
+}
+function refreshCarPreview() {
+  if (!cpScene || !cpTarget) return;
+  if (cpCar) cpScene.remove(cpCar);
+  cpCar = makeCarMesh(cpTarget.type, draftCarCols());
+  cpCar.rotation.y = cpSpin;
+  cpScene.add(cpCar);
+}
+function openCarbox() {
+  // paint the nearest car — bring one to the toolbox first
+  cpTarget = null;
+  let bd = 10;
+  for (const c of worldCars) {
+    const d = Math.hypot(pos.x - c.x, pos.z - c.z);
+    if (d < bd) { bd = d; cpTarget = c; }
+  }
+  if (!cpTarget) { toast('Park a car next to the toolbox to paint it!'); return; }
+  uiOpen = true;
+  document.exitPointerLock();
+  const def = CAR_TYPES[cpTarget.type];
+  document.querySelector('#carbox h2').textContent = `Paint the ${def.name}`;
+  document.getElementById('cBody').value = cpTarget.cols.body || def.body;
+  document.getElementById('cTrim').value = cpTarget.cols.trim || '#f2f2f0';
+  document.getElementById('cWheel').value = cpTarget.cols.wheel || '#232323';
+  if (!cpRenderer) {
+    cpRenderer = new THREE.WebGLRenderer({ canvas: document.getElementById('carPrevCanvas'),
+                                           antialias: true, alpha: true });
+    cpRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    cpRenderer.setSize(300, 220);
+    cpScene = new THREE.Scene();
+    cpScene.add(new THREE.HemisphereLight(0xcfe8ff, 0x556b3e, 1.25));
+    const dl = new THREE.DirectionalLight(0xfff2d0, 1.6);
+    dl.position.set(2, 3, 2.5);
+    cpScene.add(dl);
+    cpCam = new THREE.PerspectiveCamera(40, 300 / 220, 0.1, 20);
+    cpCam.position.set(0, 2.1, 4.6);
+    cpCam.lookAt(0, 0.7, 0);
+    for (const id of ['cBody', 'cTrim', 'cWheel'])
+      document.getElementById(id).addEventListener('input', refreshCarPreview);
+  }
+  refreshCarPreview();
+  carboxEl.style.display = 'block';
+  cpBox.style.display = 'block';
+}
+function carPrevTick(dt) {
+  if (!cpCar || cpBox.style.display !== 'block') return;
+  cpSpin += dt * 0.8;
+  cpCar.rotation.y = cpSpin;
+  cpRenderer.render(cpScene, cpCam);
+}
+document.getElementById('cDone').addEventListener('click', () => {
+  if (cpTarget) {
+    cpTarget.cols = draftCarCols();
+    rebuildCarMesh(cpTarget);
+    saveCars();
+    const i = worldCars.indexOf(cpTarget);
+    if (net.mode === 'host') hostBroadcast({ t: 'carPaint', i, cols: cpTarget.cols });
+    else netSend({ t: 'carPaint', i, cols: cpTarget.cols });
+    toast(`Fresh paint on the ${CAR_TYPES[cpTarget.type].name} — looking sharp!`);
+  }
+  carboxEl.style.display = 'none';
+  cpBox.style.display = 'none';
+  uiOpen = false;
+  grabMouse();
+});
+
+// ---- menu wiring ----
+{
+  const nameIn = document.getElementById('mpName');
+  const codeIn = document.getElementById('mpCode');
+  nameIn.value = myAp.name;
+  nameIn.addEventListener('change', () => {
+    myAp.name = (nameIn.value.trim() || myAp.name).slice(0, 12);
+    saveAp();
+    netSend({ t: 'ap', ap: myAp });
+  });
+  document.getElementById('mpBox').addEventListener('click', e => e.stopPropagation());
+  document.getElementById('mpHostBtn').addEventListener('click', () => { nameIn.dispatchEvent(new Event('change')); hostGame(); });
+  const doJoin = () => { nameIn.dispatchEvent(new Event('change')); joinGame(codeIn.value); };
+  document.getElementById('mpJoinBtn').addEventListener('click', doJoin);
+  codeIn.addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+}
+
+// ==================== the bedroom mirror ====================
+// A full-length mirror on the partition wall beside the wardrobe, so you can
+// actually see the look you just picked. It is a real planar reflection: the
+// room is rendered a second time from a camera reflected through the glass.
+//
+// In first person you have no body, so the mirror gets one — an avatar of you,
+// built from the same makeAvatar() everyone else sees, kept on its own layer so
+// only the mirror's camera can see it. Walk about and it walks with you.
+const MIRROR = {
+  // the wall face is at z -28.87; the glass stands 4cm proud of it, or the two
+  // planes z-fight and the wall wins — which is a mirror showing you wallpaper
+  x: -46.5, z: -28.91,
+  w: 0.95, h: 1.85, y0: 3.12,   // standing on the second-floor slab (top 3.05)
+  meLayer: 3,                   // your reflection: mirror camera only
+  glassLayer: 5,                // the glass: main camera only, never in its own reflection
+};
+
+{
+  const frameM = new THREE.MeshLambertMaterial({ color: 0x6a4c28 });
+  const post = (w, h, y, x) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.07), frameM);
+    b.position.set(MIRROR.x + x, y, MIRROR.z - 0.01);
+    b.castShadow = true;
+    scene.add(b);
+  };
+  const fw = MIRROR.w + 0.16, fh = MIRROR.h + 0.16;
+  post(fw, 0.08, MIRROR.y0 - 0.04, 0);                  // sill
+  post(fw, 0.08, MIRROR.y0 + MIRROR.h + 0.04, 0);       // head
+  post(0.08, fh, MIRROR.y0 + MIRROR.h / 2, -fw / 2 + 0.04);
+  post(0.08, fh, MIRROR.y0 + MIRROR.h / 2,  fw / 2 - 0.04);
+}
+
+// the reflection is rendered at the window's aspect, then sampled in screen
+// space — that is what makes a flat plane behave like a mirror from every angle.
+// The image comes off a camera rotated into place rather than mirrored, so the
+// winding order stays sane and the shader flips it left-for-right instead.
+const mirrorRT = new THREE.WebGLRenderTarget(1, 1);
+const mirrorCam = new THREE.PerspectiveCamera(camera.fov, 1, 0.1, 300);
+const mirrorClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), MIRROR.z); // nothing behind the glass
+function sizeMirrorRT() {
+  const w = Math.min(1024, Math.round(window.innerWidth * 0.6 * (typeof GFX === 'undefined' ? 1 : gfx().mirror)));
+  const h = Math.round(w * window.innerHeight / window.innerWidth);
+  mirrorRT.setSize(w, h);
+  mirrorCam.fov = camera.fov;
+  mirrorCam.aspect = window.innerWidth / window.innerHeight;
+  mirrorCam.updateProjectionMatrix();
+}
+sizeMirrorRT();
+
+const mirrorGlass = new THREE.Mesh(
+  new THREE.PlaneGeometry(MIRROR.w, MIRROR.h),
+  new THREE.ShaderMaterial({
+    uniforms: { tex: { value: mirrorRT.texture } },
+    vertexShader: `varying vec4 vClip;
+      void main() { vClip = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = vClip; }`,
+    // the render target holds linear colour: without the colour-space step the
+    // reflection comes out far darker than the room it is reflecting
+    fragmentShader: `uniform sampler2D tex; varying vec4 vClip;
+      void main() {
+        vec2 uv = vClip.xy / vClip.w * 0.5 + 0.5;
+        uv.x = 1.0 - uv.x;                       // the left-for-right of a real mirror
+        gl_FragColor = texture2D(tex, uv);
+        #include <colorspace_fragment>
+      }`,
+  }));
+mirrorGlass.position.set(MIRROR.x, MIRROR.y0 + MIRROR.h / 2, MIRROR.z);
+mirrorGlass.rotation.y = Math.PI;   // a plane faces +z by default: turn it to face the room
+mirrorGlass.layers.set(MIRROR.glassLayer);
+camera.layers.enable(MIRROR.glassLayer);
+mirrorCam.layers.enable(MIRROR.meLayer);
+scene.add(mirrorGlass);
+
+let mirrorMe = null;       // your reflection, rebuilt whenever your look changes
+let mirrorSig = '';
+let mirrorWalk = 0, mirrorPrev = { x: 0, z: 0 };
+
+function mirrorUpdate(dt) {
+  // only the second floor of your own house can see it — no reason to render the
+  // village twice anywhere else
+  const feet = pos.y - PLAYER.height;
+  const near = feet > 2.5 && feet < 5.6 && Math.hypot(pos.x - MIRROR.x, pos.z - MIRROR.z) < 8;
+  mirrorGlass.visible = near;
+  if (mirrorMe) mirrorMe.group.visible = near;
+  if (!near) return;
+
+  const sig = JSON.stringify([myAp.skin, myAp.hair, myAp.eye, myAp.shirt, myAp.pants, myAp.style, myAp.name]);
+  if (sig !== mirrorSig) {
+    if (mirrorMe) scene.remove(mirrorMe.group);
+    mirrorMe = makeAvatar(myAp);
+    mirrorMe.group.traverse(o => o.layers.set(MIRROR.meLayer));
+    scene.add(mirrorMe.group);
+    mirrorSig = sig;
+  }
+
+  // stand your reflection where you are, walking when you walk
+  mirrorMe.group.position.set(pos.x, feet, pos.z);
+  mirrorMe.group.rotation.y = yaw + Math.PI;
+  const sp = Math.hypot(pos.x - mirrorPrev.x, pos.z - mirrorPrev.z) / Math.max(dt, 1e-4);
+  mirrorPrev.x = pos.x; mirrorPrev.z = pos.z;
+  mirrorWalk += dt * Math.min(11, sp * 2.2);
+  const swing = sp > 0.5 ? Math.sin(mirrorWalk * 8) * 0.5 : 0;
+  mirrorMe.legs[0].rotation.x = swing;
+  mirrorMe.legs[1].rotation.x = -swing;
+  mirrorMe.arms[0].rotation.x = -swing * 0.7;
+  mirrorMe.arms[1].rotation.x = swing * 0.7;
+
+  // the view from behind the glass: same eye height, the same distance the other
+  // side of the wall, turned to face back into the room (yaw → PI - yaw)
+  mirrorCam.position.set(pos.x, pos.y, 2 * MIRROR.z - pos.z);
+  mirrorCam.rotation.set(0, 0, 0);
+  mirrorCam.rotateY(Math.PI - yaw);
+  mirrorCam.rotateX(pitch);
+  mirrorCam.fov = camera.fov;
+  mirrorCam.updateProjectionMatrix();
+
+  renderer.clippingPlanes = [mirrorClip];
+  renderer.setRenderTarget(mirrorRT);
+  renderer.render(scene, mirrorCam);
+  renderer.setRenderTarget(null);
+  renderer.clippingPlanes = [];
+}

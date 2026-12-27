@@ -1,0 +1,216 @@
+// handover.js — Keeps the lobby going when the host leaves
+// Part of Na Selo. Files share one global scope and load in order (see index.html).
+'use strict';
+
+// The host keeps a list of who joined and when. If the host goes, the first on
+// the list takes over the same code, then the second if they are gone too, and
+// so on. Everybody else reconnects to that code, and games in progress carry on.
+const HAND = { order: [], on: false, queue: [], goneName: '', heard: 0, expect: null };
+const GONE = 'gone';                 // stands in for the old host's id
+const HAND_TURN = 5000;              // how long each stand-in gets before the next one steps up
+const HAND_GIVE_UP = 60000;
+
+// ---- noticing that the host has gone ----
+function hostSendOrder() {
+  HAND.order = net.conns.map(c => c.peer);
+  hostBroadcast({ t: 'order', o: HAND.order });
+}
+// a closed tab says so on its way out, rather than leaving everyone to time out
+addEventListener('pagehide', () => {
+  if (!net.peer) return;
+  if (net.mode === 'host') hostBroadcast({ t: 'bye' });
+  else netSend({ t: 'bye' });
+  net.peer.destroy();
+});
+setInterval(() => {
+  if (net.mode === 'host') hostBroadcast({ t: 'hb' });
+  else if (net.mode === 'client' && !HAND.on && performance.now() - HAND.heard > 15000) hostLost();
+}, 2000);
+
+// ---- finding the new host, or becoming it ----
+function hostLost() {
+  if (net.mode !== 'client' || HAND.on) return;
+  HAND.on = true;
+  HAND.since = performance.now();
+  HAND.queue = [];
+  const old = remotePlayers.get('host');
+  HAND.goneName = old ? old.name : 'The host';
+  const conn = net.host;
+  net.host = null;
+  if (conn) try { conn.close(); } catch (e) { /* already closed */ }
+  if (SES.wait) { SES.wait = null; hideIntro(true); }   // an invitation goes with whoever sent it
+  toast(`${HAND.goneName} left — finding a new host...`);
+  handTry();
+}
+function handTry() {
+  if (!HAND.on) return;
+  const waited = performance.now() - HAND.since;
+  if (waited > HAND_GIVE_UP) { HAND.on = false; mpStatus('Lost the connection to the others.'); clientReset(); return; }
+  const place = Math.max(0, HAND.order.indexOf(net.peer.id));
+  if (waited >= place * HAND_TURN) handHost(); else handJoin();
+}
+function handAgain() { if (HAND.on) setTimeout(handTry, 700); }
+
+function handHost() {
+  const peer = new Peer('villagewalk-' + net.code);
+  let settled = false;
+  peer.on('open', () => {
+    if (settled || !HAND.on) { peer.destroy(); return; }
+    settled = true;
+    takeOver(peer);
+  });
+  peer.on('error', () => {           // the code is still taken: somebody is hosting it
+    if (settled) return;
+    settled = true;
+    peer.destroy();
+    if (HAND.on) handJoin();
+  });
+}
+function handJoin() {
+  if (net.peer.disconnected && !net.peer.destroyed) net.peer.reconnect();
+  let settled = false;
+  const fail = () => { if (settled) return; settled = true; handAgain(); };
+  let conn = null;
+  try { conn = net.peer.connect('villagewalk-' + net.code, { reliable: true }); } catch (e) { /* retried below */ }
+  if (!conn) { fail(); return; }
+  // no connection, or nobody answering on the other end: hang up and try again
+  setTimeout(() => {
+    if (!HAND.on || (settled && net.host !== conn)) return;
+    settled = true;
+    net.host = null;
+    conn.close();
+    handAgain();
+  }, 4000);
+  HAND.fail = fail;                  // 'no such host' arrives on the peer, not the connection
+  conn.on('open', () => {
+    if (settled || !HAND.on) { conn.close(); return; }
+    settled = true;
+    net.host = conn;
+    wireToHost(conn);
+    conn.send({ t: 'hi', back: 1, ap: myAp, scores: myScores, pairs: myPairs, pose: { ...snapPose(), b: myActivity() }, ses: gameCard() });
+  });
+  conn.on('error', fail);
+}
+// the game I am in the middle of, so a new host knows it is on
+function gameCard() {
+  const c = COMP.on && COMP.on.sid ? COMP.on : mg;
+  if (!c || !c.sid) return null;
+  const comp = c === COMP.on;
+  return { sid: c.sid, kind: comp ? 'comp' : 'mg', id: comp ? c.ev.id : c.g, court: c.court, lead: c.lead,
+           opts: comp ? { sets: c.sets, useAI: c.useAI, diff: c.diff } : {}, paused: !!c.paused,
+           party: comp ? c.field.filter(f => (f.isMe || f.peer) && !f.gone).map(f => f.isMe ? myId() : f.peer) : c.party.slice() };
+}
+function keepGame(card) {
+  if (!card || sessions.has(card.sid)) return;
+  const place = placeOf(card.kind, card.id);
+  if (!place) return;
+  sessions.set(card.sid, { ...card, key: place.key + (card.court || ''), max: place.max, by: card.party[0],
+                           invited: new Set(card.party), ready: card.party.slice() });
+  sesNo = Math.max(sesNo, card.sid);
+}
+
+// ---- the old host, back after losing the connection ----
+// Somebody else runs the lobby by now, so come back in as a guest, last in line.
+function stepDown() {
+  const code = net.code;
+  clientReset();
+  toast('Someone else took over as host while you were away — rejoining...');
+  HAND.retry = 10;                   // the new host may only just be getting started
+  joinGame(code);
+}
+
+// ---- the new host's side ----
+// Swap one player's id for another everywhere it is kept
+function renameId(from, to) {
+  const swap = id => id === from ? to : id;
+  const rp = remotePlayers.get(from);
+  if (rp) { remotePlayers.delete(from); rp.id = to; remotePlayers.set(to, rp); }
+  if (COMP.on && COMP.on.sid) {
+    COMP.on.lead = swap(COMP.on.lead);
+    COMP.on.party = COMP.on.party.map(swap);
+    for (const f of COMP.on.field) if (f.peer) f.peer = swap(f.peer);
+  }
+  if (mg) {
+    mg.lead = swap(mg.lead);
+    mg.party = mg.party.map(swap);
+    if (from in mg.tally) { mg.tally[to] = mg.tally[from]; delete mg.tally[from]; }
+  }
+  for (const c of worldCars) c.driver = swap(c.driver);
+  if (mpQ.aBy) mpQ.aBy = swap(mpQ.aBy);
+}
+function takeOver(peer) {
+  const was = net.peer.id, card = gameCard();
+  HAND.on = false;
+  HAND.was = was;
+  const old = net.peer;
+  net.peer = peer;
+  net.mode = 'host'; net.conns = []; net.host = null;
+  old.destroy();
+  if (card) { card.party = card.party.map(handId); card.lead = handId(card.lead); }
+  renameId('host', GONE);
+  renameId(was, 'host');
+  removeRemote(GONE);
+  sessions.clear();
+  keepGame(card);
+  sesNo += 100;                      // clear of any the old host had handed out
+  vehNet.on = false;                 // the traffic is mine to drive now, from where it had got to
+  for (const v of vehicles) delete v.sT;
+  mpQ.aT = performance.now();
+  remoteScores.clear();
+  HAND.expect = new Set(remotePlayers.keys());
+  wireHost(peer);
+  showHostCode();
+  updateMpHud(); renderQuests();
+  toast(`${HAND.goneName} left — you are the host now. The code is still ${net.code}.`);
+  if (HAND.expect.size) HAND.timer = setTimeout(handDone, HAND_TURN * 1.6); else handDone();
+}
+// ids as a client that has not caught up yet still knows them
+function handId(id) { return id === 'host' ? GONE : id === HAND.was ? 'host' : id; }
+// Somebody from the old lobby is back
+function handBack(conn, d) {
+  const rp = remotePlayers.get(conn.peer);
+  if (!HAND.expect || !HAND.expect.delete(conn.peer) || !rp) return false;
+  net.conns.push(conn);
+  rp.pairs = d.pairs || {};
+  rp.tgt = { ...rp.tgt, ...d.pose };
+  remoteScores.set(conn.peer, d.scores || null);
+  if (d.ses) { d.ses.party = d.ses.party.map(handId); d.ses.lead = handId(d.ses.lead); keepGame(d.ses); }
+  conn.send({ t: 'moved', was: HAND.was });
+  if (!HAND.expect.size) handDone();
+  return true;
+}
+// Everyone who is coming back is back: drop the rest and let the games go on
+function handDone() {
+  if (!HAND.expect) return;
+  clearTimeout(HAND.timer);
+  const lost = [...HAND.expect];
+  HAND.expect = null;
+  // whoever joined first is still next in line
+  const place = c => { const i = HAND.order.indexOf(c.peer); return i < 0 ? 1e9 : i; };
+  net.conns.sort((a, b) => place(a) - place(b));
+  hostSendOrder();
+  for (const pid of lost) hostForget(pid);
+  hostBroadcast({ t: 'settled' });
+  handFlush();
+  hostSesDrop(GONE);
+  worldCars.forEach((c, i) => { if (c.driver === GONE && !c.temp) hostFreeCar(c, i); });
+  hostBroadcastBoard();
+  hostSyncTeamStart();
+}
+// things said while nobody was listening
+function handFlush() {
+  const q = HAND.queue;
+  HAND.queue = [];
+  for (const m of q) if (!m.m || m.m.t !== 'fb') sesAsk(m);
+}
+
+// ---- everybody else's side ----
+function handMoved(d) {
+  HAND.on = false;
+  HAND.settling = true;
+  renameId('host', GONE);
+  renameId(d.was, 'host');
+  removeRemote(GONE);
+  updateMpHud();
+  toast(`${HAND.goneName} left — ${nameOf('host')} is the host now.`);
+}

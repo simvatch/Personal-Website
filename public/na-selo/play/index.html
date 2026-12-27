@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<base href="/na-selo/play/">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Na Selo</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="overlay">
+  <h1>Na Selo</h1>
+  <p class="forTouch">
+    Tap to enter<br><br>
+    <b>Left stick</b> — move and steer &nbsp;·&nbsp; <b>Right stick</b> or drag — look<br>
+    <b>E</b> — talk / interact &nbsp;·&nbsp; <b>Q</b> — quest log &nbsp;·&nbsp; <b>X</b> — pause a game<br>
+    Mum is inside the house with news — the story starts with her<br>
+    Your sports car waits in the garage — roads only!<br>
+    Got a keyboard or a controller? Press any button on it
+  </p>
+  <p class="forPad">
+    Press <b>Start</b> to enter<br><br>
+    <b>Left stick</b> — move and steer &nbsp;·&nbsp; <b>Right stick</b> — look &nbsp;·&nbsp; <b data-pad="0">A</b> — jump<br>
+    <b data-pad="2">X</b> — talk / interact (wherever a villager says E) &nbsp;·&nbsp; <b data-pad="3">Y</b> — quest log<br>
+    <b>Right / left trigger</b> — go and reverse in a car, on a horse or in the boat<br>
+    <b>Start</b> — this menu, or pause a minigame or a sports fixture<br>
+    Mum is inside the house with news — the story starts with her<br>
+    <b>D-pad</b> — choose a button below &nbsp;·&nbsp; <b data-pad="0">A</b> — press it
+  </p>
+  <p class="forArrows">
+    Press <b>Enter</b> to enter<br><br>
+    <b>W A S D</b> — move and steer &nbsp;·&nbsp; <b>Arrow keys</b> — look around &nbsp;·&nbsp; <b>Space</b> — jump<br>
+    <b>E</b> — talk / interact &nbsp;·&nbsp; <b>Q</b> — quest log &nbsp;·&nbsp; <b>X</b> — pause a minigame or a fixture<br>
+    <b>M</b> or <b>Esc</b> — this menu<br>
+    Mum is inside the house with news — the story starts with her<br>
+    Your sports car waits in the garage — roads only!<br>
+    <b>Arrow keys</b> — choose a button below &nbsp;·&nbsp; <b>Enter</b> — press it
+  </p>
+  <p class="forMouse">
+    Click to enter<br><br>
+    <b>W A S D or Arrow Keys</b> — move &nbsp;·&nbsp; <b>Mouse</b> — look &nbsp;·&nbsp; <b>Space</b> — jump<br>
+    <b>E</b> — talk / interact &nbsp;·&nbsp; <b>Q</b> — quest log<br>
+    <b>X</b> — pause a minigame or a sports fixture<br>
+    Doors swing open as you approach — step inside!<br>
+    Your sports car waits in the garage — <b>E</b> to drive, roads only!<br>
+    Mum is inside the house with news — the story starts with her<br>
+    Finish her story and someone you have not seen in years turns up at the festival<br>
+    Change your look at the wardrobe upstairs in your house<br>
+    <b>Esc</b> — release mouse
+  </p>
+  <div id="mpBox">
+    <input id="mpName" maxlength="12" placeholder="Your name">
+    <div>
+      <button id="mpHostBtn">Host a game</button>
+      <input id="mpCode" maxlength="5" placeholder="CODE">
+      <button id="mpJoinBtn">Join</button>
+    </div>
+    <div id="mpCodeShow"></div>
+    <div id="mpStatus">Play solo by <span class="forMouse">clicking anywhere</span><span class="forTouch">tapping anywhere</span><span class="forArrows">pressing Enter</span><span class="forPad">pressing Start</span> — or host / join for team quests &amp; minigames</div>
+  </div>
+  <button id="gfxBtn">Graphics: Auto</button>
+  <div id="resetBox">
+    <button id="resetBtn">Reset progress</button>
+    <div id="resetConfirm">
+      <p>Erase every quest you have finished — your own story and your team history — and start the village again? This cannot be undone.</p>
+      <button id="resetYes">Yes, erase it</button>
+      <button id="resetNo">Keep my progress</button>
+    </div>
+  </div>
+</div>
+<div id="crosshair">+</div>
+<div id="healthHud"></div>
+<div id="prompt"></div>
+<div id="toast"></div>
+<div id="mapWrap">
+  <div id="mapLabel"></div>
+  <canvas id="minimap" width="216" height="216"></canvas>
+</div>
+<div id="quests">
+  <h2>Quests</h2>
+  <div id="questList"></div>
+  <p class="hint">Press <span class="notPad">Q</span><span class="forPad" data-pad="3">Y</span> to close</p>
+</div>
+<div id="mpHud"></div>
+<div id="wardrobe">
+  <h2>Wardrobe</h2>
+  <label>Name <input type="text" id="wName" maxlength="12"></label>
+  <label>Skin <input type="color" id="wSkin"></label>
+  <label>Hair <input type="color" id="wHair"></label>
+  <label>Eyes <input type="color" id="wEye"></label>
+  <label>Shirt <input type="color" id="wShirt"></label>
+  <label>Trousers <input type="color" id="wPants"></label>
+  <button id="wDone">Done</button>
+  <p class="hint">Other players see your look and name above your head.</p>
+</div>
+<div id="fixtures">
+  <h2>Sports Fixtures</h2>
+  <div id="fixModeRow" style="display:none">
+    <label>Play <span id="fixModeBtns"><button id="fixModeMulti">Multiplayer</button><button id="fixModeSolo">By myself</button></span></label>
+  </div>
+  <div id="fixList"></div>
+  <p id="fixBlurb"></p>
+  <button id="fixAI"></button>
+  <label id="fixDiffRow">Level <span id="fixDiffBtns"><button id="fixDiffeasy">Easy</button><button id="fixDiffmedium">Medium</button><button id="fixDiffhard">Hard</button></span></label>
+  <button id="fixGo">Enter</button>
+  <button id="fixCancel">Not today</button>
+</div>
+<div id="compBoard"></div>
+<div id="matchBoard">
+  <div class="team"><span class="kit" id="mbKitA"></span><span id="mbNameA"></span></div>
+  <div class="score"><span id="mbScoreA">0</span><span class="dash">–</span><span id="mbScoreB">0</span></div>
+  <div class="team"><span id="mbNameB"></span><span class="kit" id="mbKitB"></span></div>
+  <div class="clock" id="mbClock"></div>
+</div>
+<div id="javMeter">
+  <h3 id="javTitle"></h3>
+  <canvas id="javCanvas" width="120" height="250"></canvas>
+  <p id="javMsg"></p>
+</div>
+<div id="salon">
+  <h2>Hair Salon</h2>
+  <div id="salonStyles"></div>
+  <label>Colour <input type="color" id="sHair"></label>
+  <button id="sSit">Done</button>
+  <p class="hint">Pick a style — the chair mirror shows the result.</p>
+</div>
+<div id="wardrobePreview">
+  <canvas id="previewCanvas" width="260" height="340"></canvas>
+  <p>This is you!</p>
+</div>
+<div id="carbox">
+  <h2>Car Toolbox</h2>
+  <label>Body <input type="color" id="cBody"></label>
+  <label>Trim <input type="color" id="cTrim"></label>
+  <label>Wheels <input type="color" id="cWheel"></label>
+  <button id="cDone">Done</button>
+  <p class="hint">Want a different car? Take one at the CAR PARK by the south-west road.</p>
+</div>
+<div id="carboxPreview">
+  <canvas id="carPrevCanvas" width="300" height="220"></canvas>
+  <p>Your ride!</p>
+</div>
+<div id="scoreboard">
+  <h2>High Scores</h2>
+  <div id="scoreList"></div>
+  <button id="sbDone">Close</button>
+</div>
+<div id="statueBuild">
+  <h2>Raise the Founder</h2>
+  <div id="sbCols">
+    <div id="sbParts"></div>
+    <div id="sbSide">
+      <canvas id="sbCanvas" width="150" height="230"></canvas>
+      <p id="sbMsg"></p>
+    </div>
+  </div>
+  <div class="tapRow"><button type="button" data-press="Enter">Fit this piece</button><button type="button" data-press="Backspace">Step back</button></div>
+  <p class="hint keysOnly">&uarr; &darr; choose a piece &nbsp;&middot;&nbsp; Enter to fit it &nbsp;&middot;&nbsp; Backspace to step back</p>
+</div>
+<div id="lockPick">
+  <h2>The Strongbox</h2>
+  <canvas id="lockCanvas" width="300" height="150"></canvas>
+  <p id="lockMsg"></p>
+  <div class="tapRow"><button type="button" data-press="Enter">Set the pin</button><button type="button" data-press="Backspace">Put away</button></div>
+  <p class="hint keysOnly">Enter to set a pin &nbsp;&middot;&nbsp; Backspace to put the picks away</p>
+</div>
+<div id="springGate">
+  <h2>The Founder's Gate</h2>
+  <canvas id="gateCanvas" width="240" height="240"></canvas>
+  <p id="gateMsg"></p>
+  <div class="tapRow"><button type="button" data-press="Backspace">Climb down</button></div>
+  <p class="hint tapOnly">Tap a stone to shift it.</p>
+  <p class="hint keysOnly">Arrow keys to choose a stone &nbsp;&middot;&nbsp; Enter to shift it &nbsp;&middot;&nbsp; Backspace to climb down</p>
+</div>
+<div id="photoView">
+  <h2>The Photograph</h2>
+  <canvas id="photoCanvas" width="300" height="230"></canvas>
+  <p id="photoMsg"></p>
+  <div class="tapRow"><button type="button" data-press="Backspace">Put it back</button></div>
+  <p class="hint keysOnly">Enter or Backspace to put it back on its nail</p>
+</div>
+<div id="lettersView">
+  <h2>The Strongbox</h2>
+  <div id="lettersCard">
+    <p id="lettersYear"></p>
+    <p id="lettersText"></p>
+  </div>
+  <div id="lettersNav">
+    <button id="lettersPrev" aria-label="Previous letter">&larr;</button>
+    <span id="lettersCount"></span>
+    <button id="lettersNext" aria-label="Next letter">&rarr;</button>
+  </div>
+  <div class="tapRow"><button type="button" data-press="Backspace">Close the box</button></div>
+  <p class="hint keysOnly">&larr; &rarr; to read on &nbsp;&middot;&nbsp; Enter or Backspace to close the box</p>
+</div>
+<div id="touchPad">
+  <div class="stick" id="stickMove"><i></i></div>
+  <div class="stick" id="stickLook"><i></i></div>
+  <button type="button" id="btnE" data-press="KeyE">E</button>
+  <button type="button" id="btnJump">Jump</button>
+  <button type="button" id="btnQ" data-press="KeyQ">Q</button>
+  <button type="button" id="btnX" data-press="KeyX">X</button>
+  <button type="button" id="btnMenu" aria-label="Menu">&#9776;</button>
+</div>
+<div id="navHint"></div>
+<div id="padKeys">
+  <p id="padKeysText"></p>
+  <div id="padKeysGrid"></div>
+</div>
+<div id="pauseMenu">
+  <h2 id="pauseTitle"></h2>
+  <p id="pauseSub"></p>
+  <button id="pauseResume">Resume<span class="forKeys"> (X)</span></button>
+  <button id="pauseRestart">Restart</button>
+  <button id="pauseExit">Exit</button>
+  <p class="hint" id="pauseHint"></p>
+</div>
+<div id="mgIntro">
+  <button type="button" class="introQuit" id="mgQuitBtn">&times; Quit</button>
+  <h2 id="mgIntroTitle"></h2>
+  <canvas id="mgIntroCanvas" width="340" height="150"></canvas>
+  <p id="mgIntroDesc"></p>
+  <p id="mgIntroHow"></p>
+  <button id="mgReadyBtn">Ready!<span class="forKeys"> (Enter)</span></button>
+  <p id="mgIntroStatus"></p>
+</div>
+<div id="compIntro" class="mgIntro">
+  <button type="button" class="introQuit" id="compQuitBtn">&times; Quit</button>
+  <h2 id="compIntroTitle"></h2>
+  <p id="compIntroDesc"></p>
+  <button id="compReadyBtn">Ready!<span class="forKeys"> (Enter)</span></button>
+  <p id="compIntroStatus"></p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+// Load three.js (module-only build) and expose it, then run the game files in
+// order as classic scripts — they share one global scope, and classic scripts
+// also work when the game is opened straight from disk (file://).
+import * as THREE from 'three';
+window.THREE = THREE;
+for (const src of ['js/setup.js', 'js/buildings.js', 'js/world.js', 'js/quests.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/player.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js']) {
+  await new Promise((ok, err) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => err(new Error('Failed to load ' + src));
+    document.body.appendChild(s);
+  });
+}
+</script>
+</body>
+</html>

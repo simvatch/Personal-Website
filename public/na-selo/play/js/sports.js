@@ -1,0 +1,1412 @@
+// sports.js — the eastern sports district: the ground it stands on, its venues,
+// and the things you can ride, swim, row, kick and putt once you are there.
+// Part of Na Selo. Files share one global scope and load in order (see index.html).
+'use strict';
+
+// ---------- district materials ----------
+const sp = {
+  turf:    new THREE.MeshLambertMaterial({ color: 0x54923f }),
+  turfDk:  new THREE.MeshLambertMaterial({ color: 0x4a8438 }),
+  clay:    new THREE.MeshLambertMaterial({ color: 0xb0653c }),
+  track:   new THREE.MeshLambertMaterial({ color: 0xa8422e }),
+  sand:    new THREE.MeshLambertMaterial({ color: 0xd9c48a }),
+  line:    new THREE.MeshBasicMaterial({ color: 0xf4f4f0 }),
+  water:   new THREE.MeshLambertMaterial({ color: 0x2f6f9e }),
+  poolW:   new THREE.MeshLambertMaterial({ color: 0x2f9ec4 }),
+  tile:    new THREE.MeshLambertMaterial({ color: 0xd8e4ea }),
+  post:    new THREE.MeshLambertMaterial({ color: 0x8a6a3c }),
+  netM:    new THREE.MeshLambertMaterial({ color: 0xf0f0f0, transparent: true, opacity: 0.55 }),
+  white:   new THREE.MeshLambertMaterial({ color: 0xf2f2f0 }),
+  green:   new THREE.MeshLambertMaterial({ color: 0x3f7d34 }),
+  stableW: new THREE.MeshLambertMaterial({ color: 0xc9a97a }),
+  stableR: new THREE.MeshLambertMaterial({ color: 0x8a4a32 }),
+};
+
+// A flat painted rectangle on the grass (pitch markings, lanes, aprons).
+function slab(x, z, w, d, m, y = 0.02, rotY = 0) {
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m);
+  p.rotation.x = -Math.PI / 2;
+  p.rotation.z = rotY;
+  p.position.set(x, y, z);
+  p.receiveShadow = true;
+  scene.add(p);
+  return p;
+}
+function line(x, z, w, d, rotY = 0) { return slab(x, z, w, d, sp.line, 0.03, rotY); }
+// A hollow rectangle of painted line, i.e. the markings round a pitch.
+function lineBox(x, z, w, d, t = 0.18) {
+  line(x, z - d / 2, w, t); line(x, z + d / 2, w, t);
+  line(x - w / 2, z, t, d); line(x + w / 2, z, t, d);
+}
+
+// ---------- roads, lanes and the walk out from the village ----------
+// The village ring road ends at x 77; this is the avenue east to the district.
+addRoad(135.5, 0, 119, 9, 0.02);         // main avenue, stopping at the roundabout
+addRoad(150, 0, 9, 190, 0.02);           // north-south spine
+addRoad(139, 62, 130, 8, 0.02);          // northern cross road, out to the village ring road
+addRoad(139, -62, 130, 8, 0.02);         // southern cross road, out to the village ring road
+addRoad(150, 100, 9, 84, 0.02);          // lane up to the links and the hurdle ground
+// The cross roads meet the village ring road itself (x 74) at their west end —
+// one continuous road rather than a second, near-parallel link a few metres in.
+addRoad(204, -35.5, 8, 45, 0.02);        // east link: runs behind the archery butts, cross
+                                          // road down to the roundabout's south arm
+
+// ---------- roundabout at the far end, so traffic can turn and come back ----------
+{
+  const RX = 200, RZ = 0;
+  addRoad(RX, RZ + 9, 26, 8, 0.02);       // the four arms leave a hole in the middle
+  addRoad(RX, RZ - 9, 26, 8, 0.02);
+  addRoad(RX - 9, RZ, 8, 10, 0.02);
+  addRoad(RX + 9, RZ, 8, 10, 0.02);
+  const island = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.8, 0.35, 20), mat.grass);
+  island.position.set(RX, 0.17, RZ);
+  island.receiveShadow = true;
+  scene.add(island);
+  const kerb = new THREE.Mesh(new THREE.CylinderGeometry(4.9, 4.9, 0.3, 20), sp.white);
+  kerb.position.set(RX, 0.15, RZ);
+  scene.add(kerb);
+  addObstacle(RX, RZ, 4.6, 4.6, 0, 0.4);   // sits inside the arms, not over them
+  buildTree(RX, RZ, 1.2);
+  for (let i = 0; i < 8; i++) {           // a flowerbed round the tree
+    const a = (i / 8) * Math.PI * 2;
+    const f = new THREE.Mesh(new THREE.SphereGeometry(0.3, 6, 5),
+                             new THREE.MeshLambertMaterial({ color: [0xd94848, 0xf0c030, 0xc86ac8][i % 3] }));
+    f.position.set(RX + Math.cos(a) * 2.9, 0.5, RZ + Math.sin(a) * 2.9);
+    scene.add(f);
+  }
+}
+
+// ---------- second car park, south of the roundabout ----------
+// A visitor lot for the far side of the district — five different cars,
+// each paintable at its own toolbox (same idea as the village car park).
+// Squeezed into the strip between the new east link (x 200-208, running behind
+// the archery butts) and the river's eastern run (banks from x 218) — a single
+// file of bays down the aisle rather than a row across it, off the roundabout's
+// south arm (x 187-213, z -13..-5).
+{
+  addRoad(213, -24, 8, 30, 0.018);           // the lot, reaching up to the roundabout arm
+  const lineZs = [-9, -15, -21, -27, -33, -39];
+  for (const lz of lineZs) line(213, lz, 3.6, 0.16);
+  const fleet2 = [['taxi', -12], ['limo', -18], ['jeep', -24],
+                  ['hatchback', -30], ['buggy', -36]];
+  for (const [type, z] of fleet2) addWorldCar(type, 213, z, Math.PI);
+  buildToolbox(213, -37, 0);
+  toolboxSpots.push([213, -37, false]);
+  const bg2 = new THREE.Group();
+  fbox(bg2, 0.12, 2.6, 0.12, mat.woodD, 0, 1.3, 0);
+  const sign2 = makeSign('CAR PARK');
+  sign2.position.set(0, 2.85, 0);
+  bg2.add(sign2);
+  bg2.position.set(213, 0, -7);
+  bg2.rotation.y = Math.PI;
+  scene.add(bg2);
+  addObstacle(213, -7, 0.15, 0.15);
+}
+
+// ---------- centre lines ----------
+// The village rings have had dashes down the middle since the start (setup.js);
+// the district's roads were bare tarmac, which made them read as car parks from
+// a distance. Same dash, laid down every 6m and lifted either side of a junction
+// and through the roundabout, where a centre line does not belong.
+function parkDashes(from, to, fixed, alongX, gaps = []) {
+  for (let a = from; a <= to; a += 6) {
+    if (gaps.some(([g0, g1]) => a > g0 && a < g1)) continue;
+    addDash(alongX ? a : fixed, alongX ? fixed : a, alongX);
+  }
+}
+parkDashes(82, 184, 0, true, [[144, 156]]);                        // the avenue, minus the spine crossing
+parkDashes(-90, 90, 150, false, [[-8, 8], [56, 68], [-68, -56]]);  // north-south spine
+parkDashes(78, 200, 62, true, [[144, 156]]);                       // northern cross road
+parkDashes(78, 200, -62, true, [[144, 156]]);                      // southern cross road
+parkDashes(70, 138, 150, false);                                   // the lane up to the links
+parkDashes(-57, -14, 204, false);                                  // east link, behind the archery
+
+// ---------- a new link road, so the park bus has an actual block to loop ----------
+// The district only had one road running north-south (the spine), so nothing
+// in it was a real loop — any route was forced to double back on itself
+// somewhere. This adds a second north-south link, well clear of the
+// athletics field, closing a genuine rectangle with the avenue and the
+// northern cross road: a real block, on real tarmac the whole way round.
+addRoad(86, 31, 6, 62, 0.02);      // the link itself: avenue up to the cross road
+addRoad(91, 62, 14, 8, 0.02);      // short spur tying it into the cross road
+parkDashes(6, 56, 86, false);
+
+// ---------- the park bus: a real loop, four honest corners ----------
+// East along the avenue, north up the new link, east along the cross road,
+// south down the spine — never the same stretch of road twice, so it never
+// reads as a U-turn.
+const PARK_ROAD = { x0: 86, x1: 150, z0: 0, z1: 62 };
+const parkRoute = makeRoute(PARK_ROAD, [], [32, 95, 158, 221]);
+// Three of these four sit on the inner (track-side) edge of the loop, and the
+// athletics oval fills almost the whole inside of that loop — set in from the
+// road the way the south stop is, they land right on the running track.
+// Pushed out past the track's fenced clearance instead, they stay beside the
+// road without a bus shelter standing in someone's lane.
+for (const [sx, sz, rot] of [[118, 6.6, Math.PI], [153.5, 31, -Math.PI / 2],
+                             [118, 67.5, 0], [82.5, 31, Math.PI / 2]])
+  buildBusStop(sx, sz, rot);
+// lane 0 keeps them on their own side of the road, leaving room to overtake
+addVehicle(makeBus(0x38a06a), parkRoute, 10, 1, 0, 5.2, true);
+addVehicle(makeBus(0x38a06a), parkRoute, 10 + parkRoute.PERIM / 2, 1, 0, 5.2, true);
+
+// The other two festival posters (see quests.js) go up out here, now that
+// these shelters exist — pinPosterAt finds the nearest busShelters entry.
+for (const [px, pz] of [[118, 6.6], [118, 55.4]])
+  addPoint('posters', px, pz, 2.2, 'Press E to pin up a festival poster', 'Poster pinned', null)
+    .reveal = pinPosterAt(px, pz);
+
+// ---------- park loop traffic: NPC cars circling the cross roads + spine ----------
+// The cross roads run out to the village ring road (x74), closing them and the
+// spine into a real loop, so local traffic has somewhere to drive besides the avenue.
+const parkLoopRoute = makeRoute({ x0: 74, x1: 150, z0: -62, z1: 62 }, [], []);
+for (let i = 0; i < 4; i++)
+  addVehicle(makeCar(carColors[(i + 1) % carColors.length]),
+             parkLoopRoute, i * parkLoopRoute.PERIM / 4, 1, -0.9, 6.5, false);
+for (let i = 0; i < 3; i++)
+  addVehicle(makeCar(carColors[(i + 6) % carColors.length]),
+             parkLoopRoute, i * parkLoopRoute.PERIM / 3 + 20, -1, 2.2, 7, false);
+
+// A sign where the avenue leaves the village.
+{
+  const g = new THREE.Group();
+  fbox(g, 0.16, 3.2, 0.16, mat.woodD, -1.6, 1.6, 0);
+  fbox(g, 0.16, 3.2, 0.16, mat.woodD, 1.6, 1.6, 0);
+  fbox(g, 3.6, 0.9, 0.12, mat.woodL, 0, 2.9, 0);
+  const s = makeSign('SPORTS PARK');
+  s.position.set(0, 2.9, 0.09);
+  g.add(s);
+  g.position.set(92, 0, 6.5);
+  g.rotation.y = -Math.PI / 2;
+  scene.add(g);
+  addObstacle(92, 6.5, 0.2, 1.8);
+}
+
+// Houses along the avenue, and a scatter of trees through the whole district.
+for (const [hx, hz, rot] of [[112, 14, Math.PI], [126, 14, Math.PI], [140, 14, Math.PI],
+                             [112, -14, 0], [126, -14, 0], [140, -14, 0],
+                             [168, 14, Math.PI], [182, 14, Math.PI],
+                             [168, -14, 0], [182, -14, 0]]) {
+  const wall = [mat.wall, sp.stableW, mat.wall2 || mat.wall][Math.abs(hx + hz) % 3] || mat.wall;
+  const kind = ['living', 'dining', 'kitchen'][Math.abs(hx * 3 + hz) % 3];
+  buildHouse(hx, hz, rot, 8, 7, 3.1, wall, mat.roof, kind);
+}
+for (const [tx, tz] of [[104, 7.5], [119, 7.5], [133, 7.5], [161, 7.5], [175, 7.5], [183, 7.5],
+                        [104, -7.5], [119, -7.5], [133, -7.5], [161, -7.5], [175, -7.5], [183, -7.5],
+                        [100, 56], [128, 56], [198, 56], [100, -56], [128, -56],
+                        [141, 70], [141, 108], [159, 70], [159, 130], [100, 104], [100, 130]])
+  buildTree(tx, tz, 0.9 + ((tx * 7 + tz * 3) % 5) * 0.12);
+
+// ==================== 1. Stables, horse track and training ground ====================
+// pulled 8m back off the yard: the block used to all but touch Dad's red
+// bungalow (BUNGALOW in dad.js, z -22..-14)
+const STABLE = { x: 110, z: -36 };
+const HORSE_COLOURS = [
+  ['Chestnut', 0x8a4a24], ['Bay', 0x6b3a1c], ['Black', 0x2a2420], ['Grey', 0x9a9a96],
+  ['Palomino', 0xd9b06a], ['Roan', 0xa87c6a], ['Dun', 0xc0a068], ['White', 0xeceae2],
+  ['Piebald', 0x4a4038], ['Strawberry', 0xc07a5c],
+];
+
+function makeHorseMesh(colour) {
+  const g = new THREE.Group();
+  const body = new THREE.MeshLambertMaterial({ color: colour });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x2a221c });
+  fbox(g, 1.9, 1.0, 0.8, body, 0, 1.3, 0);            // barrel
+  fbox(g, 0.7, 0.8, 0.62, body, 0.95, 1.55, 0);        // chest/neck base
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.0, 0.5), body);
+  neck.position.set(1.15, 2.0, 0);
+  neck.rotation.z = -0.5;
+  g.add(neck);
+  fbox(g, 0.85, 0.42, 0.42, body, 1.62, 2.35, 0);      // head
+  fbox(g, 0.3, 0.2, 0.34, dark, 2.0, 2.24, 0);         // muzzle
+  for (const ez of [-0.16, 0.16]) fbox(g, 0.12, 0.24, 0.12, body, 1.44, 2.62, ez);
+  fbox(g, 0.16, 0.9, 0.44, dark, 0.92, 2.2, 0);        // mane
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.8, 0.24), dark);
+  tail.position.set(-1.0, 1.35, 0);
+  tail.rotation.z = 0.5;
+  g.add(tail);
+  for (const [lx, lz] of [[0.7, -0.32], [0.7, 0.32], [-0.7, -0.32], [-0.7, 0.32]]) {
+    fbox(g, 0.24, 1.0, 0.24, body, lx, 0.5, lz);
+    fbox(g, 0.28, 0.16, 0.28, dark, lx, 0.08, lz);     // hoof
+  }
+  fbox(g, 0.7, 0.18, 0.72, mat.woodD, -0.1, 1.85, 0);  // saddle
+  return g;
+}
+
+const horses = [];
+function addHorse(name, colour, x, z, yaw) {
+  const mesh = makeHorseMesh(colour);
+  mesh.position.set(x, 0, z);
+  mesh.rotation.y = yaw - Math.PI / 2;  // the model's nose is +x, travel is +z
+  mesh.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  scene.add(mesh);
+  const h = { name, colour, x, z, yaw, speed: 0, y: 0, vy: 0, onGround: true, mesh,
+              obstacle: addObstacle(x, z, 1.1, 1.1, 0, 2.6) };
+  horses.push(h);
+  // Calibrate the box to the horse's actual (slimmer, yaw-aligned) footprint
+  // right away — left at the full 1.1x1.1 square, a stalled horse nearly fills
+  // its 2.4m-wide stall and leaves no room to stand close enough to mount it.
+  syncHorse(h);
+  return h;
+}
+function syncHorse(h) {
+  h.mesh.position.set(h.x, h.y || 0, h.z);
+  h.mesh.rotation.y = h.yaw - Math.PI / 2;
+  const s = Math.abs(Math.sin(h.yaw)), c = Math.abs(Math.cos(h.yaw));
+  const hx = 0.5 * c + 1.2 * s, hz = 0.5 * s + 1.2 * c;
+  const o = h.obstacle;
+  o.minX = h.x - hx; o.maxX = h.x + hx; o.minZ = h.z - hz; o.maxZ = h.z + hz;
+}
+
+// The stable block: ten stalls under one roof, open along the front.
+{
+  const g = new THREE.Group();
+  const W = 24, D = 9, H = 3.4, t = 0.2;
+  fbox(g, W, H, t, sp.stableW, 0, H / 2, -D / 2);                  // back wall
+  fbox(g, t, H, D, sp.stableW, -W / 2, H / 2, 0);                  // ends
+  fbox(g, t, H, D, sp.stableW, W / 2, H / 2, 0);
+  for (let i = 0; i <= 10; i++)                                    // stall dividers
+    fbox(g, 0.16, 2.2, D - 1.4, mat.woodD, -W / 2 + i * (W / 10), 1.1, -0.5);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 1.4, 0.3, D + 1.4), sp.stableR);
+  roof.position.y = H + 0.15;
+  roof.castShadow = true;
+  g.add(roof);
+  for (const rz of [-D / 2 + 0.4, D / 2 - 0.4])                    // eave posts
+    for (let i = 0; i <= 5; i++)
+      fbox(g, 0.18, H, 0.18, mat.woodD, -W / 2 + i * (W / 5), H / 2, rz);
+  const s = makeSign('STABLES');
+  s.position.set(0, H + 0.9, D / 2 + 0.2);
+  g.add(s);
+  g.position.set(STABLE.x, 0, STABLE.z);
+  scene.add(g);
+  const T = houseTransform(STABLE.x, STABLE.z, 0);
+  T.addBox(0, -D / 2, W / 2, t / 2);                               // walls are solid
+  T.addBox(-W / 2, 0, t / 2, D / 2);
+  T.addBox(W / 2, 0, t / 2, D / 2);
+  // Flagged as a fence rather than a wall: it still blocks walking through, but
+  // shouldn't stop the mount prompt from reaching a horse boxed in on both
+  // sides — only the actual stable walls should do that (see wallBetween).
+  for (let i = 0; i <= 10; i++)
+    T.addBox(-W / 2 + i * (W / 10), -0.5, 0.08, (D - 1.4) / 2).fence = true;
+  // one horse per stall, each a different colour, all facing out
+  HORSE_COLOURS.forEach(([name, colour], i) => {
+    addHorse(name, colour, STABLE.x - W / 2 + (i + 0.5) * (W / 10), STABLE.z + 1.2, 0);
+  });
+  addPath(STABLE.x, STABLE.z + 8, W, 8);
+}
+
+// The horse track: a turf oval with a rail, west of the spine road.
+const HTRACK = { x: 115, z: -88, rx: 24, rz: 18, w: 6 };  // pulled off the spine road (clear to x 145)
+{
+  for (let i = 0; i < 72; i++) {                                   // turf ring
+    const a = (i / 72) * Math.PI * 2, a2 = ((i + 1) / 72) * Math.PI * 2;
+    const mx = HTRACK.x + Math.cos((a + a2) / 2) * HTRACK.rx;
+    const mz = HTRACK.z + Math.sin((a + a2) / 2) * HTRACK.rz;
+    const seg = slab(mx, mz, 3.6, HTRACK.w, sp.turfDk, 0.02,
+                     -Math.atan2(Math.cos((a + a2) / 2) * HTRACK.rz,
+                                 -Math.sin((a + a2) / 2) * HTRACK.rx));
+    seg.receiveShadow = true;
+  }
+  for (let i = 0; i < 48; i++) {                                   // white running rail
+    const a = (i / 48) * Math.PI * 2;
+    const px = HTRACK.x + Math.cos(a) * (HTRACK.rx - HTRACK.w / 2 - 0.6);
+    const pz = HTRACK.z + Math.sin(a) * (HTRACK.rz - HTRACK.w / 2 - 0.6);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.1, 0.14), sp.white);
+    post.position.set(px, 0.55, pz);
+    scene.add(post);
+  }
+  const s = makeSign('RACECOURSE');
+  s.position.set(HTRACK.x, 3.2, HTRACK.z + HTRACK.rz + 4);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, HTRACK.x, 1.6, HTRACK.z + HTRACK.rz + 4);
+}
+
+// The training ground: a sand school with jumps, east of the stables.
+const SCHOOL = { x: 120, z: -46, hw: 18, hd: 11.5 };
+{
+  slab(SCHOOL.x, SCHOOL.z, SCHOOL.hw * 2, SCHOOL.hd * 2, sp.sand);
+  buildFence(SCHOOL.x - SCHOOL.hw, SCHOOL.z - SCHOOL.hd, SCHOOL.x + SCHOOL.hw, SCHOOL.z - SCHOOL.hd);
+  // North fence stops short of the stable block (x 98-122), same as the west
+  // fence's gap below — otherwise it runs flush across the stalls' open front
+  // and blocks the mount prompt on every horse but the two nearest the corner.
+  buildFence(124, SCHOOL.z + SCHOOL.hd, SCHOOL.x + SCHOOL.hw, SCHOOL.z + SCHOOL.hd);
+  buildFence(SCHOOL.x + SCHOOL.hw, SCHOOL.z - SCHOOL.hd, SCHOOL.x + SCHOOL.hw, SCHOOL.z + SCHOOL.hd);
+  buildFence(SCHOOL.x - SCHOOL.hw, SCHOOL.z - SCHOOL.hd, SCHOOL.x - SCHOOL.hw, SCHOOL.z + 4);
+  for (const [jx, jz, ry] of [[-13, -5, 0], [-4, 4, 0], [5, -5, 0], [13, 4, 0],
+                              [-9, 7, Math.PI / 2], [9, -8, Math.PI / 2]]) {
+    const j = new THREE.Group();
+    for (const sx of [-1.6, 1.6]) fbox(j, 0.16, 1.3, 0.16, mat.woodD, sx, 0.65, 0);
+    for (let b = 0; b < 3; b++)
+      fbox(j, 3.2, 0.14, 0.14, b % 2 ? sp.white : sp.clay, 0, 0.45 + b * 0.28, 0);
+    j.position.set(SCHOOL.x + jx, 0, SCHOOL.z + jz);
+    j.rotation.y = ry;
+    scene.add(j);
+    // solid to about a metre, so the rails are something you actually jump
+    const across = ry === 0;
+    addObstacle(SCHOOL.x + jx, SCHOOL.z + jz, across ? 1.7 : 0.2, across ? 0.2 : 1.7, 0, 1.02);
+  }
+}
+
+// ==================== 2. Athletics track ====================
+const ATH = { x: 118, z: 39, rx: 22, rz: 15, lanes: 5, w: 7 };  // clear of the spine road and the avenue houses
+{
+  for (let i = 0; i < 80; i++) {
+    const a = (i / 80) * Math.PI * 2, a2 = ((i + 1) / 80) * Math.PI * 2;
+    const am = (a + a2) / 2;
+    slab(ATH.x + Math.cos(am) * ATH.rx, ATH.z + Math.sin(am) * ATH.rz, 3.2, ATH.w, sp.track, 0.02,
+         -Math.atan2(Math.cos(am) * ATH.rz, -Math.sin(am) * ATH.rx));
+  }
+  for (let l = 1; l < ATH.lanes; l++)                              // lane lines
+    for (let i = 0; i < 80; i++) {
+      const am = (i / 80) * Math.PI * 2;
+      const f = (l / ATH.lanes - 0.5) * ATH.w;
+      const nx = Math.cos(am), nz = Math.sin(am);
+      slab(ATH.x + nx * (ATH.rx + f), ATH.z + nz * (ATH.rz + f), 2.6, 0.12, sp.line, 0.035,
+           -Math.atan2(nx * ATH.rz, -nz * ATH.rx));
+    }
+  slab(ATH.x, ATH.z, ATH.rx * 1.5, ATH.rz * 1.3, sp.turf, 0.018); // infield
+  const s = makeSign('ATHLETICS');
+  s.position.set(ATH.x, 3.2, ATH.z - ATH.rz - 5);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, ATH.x, 1.6, ATH.z - ATH.rz - 5);
+}
+
+// ---- long jump: runway and sand pit, laid down the middle of the infield ----
+// Wide enough for the whole field to jump abreast from one line, and long enough
+// that the best jump still lands in sand (see the gauges in compete.js). The
+// whole structure has to sit inside the track's inner edge — the infield is an
+// ellipse, so its corners are far tighter than its middle, and a runway laid out
+// to the west ran straight over the lanes on the bend.
+const LONGJUMP = {
+  board: [ATH.x - 8, ATH.z],                       // where the field takes off from
+  pit: { x0: ATH.x - 7, x1: ATH.x + 6, z0: ATH.z - 7, z1: ATH.z + 8 },   // starts at the board
+  apron: { x0: ATH.x - 14, z0: ATH.z - 4, z1: ATH.z + 5 },               // the run-up behind it
+};
+{
+  const p = LONGJUMP.pit, a = LONGJUMP.apron;
+  const [bx, bz] = LONGJUMP.board;
+  slab((a.x0 + bx) / 2, (a.z0 + a.z1) / 2,
+       bx - a.x0, a.z1 - a.z0, sp.clay, 0.021);                          // the run-up
+  slab((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2,
+       p.x1 - p.x0, p.z1 - p.z0, sp.sand, 0.022);                        // the pit
+  line(bx, bz, 0.3, p.z1 - p.z0);                                        // the take-off board
+}
+
+// ==================== 3. Football pitch ====================
+const PITCH = { x: 192, z: 36, hw: 25, hd: 16 };  // pulled east off the spine road (x 145.5-154.5), which used to sit under the west goal
+{
+  slab(PITCH.x, PITCH.z, PITCH.hw * 2 + 6, PITCH.hd * 2 + 6, sp.turf, 0.018);
+  lineBox(PITCH.x, PITCH.z, PITCH.hw * 2, PITCH.hd * 2);
+  line(PITCH.x, PITCH.z, 0.18, PITCH.hd * 2);                      // halfway
+  for (let i = 0; i < 40; i++) {                                   // centre circle
+    const a = (i / 40) * Math.PI * 2;
+    // first arg is the tangential length, second the radial thickness
+    line(PITCH.x + Math.cos(a) * 7, PITCH.z + Math.sin(a) * 7, 1.2, 0.18,
+         -Math.atan2(Math.cos(a), -Math.sin(a)));
+  }
+  line(PITCH.x, PITCH.z, 0.5, 0.5);                                // centre spot
+  for (const s of [-1, 1]) {                                       // penalty boxes
+    lineBox(PITCH.x + s * (PITCH.hw - 7), PITCH.z, 14, 24);
+    lineBox(PITCH.x + s * (PITCH.hw - 2.5), PITCH.z, 5, 11);
+  }
+  // goals: posts, crossbar and a net panel behind
+  for (const s of [-1, 1]) {
+    const gx = PITCH.x + s * PITCH.hw;
+    const g = new THREE.Group();
+    for (const pz of [-3.7, 3.7]) fbox(g, 0.2, 2.5, 0.2, sp.white, 0, 1.25, pz);
+    fbox(g, 0.2, 0.2, 7.6, sp.white, 0, 2.5, 0);
+    const net = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.5, 7.6), sp.netM);
+    net.position.set(s * 1.9, 1.25, 0);
+    g.add(net);
+    fbox(g, 2.0, 0.1, 0.16, sp.white, s * 1.0, 0.05, -3.7);
+    fbox(g, 2.0, 0.1, 0.16, sp.white, s * 1.0, 0.05, 3.7);
+    g.position.set(gx, 0, PITCH.z);
+    scene.add(g);
+    addObstacle(gx, PITCH.z - 3.7, 0.12, 0.12, 0, 2.5);
+    addObstacle(gx, PITCH.z + 3.7, 0.12, 0.12, 0, 2.5);
+    // the net panel itself is solid, so nobody can stroll in through the back
+    // of the goal instead of round the posts
+    addObstacle(gx + s * 1.9, PITCH.z, 0.15, 3.8, 0, 2.5);
+  }
+  const s = makeSign('FOOTBALL');
+  s.position.set(PITCH.x, 3.2, PITCH.z - PITCH.hd - 6);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, PITCH.x, 1.6, PITCH.z - PITCH.hd - 6);
+}
+// the ball itself — kickable, and it never leaves the pitch
+const ball = { x: PITCH.x, z: PITCH.z, vx: 0, vz: 0, r: 0.34,
+               mesh: new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), sp.white) };
+ball.mesh.castShadow = true;
+ball.mesh.position.set(ball.x, ball.r, ball.z);
+scene.add(ball.mesh);
+{
+  const patch = new THREE.Mesh(new THREE.IcosahedronGeometry(0.345, 1),
+                               new THREE.MeshLambertMaterial({ color: 0x2a2a2a, wireframe: true }));
+  ball.mesh.add(patch);
+}
+function kickBall(power = 13) {
+  const dx = ball.x - pos.x, dz = ball.z - pos.z;
+  const d = Math.hypot(dx, dz) || 1;
+  const vx = (dx / d) * power, vz = (dz / d) * power;
+  // one device owns the ball: anyone else asks for the kick rather than taking it
+  if (!ownBall()) {
+    const m = { t: 'kick', vx: +vx.toFixed(2), vz: +vz.toFixed(2) };
+    if (COMP.on && COMP.on.goals) sesTellLead(COMP.on, m); else if (net.mode === 'client') netSend(m);
+  }
+  else { ball.vx = vx; ball.vz = vz; }
+  toast('Thump!');
+}
+function resetBall() {
+  ball.x = PITCH.x; ball.z = PITCH.z; ball.vx = ball.vz = 0;
+}
+function updateBall(dt) {
+  // rolling friction
+  const sp2 = Math.hypot(ball.vx, ball.vz);
+  if (sp2 > 0.02) {
+    const drop = Math.min(sp2, 5.5 * dt);
+    ball.vx -= (ball.vx / sp2) * drop;
+    ball.vz -= (ball.vz / sp2) * drop;
+    ball.x += ball.vx * dt;
+    ball.z += ball.vz * dt;
+  } else { ball.vx = ball.vz = 0; }
+  // the touchlines are walls: the ball stays on the pitch
+  const lx = PITCH.hw - ball.r, lz = PITCH.hd - ball.r;
+  const inGoalMouth = Math.abs(ball.z - PITCH.z) < 3.6;
+  if (ball.x < PITCH.x - lx) {
+    if (inGoalMouth) { toast('⚽ GOAL!'); resetBall(); }
+    else { ball.x = PITCH.x - lx; ball.vx = Math.abs(ball.vx) * 0.55; }
+  } else if (ball.x > PITCH.x + lx) {
+    if (inGoalMouth) { toast('⚽ GOAL!'); resetBall(); }
+    else { ball.x = PITCH.x + lx; ball.vx = -Math.abs(ball.vx) * 0.55; }
+  }
+  if (ball.z < PITCH.z - lz) { ball.z = PITCH.z - lz; ball.vz = Math.abs(ball.vz) * 0.55; }
+  else if (ball.z > PITCH.z + lz) { ball.z = PITCH.z + lz; ball.vz = -Math.abs(ball.vz) * 0.55; }
+  // running into it nudges it along
+  if (!riding && !driving && Math.hypot(pos.x - ball.x, pos.z - ball.z) < ball.r + PLAYER.radius + 0.1
+      && Math.hypot(ball.vx, ball.vz) < 6) kickBall(9);
+  // ... and the same for anyone else on the pitch
+  const match = COMP.on && COMP.on.goals ? COMP.on.party || [] : null;
+  if (match || net.mode === 'host')
+    for (const rp of remotePlayers.values()) {
+      if (match && !match.includes(rp.id)) continue;
+      const dx = ball.x - rp.cur.x, dz = ball.z - rp.cur.z, d = Math.hypot(dx, dz) || 1;
+      if (d < ball.r + PLAYER.radius + 0.1 && Math.hypot(ball.vx, ball.vz) < 6) {
+        ball.vx = dx / d * 9; ball.vz = dz / d * 9;
+      }
+    }
+  ball.mesh.position.set(ball.x, ball.r, ball.z);
+  ball.mesh.rotation.x += ball.vz * dt / ball.r;
+  ball.mesh.rotation.z -= ball.vx * dt / ball.r;
+}
+
+// ==================== 4. Tennis courts ====================
+const TENNIS = [[170, 84], [194, 84]];
+for (const [cx, cz] of TENNIS) {
+  slab(cx, cz, 20, 34, sp.clay);
+  lineBox(cx, cz, 11, 24);                                          // doubles box
+  lineBox(cx, cz, 8.2, 24);
+  line(cx, cz, 8.2, 0.12);                                          // service line
+  line(cx, cz - 6, 8.2, 0.12); line(cx, cz + 6, 8.2, 0.12);
+  const netG = new THREE.Group();
+  for (const px of [-5.8, 5.8]) fbox(netG, 0.14, 1.1, 0.14, sp.post, px, 0.55, 0);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.95, 0.06), sp.netM);
+  mesh.position.y = 0.5;
+  netG.add(mesh);
+  fbox(netG, 11.6, 0.09, 0.09, sp.white, 0, 1.0, 0);
+  netG.position.set(cx, 0, cz);
+  scene.add(netG);
+  addObstacle(cx, cz, 5.9, 0.1, 0, 1.0);
+}
+{
+  const s = makeSign('TENNIS');
+  s.position.set(182, 3.2, 66);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, 182, 1.6, 66);
+}
+
+// ==================== 5. Indoor pool ====================
+const POOL = { x: 180, z: -30, hw: 16, hd: 11, depth: 1.7, surface: -0.35 };
+{
+  const g = new THREE.Group();
+  const H = 6.5, t = 0.3;
+  for (const [bx, bz, bw, bd] of [[0, -POOL.hd, POOL.hw * 2, t], [0, POOL.hd, POOL.hw * 2, t],
+                                  [-POOL.hw, 0, t, POOL.hd * 2], [POOL.hw, 0, t, POOL.hd * 2]]) {
+    // leave a doorway in the west wall
+    if (bx === -POOL.hw) {
+      fbox(g, t, H, POOL.hd - 1.6, sp.tile, bx, H / 2, -POOL.hd / 2 - 0.8);
+      fbox(g, t, H, POOL.hd - 1.6, sp.tile, bx, H / 2, POOL.hd / 2 + 0.8);
+      fbox(g, t, H - 2.4, 3.2, sp.tile, bx, H - (H - 2.4) / 2, 0);
+      continue;
+    }
+    fbox(g, bw, H, bd, sp.tile, bx, H / 2, bz);
+  }
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(POOL.hw * 2 + 1, 0.4, POOL.hd * 2 + 1), sp.stableR);
+  roof.position.y = H + 0.2;
+  roof.castShadow = true;
+  g.add(roof);
+  for (const wz of [-POOL.hd, POOL.hd])                             // clerestory windows
+    for (const wx of [-8, 0, 8])
+      fbox(g, 3.4, 1.4, 0.12, mat.glass, wx, H - 1.6, wz);
+  g.position.set(POOL.x, 0, POOL.z);
+  scene.add(g);
+  const T = houseTransform(POOL.x, POOL.z, 0);
+  T.addBox(0, -POOL.hd, POOL.hw, t / 2);
+  T.addBox(0, POOL.hd, POOL.hw, t / 2);
+  T.addBox(POOL.hw, 0, t / 2, POOL.hd);
+  T.addBox(-POOL.hw, -POOL.hd / 2 - 0.8, t / 2, (POOL.hd - 1.6) / 2);
+  T.addBox(-POOL.hw, POOL.hd / 2 + 0.8, t / 2, (POOL.hd - 1.6) / 2);
+  // tiled deck — laid as a frame round the tank, or it would roof the hole over
+  {
+    const ix0 = POOL.x - POOL.hw + 0.3, ix1 = POOL.x + POOL.hw - 0.3;
+    const iz0 = POOL.z - POOL.hd + 0.3, iz1 = POOL.z + POOL.hd - 0.3;
+    slab((ix0 + POOL_HOLE.x0) / 2, (iz0 + iz1) / 2, POOL_HOLE.x0 - ix0, iz1 - iz0, sp.tile, 0.05);
+    slab((POOL_HOLE.x1 + ix1) / 2, (iz0 + iz1) / 2, ix1 - POOL_HOLE.x1, iz1 - iz0, sp.tile, 0.05);
+    slab((POOL_HOLE.x0 + POOL_HOLE.x1) / 2, (iz0 + POOL_HOLE.z0) / 2,
+         POOL_HOLE.x1 - POOL_HOLE.x0, POOL_HOLE.z0 - iz0, sp.tile, 0.05);
+    slab((POOL_HOLE.x0 + POOL_HOLE.x1) / 2, (POOL_HOLE.z1 + iz1) / 2,
+         POOL_HOLE.x1 - POOL_HOLE.x0, iz1 - POOL_HOLE.z1, sp.tile, 0.05);
+  }
+  {
+    const W = POOL_HOLE.x1 - POOL_HOLE.x0, D = POOL_HOLE.z1 - POOL_HOLE.z0;
+    const cx = (POOL_HOLE.x0 + POOL_HOLE.x1) / 2, cz = (POOL_HOLE.z0 + POOL_HOLE.z1) / 2;
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.2, D), sp.tile);
+    floor.position.set(cx, -POOL.depth - 0.1, cz);   // tank bottom
+    scene.add(floor);
+    for (const [wx, wz, ww, wd] of [[cx, POOL_HOLE.z0 - 0.1, W + 0.4, 0.2],
+                                    [cx, POOL_HOLE.z1 + 0.1, W + 0.4, 0.2],
+                                    [POOL_HOLE.x0 - 0.1, cz, 0.2, D],
+                                    [POOL_HOLE.x1 + 0.1, cz, 0.2, D]]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, POOL.depth, wd), sp.tile);
+      wall.position.set(wx, -POOL.depth / 2, wz);
+      scene.add(wall);
+    }
+    // the surface itself, a little below the deck like real water
+    slab(cx, cz, W, D, sp.poolW, POOL.surface);
+    for (let l = 1; l < 5; l++)
+      slab(cx, cz - D / 2 + l * (D / 5), W, 0.16, sp.line, POOL.surface + 0.01);
+  }
+  // the hall would be pitch dark under its roof otherwise
+  const lamp = new THREE.PointLight(0xdff0ff, 1.5, 46, 1.6);
+  lamp.position.set(0, 5.2, 0);
+  g.add(lamp);
+  // a proper door in the west wall, hinged and swinging like the village ones
+  const frame = new THREE.Group();
+  for (const fz of [-1.6, 1.6]) fbox(frame, 0.34, 2.4, 0.16, mat.woodD, 0, 1.2, fz);
+  fbox(frame, 0.34, 0.18, 3.36, mat.woodD, 0, 2.4, 0);
+  frame.position.set(-POOL.hw, 0, 0);
+  g.add(frame);
+  const pivot = new THREE.Group();
+  pivot.position.set(-POOL.hw, 0, -1.5);
+  const panel = fbox(pivot, 0.1, 2.2, 2.9, mat.glass, 0, 1.1, 1.45);
+  panel.castShadow = true;
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), mat.lamp);
+  knob.position.set(0.08, 1.1, 2.7);
+  pivot.add(knob);
+  g.add(pivot);
+  doors.push({ pivot, x: POOL.x - POOL.hw, z: POOL.z - 1.5, openAngle: -1.9 });
+
+  // Pool ladders, the usual handrail kind: a pair of posts standing on the deck,
+  // bent over the coping, then dropping into the water with rungs between them.
+  for (const side of [-1, 1]) {
+    const lad = new THREE.Group();
+    const inward = -side;                       // which way the water is from here
+    const railTop = 1.05;                       // grab-rail height above the deck
+    const footY = -POOL.depth + 0.15;           // where the rails stop, near the tank floor
+    const reach = 0.62;                         // how far the bend carries them out over the water
+    for (const rz of [-0.45, 0.45]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, railTop, 10), mat.metal);
+      post.position.set(0, railTop / 2, rz);    // standing on the deck
+      lad.add(post);
+      const bend = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, reach, 10), mat.metal);
+      bend.rotation.z = Math.PI / 2;
+      bend.position.set(inward * reach / 2, railTop, rz);
+      lad.add(bend);
+      const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, railTop - footY, 10), mat.metal);
+      drop.position.set(inward * reach, (railTop + footY) / 2, rz);  // sinking into the pool
+      lad.add(drop);
+    }
+    // Rungs between the two drop rails. The top one breaks the surface, so the
+    // ladder reads as a ladder — the rest are under water, which is opaque.
+    for (let r = 0; r < 4; r++) {
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.9, 8), mat.metal);
+      rung.rotation.x = Math.PI / 2;
+      rung.position.set(inward * reach, POOL.surface + 0.12 - r * 0.34, 0);
+      lad.add(rung);
+    }
+    lad.position.set(side * (10 + 0.55), 0, side * 3);  // on the coping, rails over the water
+    g.add(lad);
+  }
+
+  const s = makeSign('SWIMMING POOL');
+  s.position.set(POOL.x - POOL.hw - 0.4, 4.4, POOL.z);
+  s.rotation.y = -Math.PI / 2;
+  scene.add(s);
+  addPath(POOL.x - POOL.hw - 5, POOL.z, 10, 4, Math.PI / 2);
+}
+const POOL_WATER = { x0: POOL_HOLE.x0, x1: POOL_HOLE.x1, z0: POOL_HOLE.z0, z1: POOL_HOLE.z1 };
+function inPoolWater(x, z) {
+  return x > POOL_WATER.x0 && x < POOL_WATER.x1 && z > POOL_WATER.z0 && z < POOL_WATER.z1;
+}
+
+// ==================== 6. Archery field ====================
+const ARCHERY = { x: 162, z: -49.5, len: 34 };
+{
+  slab(ARCHERY.x + ARCHERY.len / 2, ARCHERY.z, ARCHERY.len + 12, 14, sp.turf, 0.018);
+  line(ARCHERY.x, ARCHERY.z, 0.3, 13);                              // shooting line
+  for (let i = 0; i < 5; i++) {                                     // straw butts
+    const tz = ARCHERY.z - 5 + i * 2.5;
+    const t = new THREE.Group();
+    for (const sx of [-0.7, 0.7]) fbox(t, 0.12, 1.9, 0.12, mat.woodD, sx, 0.95, 0.25);
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.22, 16), sp.sand);
+    face.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+    face.position.set(0, 1.5, 0);
+    t.add(face);
+    for (const [rr, col] of [[0.62, 0xf2f2f0], [0.42, 0x2a5ca8], [0.22, 0xd94848], [0.09, 0xf0c030]]) {
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(rr, rr, 0.24, 16),
+                                  new THREE.MeshLambertMaterial({ color: col }));
+      ring.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+      ring.position.set(-0.01, 1.5, 0);
+      t.add(ring);
+    }
+    t.position.set(ARCHERY.x + ARCHERY.len, 0, tz);
+    t.rotation.y = Math.PI;
+    scene.add(t);
+    addObstacle(ARCHERY.x + ARCHERY.len, tz, 0.3, 0.9, 0, 2.4);
+  }
+  const s = makeSign('ARCHERY');
+  s.position.set(ARCHERY.x - 3, 3.2, ARCHERY.z);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, ARCHERY.x - 3, 1.6, ARCHERY.z);
+}
+// arrows in flight
+const arrows = [];
+// shared by the player's own shot and every AI archer, so an arrow looks the
+// same whoever loosed it
+function makeArrowMesh() {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 6), mat.woodL);
+  shaft.rotation.x = Math.PI / 2;
+  g.add(shaft);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 6), mat.metal);
+  head.rotation.x = Math.PI / 2;
+  head.position.z = 0.5;
+  g.add(head);
+  return g;
+}
+function shootArrow() {
+  drawBow();
+  const g = makeArrowMesh();
+  scene.add(g);
+  const dirX = -Math.sin(yaw) * Math.cos(pitch);
+  const dirY = Math.sin(pitch);
+  const dirZ = -Math.cos(yaw) * Math.cos(pitch);
+  const x = pos.x, y = pos.y - 0.2, z = pos.z;
+  const vx = dirX * 42, vy = dirY * 42 + 3, vz = dirZ * 42;
+  arrows.push({ g, x, y, z, vx, vy, vz, t: 0 });
+  // Other players in the same fixture only ever see their own shot fly —
+  // everyone else's bow is a first-person prop attached to their own camera.
+  // Send the real shot so it shows up as an actual arrow on their screens too.
+  if (COMP.on && COMP.on.ev.id === 'archery') sesSend(COMP.on, { t: 'compFx', k: 'arrow', x, y, z, vx, vy, vz });
+}
+// A shot fired by someone else in the lobby: it flies and can stick in the
+// butts, but it never scores here — the archer's own device is the one that
+// counts it.
+function spawnRemoteArrow(x, y, z, vx, vy, vz) {
+  const g = makeArrowMesh();
+  scene.add(g);
+  arrows.push({ g, x, y, z, vx, vy, vz, t: 0, remote: true });
+}
+function updateArrows(dt) {
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    const a = arrows[i];
+    a.vy -= 9.8 * dt;
+    a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt;
+    a.t += dt;
+    a.g.position.set(a.x, a.y, a.z);
+    a.g.rotation.set(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)), Math.atan2(a.vx, a.vz), 0);
+    // scoring: within the butt face
+    if (Math.abs(a.x - (ARCHERY.x + ARCHERY.len)) < 0.4 && a.y > 0.6 && a.y < 2.4) {
+      const tz = Math.round((a.z - ARCHERY.z + 5) / 2.5) * 2.5 + ARCHERY.z - 5;
+      const miss = Math.hypot(a.z - tz, a.y - 1.5);
+      if (miss < 0.85) {
+        if (a.remote) { scene.remove(a.g); arrows.splice(i, 1); continue; }
+        const pts = miss < 0.09 ? 10 : miss < 0.22 ? 7 : miss < 0.42 ? 5 : 3;
+        if (!compAttempt('archery', pts))
+          toast(miss < 0.09 ? '🎯 Gold — bullseye!' : miss < 0.22 ? 'Red — 7 points!'
+                : miss < 0.42 ? 'Blue — 5 points!' : 'White — 3 points.');
+        scene.remove(a.g); arrows.splice(i, 1); continue;
+      }
+    }
+    if (a.y <= 0.02 || a.t > 8) { scene.remove(a.g); arrows.splice(i, 1); }
+  }
+}
+
+// ==================== 7. Rowing lake ====================
+// A rectangular regatta lake — straight banks, so there is a real course to row.
+const LAKE = { x: 178, z: -88, hw: 25, hd: 20 };
+{
+  slab(LAKE.x, LAKE.z, LAKE.hw * 2, LAKE.hd * 2, sp.water, 0.04);
+  for (const [ex, ez, w, d] of [[LAKE.x, LAKE.z - LAKE.hd - 0.7, LAKE.hw * 2 + 2.6, 1.4],
+                                [LAKE.x, LAKE.z + LAKE.hd + 0.7, LAKE.hw * 2 + 2.6, 1.4],
+                                [LAKE.x - LAKE.hw - 0.7, LAKE.z, 1.4, LAKE.hd * 2],
+                                [LAKE.x + LAKE.hw + 0.7, LAKE.z, 1.4, LAKE.hd * 2]])
+    slab(ex, ez, w, d, sp.sand, 0.05);                              // sandy margin
+  for (let i = 0; i < 26; i++) {                                    // reeds along the banks
+    const t = (i / 26) * 2 - 1;
+    for (const [rx, rz] of [[LAKE.x + t * LAKE.hw, LAKE.z - LAKE.hd - 1.6],
+                            [LAKE.x + t * LAKE.hw, LAKE.z + LAKE.hd + 1.6]]) {
+      const reed = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.3, 5), sp.turfDk);
+      reed.position.set(rx, 0.65, rz);
+      scene.add(reed);
+    }
+  }
+  // lane buoys down the middle of the course
+  for (let i = -4; i <= 4; i++) {
+    const buoy = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6),
+                                new THREE.MeshLambertMaterial({ color: 0xf0a030 }));
+    buoy.position.set(LAKE.x + i * 5, 0.25, LAKE.z);
+    scene.add(buoy);
+  }
+  // the quay on the north shore
+  const q = new THREE.Group();
+  fbox(q, 14, 0.35, 4, mat.woodL, 0, 0.55, 0);
+  for (const px of [-6, -2, 2, 6]) for (const pz of [-1.6, 1.6])
+    fbox(q, 0.24, 1.2, 0.24, mat.woodD, px, 0.6, pz);
+  q.position.set(LAKE.x, 0, LAKE.z + LAKE.hd - 1);
+  scene.add(q);
+  addPlatform(LAKE.x, LAKE.z + LAKE.hd - 1, 7, 2, 0.72);
+  const s = makeSign('ROWING LAKE');
+  s.position.set(LAKE.x, 3.2, LAKE.z + LAKE.hd + 1.3);   // in the strip between the bank and the cross road
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, LAKE.x, 1.6, LAKE.z + LAKE.hd + 1.3);
+}
+function inLake(x, z) {
+  return Math.abs(x - LAKE.x) < LAKE.hw && Math.abs(z - LAKE.z) < LAKE.hd;
+}
+// Low fences along every bank keep the lake a rowing-only body of water — the
+// only way in is off the quay and into the boat. A gap is left in the north
+// fence for the quay itself, which the boat is reached from.
+{
+  const gap = 8, fh = 1.3;
+  addObstacle(LAKE.x, LAKE.z - LAKE.hd - 0.5, LAKE.hw + 1, 0.3, 0, fh);           // south bank
+  addObstacle(LAKE.x - LAKE.hw - 0.5, LAKE.z, 0.3, LAKE.hd + 1, 0, fh);           // west bank
+  addObstacle(LAKE.x + LAKE.hw + 0.5, LAKE.z, 0.3, LAKE.hd + 1, 0, fh);           // east bank
+  const sideHalf = (LAKE.hw - gap) / 2;
+  addObstacle(LAKE.x - gap - sideHalf, LAKE.z + LAKE.hd + 0.5, sideHalf, 0.3, 0, fh); // north, west of quay
+  addObstacle(LAKE.x + gap + sideHalf, LAKE.z + LAKE.hd + 0.5, sideHalf, 0.3, 0, fh); // north, east of quay
+}
+// The quay stands on piles in the water. It is a walkable platform rather than a
+// collision box, so nothing used to stop a boat rowing straight through it.
+const QUAY = { x0: LAKE.x - 7.8, x1: LAKE.x + 7.8,
+               z0: LAKE.z + LAKE.hd - 3.8, z1: LAKE.z + LAKE.hd + 1.8 };
+function boatCanGo(x, z) {
+  if (!inLake(x, z)) return false;
+  return !(x > QUAY.x0 && x < QUAY.x1 && z > QUAY.z0 && z < QUAY.z1);
+}
+// A proper rowing boat, built at full size — the village's toy boat mesh is a
+// sailing dinghy and looked wrong blown up to five times.
+const BOAT_Y = -0.12;   // hull rides with the waterline part way up its side
+function makeRowBoat() {
+  const g = new THREE.Group();
+  const hullM = new THREE.MeshLambertMaterial({ color: 0x8a5a30 });
+  const inM = new THREE.MeshLambertMaterial({ color: 0xc9a97a });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 3.8), hullM);
+  hull.position.y = 0.32;
+  hull.castShadow = true;
+  g.add(hull);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.5, 4), hullM);
+  bow.rotation.set(Math.PI / 2, 0, Math.PI / 4);
+  bow.position.set(0, 0.32, 2.5);
+  bow.scale.set(1, 1, 0.72);
+  g.add(bow);
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.06, 3.5), inM);
+  floor.position.y = 0.5;
+  g.add(floor);
+  for (const tz of [-1.1, 0.2, 1.4]) {                 // thwarts
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.3), inM);
+    seat.position.set(0, 0.62, tz);
+    g.add(seat);
+  }
+  const transom = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 0.12), hullM);
+  transom.position.set(0, 0.32, -1.95);
+  g.add(transom);
+  return g;
+}
+const boat = { x: LAKE.x + 4, z: LAKE.z + LAKE.hd - 5, yaw: Math.PI / 2, speed: 0,
+               stroke: 0, mesh: makeRowBoat() };
+boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
+scene.add(boat.mesh);
+// A pair of oars, in their own unscaled rig: parenting them to the hull would
+// multiply them by the boat's scale and give it thirteen-metre blades.
+boat.rig = new THREE.Group();
+scene.add(boat.rig);
+boat.oars = [-1, 1].map(side => {
+  const pivot = new THREE.Group();
+  // The loom runs inboard of the rowlock and the blade outboard, so the oar
+  // pivots at the gunwale — pivoting at the centreline buried the whole shaft
+  // inside the hull.
+  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 6), mat.woodL);
+  loom.rotation.z = Math.PI / 2;
+  loom.position.x = -side * 0.25;
+  pivot.add(loom);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.9, 6), mat.woodL);
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.x = side * 0.95;
+  pivot.add(shaft);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.26), mat.woodD);
+  blade.position.x = side * 2.05;
+  pivot.add(blade);
+  pivot.position.set(side * 0.78, 0.42, 0);   // at the gunwale, where a rowlock sits
+  boat.rig.add(pivot);
+  return { pivot, side };
+});
+function syncBoat() {
+  boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
+  boat.mesh.rotation.y = boat.yaw;
+  boat.rig.position.set(boat.x, 0, boat.z);
+  boat.rig.rotation.y = boat.yaw;
+  // oars sweep back and dip as the stroke comes round
+  for (const o of boat.oars) {
+    o.pivot.rotation.y = Math.sin(boat.stroke) * 0.45;
+    // negative tilt drops the blade below the surface: it stays buried through
+    // the pull and lifts clear on the recovery
+    o.pivot.rotation.z = -o.side * (0.32 + Math.cos(boat.stroke) * 0.22);
+  }
+}
+syncBoat();
+
+// ==================== 8. Golf links, twelve holes ====================
+// Tee and cup for each hole; the flags stand in the cups.
+// A flag with its hole number painted on, so you can tell the twelve apart from
+// across the links.
+function makeFlagFace(n) {
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 72;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#d94848';
+  cx.fillRect(0, 0, 128, 72);
+  cx.font = 'bold 54px Georgia, serif';
+  cx.textAlign = 'center';
+  cx.textBaseline = 'middle';
+  cx.fillStyle = '#ffffff';
+  cx.fillText(String(n), 64, 38);
+  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide });
+}
+const GOLF = [];
+{
+  const start = { x: 104, z: 74 };
+  for (let i = 0; i < 12; i++) {
+    const row = Math.floor(i / 3), col = i % 3;
+    const tx = start.x + col * 14, tz = start.z + row * 17;
+    const hx = tx + 8 + ((i * 3) % 3), hz = tz + ((i % 2) ? 4 : -4);
+    GOLF.push({ n: i + 1, tee: [tx, tz], cup: [hx, hz], par: 3 + (i % 3 === 0 ? 1 : 0) });
+    slab(tx, tz, 4, 4, sp.turfDk);                                  // tee box
+    slab((tx + hx) / 2, (tz + hz) / 2, Math.abs(hx - tx) + 6, 7, sp.turf, 0.019);  // fairway
+    slab(hx, hz, 6.5, 6.5, sp.green, 0.021);                        // green
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.08, 12), mat.dark);
+    cup.position.set(hx, 0.03, hz);
+    scene.add(cup);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), sp.white);
+    pole.position.set(hx, 1.1, hz);
+    scene.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), makeFlagFace(i + 1));
+    flag.position.set(hx + 0.45, 1.95, hz);
+    scene.add(flag);
+    const flagBack = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), makeFlagFace(i + 1));
+    flagBack.position.set(hx + 0.45, 1.95, hz - 0.01);
+    flagBack.rotation.y = Math.PI;                 // readable from either side of the green
+    scene.add(flagBack);
+    if (i % 3 === 1) slab(hx - 4, hz + 2.6, 3.5, 2.5, sp.sand, 0.02); // a bunker
+  }
+  const s = makeSign('GOLF LINKS');
+  s.position.set(start.x - 6, 3.2, start.z - 6);
+  scene.add(s);
+  fbox(scene, 0.16, 3.2, 0.16, mat.woodD, start.x - 6, 1.6, start.z - 6);
+}
+// the links sit in the north-west plot; anything hit past this comes back
+const GOLF_BOUNDS = { x0: 96, x1: 148, z0: 64, z1: 138 };
+const CUP_SPEED = 5;    // how slowly a ball must be moving to drop in
+// Everyone plays their own ball, and no two are the same colour — on a shared
+// green that is the only way to tell whose is whose.
+const GOLF_BALL_COLOURS = [0xf2f2f0, 0xffe14a, 0xff7043, 0x4ad0ff, 0xb04aff,
+                           0x4aff8a, 0xff4a9e, 0x8a6a3c];
+function golfBallMesh(colour) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
+                           new THREE.MeshLambertMaterial({ color: colour }));
+  m.castShadow = true;
+  return m;
+}
+const golf = { hole: 0, strokes: 0, x: GOLF[0].tee[0], z: GOLF[0].tee[1], vx: 0, vz: 0,
+               colour: GOLF_BALL_COLOURS[0] };
+golf.mesh = golfBallMesh(golf.colour);
+scene.add(golf.mesh);
+function setMyGolfColour(colour) {
+  golf.colour = colour;
+  golf.mesh.material.color.setHex(colour);
+}
+function placeGolfBall(i) {
+  golf.hole = i;
+  golf.x = GOLF[i].tee[0]; golf.z = GOLF[i].tee[1];
+  golf.vx = golf.vz = 0;
+}
+placeGolfBall(0);
+function putt() {
+  const h = GOLF[golf.hole];
+  // The golfer picks the club for the distance: a fixed swing either flew the
+  // green or, now that a ball has to be dropping in to count, hurtled over the
+  // cup every time. Aim is still entirely yours.
+  const dist = Math.hypot(h.cup[0] - golf.x, h.cup[1] - golf.z);
+  // pitched to land a little short rather than at the pin, so a hole takes a
+  // couple of shots to get down instead of dropping from the tee every time
+  const power = Math.max(3.5, Math.min(18, Math.sqrt(2 * 6 * dist) * 0.92));
+  const vx = -Math.sin(yaw) * power, vz = -Math.cos(yaw) * power;
+  golf.vx = vx; golf.vz = vz;      // my ball is mine to play; the others see where it ends up
+  golf.strokes++;
+  swingClub();
+  toast(`Hole ${h.n} — stroke ${golf.strokes} (par ${h.par})`);
+}
+function updateGolf(dt) {
+  const s = Math.hypot(golf.vx, golf.vz);
+  if (s > 0.05) {
+    const drop = Math.min(s, 6 * dt);
+    golf.vx -= (golf.vx / s) * drop; golf.vz -= (golf.vz / s) * drop;
+    golf.x += golf.vx * dt; golf.z += golf.vz * dt;
+    const h = GOLF[golf.hole];
+    // it has to be dropping in, not hurtling across: a ball at pace rides over
+    if (Math.hypot(golf.x - h.cup[0], golf.z - h.cup[1]) < 0.55 && s < CUP_SPEED) {
+      const over = golf.strokes - h.par;
+      toast(`⛳ Hole ${h.n} in ${golf.strokes} — ${over === 0 ? 'par' : over < 0 ? 'under par!' : 'over par'}`);
+      compHoleDone(golf.strokes);
+      golf.strokes = 0;
+      if (golf.hole + 1 < GOLF.length) placeGolfBall(golf.hole + 1);
+      else { toast('All twelve holes played — nice round!'); placeGolfBall(0); }
+      return;
+    }
+  } else { golf.vx = golf.vz = 0; }
+  // out of bounds: drop it back on the tee rather than losing it in the fields
+  if (golf.x < GOLF_BOUNDS.x0 || golf.x > GOLF_BOUNDS.x1 ||
+      golf.z < GOLF_BOUNDS.z0 || golf.z > GOLF_BOUNDS.z1) {
+    const h = GOLF[golf.hole];
+    golf.x = h.tee[0]; golf.z = h.tee[1]; golf.vx = golf.vz = 0;
+    golf.strokes++;
+    toast('Out of bounds — one shot penalty, play again from the tee.');
+  }
+  golf.mesh.position.set(golf.x, 0.16, golf.z);
+}
+
+// ==================== kit you hold: a golf club and a bow ====================
+// Both hang off the camera like the village's carried items, appear when you are
+// close enough to use them, and animate on the shot.
+// Built by a function because the other golfers carry one too (see the AI in
+// compete.js) — same club, gripped by an avatar instead of hung off the camera.
+function makeClubMesh() {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.95, 6), mat.metal);
+  shaft.position.y = -0.18;
+  g.add(shaft);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 6), mat.dark);
+  grip.position.y = 0.2;
+  g.add(grip);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.06), mat.metal);
+  head.position.set(0.05, -0.64, 0);
+  g.add(head);
+  return g;
+}
+const clubHand = makeClubMesh();
+{
+  clubHand.position.set(0.40, -0.32, -0.7);   // high enough that the swing stays in frame
+  clubHand.rotation.set(0.2, 0, 0.35);
+  clubHand.visible = false;
+  camera.add(clubHand);
+}
+const bowHand = new THREE.Group();
+{
+  // Built segment by segment rather than from a torus, so the stave definitely
+  // bows the right way: the belly faces the archer and the back curves out
+  // toward the target, with the string drawn across the near side.
+  const R = 0.36, SPAN = 2.2, SEGS = 10;
+  const pt = a => new THREE.Vector3(0, Math.sin(a) * R, -Math.cos(a) * R * 0.42 - 0.06);
+  for (let i = 0; i < SEGS; i++) {
+    const a0 = -SPAN / 2 + (i / SEGS) * SPAN, a1 = -SPAN / 2 + ((i + 1) / SEGS) * SPAN;
+    const p0 = pt(a0), p1 = pt(a1);
+    const len = p0.distanceTo(p1);
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len * 1.05, 6), mat.woodD);
+    seg.position.copy(p0).lerp(p1, 0.5);
+    seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0),
+                                      p1.clone().sub(p0).normalize());
+    bowHand.add(seg);
+  }
+  const tip = pt(SPAN / 2);
+  const string = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, tip.y * 2, 4), sp.white);
+  string.position.z = tip.z;                    // straight between the tips, nearest the archer
+  bowHand.add(string);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), mat.dark);
+  grip.position.copy(pt(0));
+  bowHand.add(grip);
+  const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 5), mat.woodL);
+  arrow.rotation.x = Math.PI / 2;
+  arrow.position.set(0, 0, -0.2);
+  bowHand.userData.arrow = arrow;
+  bowHand.add(arrow);
+  bowHand.position.set(0.32, -0.34, -0.62);
+  bowHand.visible = false;
+  camera.add(bowHand);
+}
+// Both were first-person-only props — nobody else ever saw you holding a club
+// or a bow, only the ball or the arrow moving on their own. Putting them in
+// `hands` mirrors one into whoever else is looking, the same as a bucket.
+hands.club = clubHand;
+hands.bow = bowHand;
+// Once the archery instructor has handed it over (wolfhunt stage 1+) the bow
+// travels with you, so it can be drawn out at the paddocks and not just at
+// the butts.
+function hasBow() { return questById('wolfhunt').stage >= 1; }
+const SWING_TIME = 0.55;   // long enough for the follow-through to read
+let swingT = 0, drawT = 0;
+function swingClub() { swingT = SWING_TIME; }
+function drawBow() { drawT = 0.4; }
+function swingTick(dt) {
+  // show the club by the ball and the bow on the shooting line
+  const nearBall = !horse && !rowing && !swimming &&
+                   Math.hypot(pos.x - golf.x, pos.z - golf.z) < 4;
+  const atButts = !horse && !rowing && !swimming &&
+                  Math.abs(pos.x - ARCHERY.x) < 8 && Math.abs(pos.z - ARCHERY.z) < 8;
+  const hunting = !horse && !rowing && !swimming && hasBow() && wolvesShootable();
+  clubHand.visible = nearBall || swingT > 0;
+  bowHand.visible = atButts || hunting || drawT > 0;
+  if (swingT > 0) {
+    swingT = Math.max(0, swingT - dt);
+    const p = 1 - swingT / SWING_TIME;
+    // The shaft hangs down from the grip, so rotation.x sweeps the head: negative
+    // takes it back behind you, zero is straight down at the ball, positive
+    // carries it up and forward. So the stroke runs low-to-high — a short nip
+    // back, accelerating down through the ball, then up into the follow-through.
+    if (p < 0.62) {
+      const q = p / 0.62;
+      clubHand.rotation.x = -0.35 + q * q * 2.25;      // through the bottom, then up
+      clubHand.rotation.z = 0.35 - q * 0.45;
+    } else {
+      const q = (p - 0.62) / 0.38;                     // settle back to address
+      clubHand.rotation.x = 1.9 + (0.2 - 1.9) * q;
+      clubHand.rotation.z = -0.1 + 0.45 * q;
+    }
+  } else { clubHand.rotation.set(0.2, 0, 0.35); }
+  if (drawT > 0) {
+    drawT = Math.max(0, drawT - dt);
+    const p = 1 - drawT / 0.4;
+    bowHand.userData.arrow.position.z = -0.2 + p * 0.5; // the shaft leaves the bow
+    bowHand.position.x = 0.32 - Math.sin(p * Math.PI) * 0.05;
+  } else {
+    bowHand.userData.arrow.position.z = -0.2;
+    bowHand.position.x = 0.32;
+  }
+}
+
+// A swimmer's pose, shared by everyone in the water: body down at the surface
+// with only the head and shoulders showing, arms turning over in a stroke and
+// the legs kicking. Used by the AI in a race, by other players in the lobby and
+// by anyone having a casual swim.
+function swimPose(av, t, surfaceY) {
+  av.group.position.y = surfaceY - 1.28;         // head and shoulders above water
+  const s = Math.sin(t * 5.5), c2 = Math.cos(t * 5.5);
+  av.arms[0].rotation.x = -1.9 + s * 1.9;        // alternating overarm
+  av.arms[1].rotation.x = -1.9 - s * 1.9;
+  av.arms[0].rotation.z = 0.25;
+  av.arms[1].rotation.z = -0.25;
+  av.legs[0].rotation.x = c2 * 0.35;             // a steady flutter kick
+  av.legs[1].rotation.x = -c2 * 0.35;
+}
+
+// ==================== riding, swimming and rowing ====================
+let horse = null;      // the horse being ridden
+let swimming = false;
+let rowing = false;
+
+function mountHorse(h) {
+  horse = h;
+  h.speed = 0;
+  // its own box would block every step it takes, so park it while it is ridden
+  h.parked = { minX: h.obstacle.minX, maxX: h.obstacle.maxX,
+               minZ: h.obstacle.minZ, maxZ: h.obstacle.maxZ };
+  removeObstacle(h.obstacle);
+  yaw = h.yaw + Math.PI;
+  pitch = 0;
+  toast(`${h.name} — W / S to ride, A / D to turn, E to dismount`);
+}
+// Put a horse down on clear, level ground. Dismounting mid-jump used to leave it
+// frozen in the air, and dismounting over a rail or against a fence left it
+// standing in the woodwork, so back it off to somewhere it can actually stand.
+function groundHorse(h) {
+  h.y = 0; h.vy = 0; h.onGround = true; h.speed = 0;
+  const standable = (x, z) => inPaddock(x, z) && !inLake(x, z) && !inPoolWater(x, z) &&
+                              !spotBlocked(x, z);   // its own box is out of the list while ridden
+  if (standable(h.x, h.z)) return;
+  // first try backing straight up, the way it came in
+  for (let d = 1.5; d <= 7; d += 0.5) {
+    const bx = h.x - Math.sin(h.yaw) * d, bz = h.z - Math.cos(h.yaw) * d;
+    if (standable(bx, bz)) { h.x = bx; h.z = bz; return; }
+  }
+  // otherwise take the nearest clear ground in any direction
+  for (let d = 1.5; d <= 12; d += 1) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const nx = h.x + Math.cos(a) * d, nz = h.z + Math.sin(a) * d;
+      if (standable(nx, nz)) { h.x = nx; h.z = nz; return; }
+    }
+  }
+}
+function dismountHorse() {
+  if (!horse) return;
+  const h = horse;
+  groundHorse(h);                   // on the ground and out of the fence first
+  syncHorse(h);                     // so its collision box matches where it ended up
+  obstacles.push(h.obstacle);       // solid again now nobody is on it
+  const [ex, ez] = exitSpot(h.x, h.z, h.yaw);
+  pos.set(ex, PLAYER.height, ez);
+  vel.y = 0;
+  horse = null;
+  saveHorses();
+}
+// Inside the running rail is the infield, not the course — a horse cannot cut
+// across the middle of the racecourse.
+function inRaceInfield(x, z) {
+  const inner = HTRACK.w / 2 + 0.6;
+  const dx = (x - HTRACK.x) / (HTRACK.rx - inner), dz = (z - HTRACK.z) / (HTRACK.rz - inner);
+  return dx * dx + dz * dz < 1;
+}
+// The horses belong to the park: they will not be ridden off across the county.
+const PADDOCK = { x0: 86, x1: 208, z0: -114, z1: 140 };
+function inPaddock(x, z) {
+  return x > PADDOCK.x0 && x < PADDOCK.x1 && z > PADDOCK.z0 && z < PADDOCK.z1;
+}
+function updateHorse(dt) {
+  const h = horse;
+  if (typeof competitionCountdown === 'function' && competitionCountdown()) {
+    h.speed = 0;                       // held at the start until the flag drops
+    syncHorse(h);
+    pos.set(h.x, 2.55 + (h.y || 0), h.z);
+    return;
+  }
+  const throttle = moveForward();
+  const steer = moveSide();
+  if (throttle) h.speed += throttle * 9 * dt;
+  else h.speed -= Math.sign(h.speed) * Math.min(Math.abs(h.speed), 6 * dt);
+  h.speed = Math.max(-4, Math.min(12, h.speed));
+  if (steer && Math.abs(h.speed) > 0.1) {
+    const dy = -steer * 2.2 * Math.min(1, Math.abs(h.speed) / 4) * dt;
+    h.yaw += dy;
+    yaw += dy;
+  }
+  // Space takes off over the training jumps; the horse clears about 1.5m
+  if (keys['Space'] && h.onGround) { h.vy = 7.2; h.onGround = false; }
+  h.vy = (h.vy || 0) - 18 * dt;
+  h.y = Math.max(0, (h.y || 0) + h.vy * dt);
+  if (h.y <= 0) { h.y = 0; h.vy = 0; h.onGround = true; }
+  const nx = h.x + Math.sin(h.yaw) * h.speed * dt;
+  const nz = h.z + Math.cos(h.yaw) * h.speed * dt;
+  // a horse goes anywhere on open ground, but not through walls or into water
+  // Move along each axis in turn, so meeting a fence at an angle slides you
+  // along it instead of stopping you dead. And if the horse has somehow ended
+  // up inside something, let it move freely until it is out again — otherwise
+  // every direction reads as blocked and it is stuck there for good.
+  const wedged = spotBlocked(h.x, h.z);
+  const canStand = (tx, tz) => {
+    if (!inPaddock(tx, tz)) return false;
+    if (inLake(tx, tz) || inPoolWater(tx, tz)) return false;
+    if (inRaceInfield(tx, tz)) return false;      // the running rail keeps you on the turf
+    return wedged || h.y > 0.9 || !spotBlocked(tx, tz);  // airborne clears the jumps
+  };
+  if (!inPaddock(nx, nz) && !h.warned) {
+    toast('The horse will not leave the sports park.');
+    h.warned = 1;
+  }
+  if (canStand(nx, nz)) { h.x = nx; h.z = nz; h.warned = 0; }
+  else if (canStand(nx, h.z)) { h.x = nx; h.warned = 0; }        // slide along z-facing walls
+  else if (canStand(h.x, nz)) { h.z = nz; h.warned = 0; }        // slide along x-facing walls
+  else h.speed *= 0.4;   // nose-on: bleed speed rather than locking up, so you can back off
+  syncHorse(h);
+  pos.set(h.x, 2.55 + h.y, h.z);
+  vel.y = 0;
+}
+
+function enterWater() {
+  swimming = true;
+  toast('Swimming — W A S D to swim, E at the edge to climb out');
+}
+function exitWater() {
+  swimming = false;
+  // step out onto the nearest bit of tiled deck
+  const w = POOL_WATER;
+  const [, ex, ez] = [[pos.x - w.x0, w.x0 - 1.4, pos.z], [w.x1 - pos.x, w.x1 + 1.4, pos.z],
+                      [pos.z - w.z0, pos.x, w.z0 - 1.4], [w.z1 - pos.z, pos.x, w.z1 + 1.4]]
+    .sort((a, b) => a[0] - b[0])[0];
+  pos.set(ex, PLAYER.height, ez);
+  vel.y = 0;
+}
+function updateSwim() {
+  // if something moved us out of the hall (a minigame start, say), stop swimming
+  // rather than dragging the player back into the water from across the park
+  if (Math.abs(pos.x - POOL.x) > POOL.hw + 4 || Math.abs(pos.z - POOL.z) > POOL.hd + 4) {
+    swimming = false;
+    return;
+  }
+  pos.x = Math.max(POOL_WATER.x0 + 0.4, Math.min(POOL_WATER.x1 - 0.4, pos.x));
+  pos.z = Math.max(POOL_WATER.z0 + 0.4, Math.min(POOL_WATER.z1 - 0.4, pos.z));
+  pos.y = POOL.surface + 0.3;           // eyes just above the surface
+  vel.y = 0;
+}
+
+function boardBoat() {
+  rowing = true;
+  boat.speed = 0;
+  yaw = boat.yaw + Math.PI;
+  toast('Rowing — W / S to pull, A / D to steer, E at the bank to step out');
+}
+function leaveBoat() {
+  rowing = false;
+  // step onto whichever straight bank is nearest
+  const dx = boat.x - LAKE.x, dz = boat.z - LAKE.z;
+  if (Math.abs(dx) / LAKE.hw > Math.abs(dz) / LAKE.hd)
+    pos.set(LAKE.x + Math.sign(dx) * (LAKE.hw + 2.4), PLAYER.height, boat.z);
+  else
+    pos.set(boat.x, PLAYER.height, LAKE.z + Math.sign(dz) * (LAKE.hd + 2.4));
+  vel.y = 0;
+  boat.speed = 0;
+}
+function updateBoat(dt) {
+  if (typeof competitionCountdown === 'function' && competitionCountdown()) {
+    boat.speed = 0;                    // held on the start line
+    syncBoat();
+    pos.set(boat.x, 1.5, boat.z);
+    return;
+  }
+  const throttle = moveForward();
+  const steer = moveSide();
+  if (throttle) boat.speed += throttle * 3.2 * dt;
+  else boat.speed -= Math.sign(boat.speed) * Math.min(Math.abs(boat.speed), 1.6 * dt);
+  boat.speed = Math.max(-2, Math.min(5.5, boat.speed));
+  if (steer && Math.abs(boat.speed) > 0.05) {
+    const dy = -steer * 1.5 * dt;
+    boat.yaw += dy;
+    yaw += dy;
+  }
+  const nx = boat.x + Math.sin(boat.yaw) * boat.speed * dt;
+  const nz = boat.z + Math.cos(boat.yaw) * boat.speed * dt;
+  // check bow, waist and stern rather than one point, so a long hull cannot
+  // poke through the quay or overhang the bank, and slide along whatever it meets
+  const fx = Math.sin(boat.yaw), fz = Math.cos(boat.yaw);
+  const clear = (x, z) => [2.4, 0, -2.0].every(d => boatCanGo(x + fx * d, z + fz * d));
+  if (clear(nx, nz)) { boat.x = nx; boat.z = nz; }
+  else if (clear(nx, boat.z)) boat.x = nx;
+  else if (clear(boat.x, nz)) boat.z = nz;
+  else boat.speed *= 0.3;
+  boat.stroke += dt * (1.2 + Math.abs(boat.speed) * 0.9);  // oars keep time with the pull
+  syncBoat();
+  pos.set(boat.x, 1.5, boat.z);
+  vel.y = 0;
+}
+
+// press-E spots for everything in the district (called from nearestInteract)
+function sportsInteract(cand, grounded) {
+  const held = typeof competitionHoldsMount === 'function' && competitionHoldsMount();
+  if (horse) {
+    if (!held) cand(pos.x, pos.z, 99, 'Press E to dismount', dismountHorse);
+    return;
+  }
+  if (rowing) {
+    const near = Math.max(Math.abs(boat.x - LAKE.x) / LAKE.hw, Math.abs(boat.z - LAKE.z) / LAKE.hd);
+    if (!held && near > 0.72) cand(pos.x, pos.z, 99, 'Press E to step ashore', leaveBoat);
+    return;
+  }
+  if (swimming) { cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
+  if (!grounded) return;
+  for (const h of horses)
+    if (Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
+      cand(h.x, h.z, 2.6, `Press E to ride the ${h.name.toLowerCase()} horse`, () => mountHorse(h));
+  if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, 'Press E to take the rowing boat', boardBoat);
+  // the poolside: you have to be standing on the deck beside the water
+  const nearWater = Math.max(POOL_WATER.x0 - pos.x, pos.x - POOL_WATER.x1,
+                             POOL_WATER.z0 - pos.z, pos.z - POOL_WATER.z1);
+  if (nearWater < 2.5) cand(pos.x, pos.z, 3, 'Press E to get in the pool', enterWater);
+  cand(ball.x, ball.z, 2.2, 'Press E to kick the ball', () => kickBall(17));
+  cand(golf.x, golf.z, 2.2, `Press E to play your shot (hole ${GOLF[golf.hole].n})`, putt);
+  if (Math.abs(pos.x - ARCHERY.x) < 6 && Math.abs(pos.z - ARCHERY.z) < 7 && !venueLive('archery'))
+    cand(ARCHERY.x, ARCHERY.z, 12, 'Press E to loose an arrow', shootArrow);
+  else if (hasBow() && wolvesShootable())
+    cand(pos.x, pos.z, 99, 'Press E to loose an arrow', shootArrow);
+}
+
+// Loose objects (ball, golf ball, and any horse or boat nobody is riding) are
+// the host's to simulate. Clients glide theirs toward the host's snapshot so
+// everyone sees the same kick, the same putt and the same horse in the field.
+const sportSnap = { b: null, g: null, bo: null, h: null };
+// Whose device rolls the ball: the lead's in a match, otherwise the host's
+function ownBall() {
+  if (COMP.on && COMP.on.ev.kind === 'goals') return isLead(COMP.on);
+  return net.mode !== 'client' && !matchElsewhere();
+}
+// In a match somebody else is refereeing: glide my ball and the AI after theirs
+function followMatch(c, dt) {
+  const m = c.fb, k = Math.min(1, dt * 10);
+  if (!m) return;
+  ball.x += (m.b[0] - ball.x) * k;
+  ball.z += (m.b[1] - ball.z) * k;
+  ball.mesh.position.set(ball.x, ball.r, ball.z);
+  const changed = c.goals.us !== m.g[0] || c.goals.them !== m.g[1];
+  [c.goals.us, c.goals.them] = m.g;
+  if (changed && m.g[0] + m.g[1] > 0) { toast(`⚽ ${m.g[0]} — ${m.g[1]}`); formUp(); }
+  c.field.filter(f => f.isAI && f.av).forEach((f, i) => {
+    const t = m.ai[i];
+    if (!t) return;
+    f.px += (t[0] - f.px) * k;
+    f.pz += (t[1] - f.pz) * k;
+    f.av.group.position.set(f.px, 0, f.pz);
+    const d = Math.atan2(Math.sin(t[2] - f.av.group.rotation.y), Math.cos(t[2] - f.av.group.rotation.y));
+    f.av.group.rotation.y += d * k;
+  });
+}
+function applySportSnapshot(dt) {
+  const k = Math.min(1, dt * 8);
+  if (sportSnap.b && !(COMP.on && COMP.on.ev.kind === 'goals')) {
+    ball.x += (sportSnap.b[0] - ball.x) * k;
+    ball.z += (sportSnap.b[1] - ball.z) * k;
+    ball.mesh.position.set(ball.x, ball.r, ball.z);
+  }
+  if (sportSnap.bo && !rowing) {
+    boat.x += (sportSnap.bo[0] - boat.x) * k;
+    boat.z += (sportSnap.bo[1] - boat.z) * k;
+    let d = sportSnap.bo[2] - boat.yaw;
+    boat.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * k;
+    syncBoat();
+  }
+  if (sportSnap.h)
+    horses.forEach((h, i) => {
+      const t = sportSnap.h[i];
+      if (!t || h === horse || h.remote) return;   // not ones being ridden
+      h.x += (t[0] - h.x) * k;
+      h.z += (t[1] - h.z) * k;
+      let d = t[2] - h.yaw;
+      h.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * k;
+      syncHorse(h);
+    });
+}
+function updateSports(dt) {
+  // step off the tiles and you are in the water — there is a real hole there now
+  if (!swimming && !horse && !rowing && !driving && !riding &&
+      inPoolWater(pos.x, pos.z) && pos.y - PLAYER.height < 0.4) enterWater();
+  if (horse) updateHorse(dt);
+  else if (rowing) updateBoat(dt);
+  else if (swimming) updateSwim();
+  // a fixture takes over the pitch and the links: the casual knockabout pauses
+  // so a stray kick cannot wander into a match in progress
+  if (net.mode === 'client') applySportSnapshot(dt);
+  else if (COMP.on && COMP.on.ev.kind === 'goals') { /* the match moves it */ }
+  else if (matchElsewhere()) {
+    const k = Math.min(1, dt * 10);
+    ball.x += (farMatch.b[0] - ball.x) * k; ball.z += (farMatch.b[1] - ball.z) * k;
+    ball.vx = ball.vz = 0;
+    ball.mesh.position.set(ball.x, ball.r, ball.z);
+  } else updateBall(dt);
+  updateGolf(dt);   // everyone rolls their own golf ball
+  updateArrows(dt);
+  swingTick(dt);
+}

@@ -82,6 +82,14 @@
       "destination": "/journey-globe/index.html"
     },
     {
+      "source": "/na-selo/play",
+      "destination": "/na-selo/play/index.html"
+    },
+    {
+      "source": "/na-selo/play/",
+      "destination": "/na-selo/play/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
@@ -192,6 +200,15 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/na-selo/play/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
         }
       ]
     }

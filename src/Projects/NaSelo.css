@@ -1,0 +1,75 @@
+.na-selo-container {
+    padding: 18px 0;
+    box-sizing: border-box;
+}
+
+.na-selo-page {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding: 0 12px;
+    box-sizing: border-box;
+}
+
+.na-selo-page .project-title {
+    margin: 0 0 15px;
+}
+
+.na-selo-page .demo-wrapper {
+    height: min(520px, 62vh);
+    box-sizing: border-box;
+}
+
+.na-selo-page .demo-container {
+    overflow: hidden;
+}
+
+.na-selo-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+    background: #000;
+}
+
+.na-selo-fullscreen {
+    border: none;
+    cursor: pointer;
+    margin-bottom: 15px;
+}
+
+.na-selo-container.expanded {
+    left: 0;
+    transform: none;
+}
+
+.na-selo-container.expanded .demo-wrapper {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    transform: none;
+    z-index: 100;
+}
+
+.na-selo-exit {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(36, 37, 50, 0.8);
+    color: #fff;
+    font-size: 1.1rem;
+}

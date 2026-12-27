@@ -9,6 +9,7 @@ import Carousel from './Projects'
 import TagIt from './Projects/TagIt'
 import FridgeOrganiser from './Projects/FridgeOrganiser'
 import BeatBattle from './Projects/BeatBattle'
+import NaSelo from './Projects/NaSelo'
 import Contact from './Contact'
 import Achievements from './Achievements'
 import Seo from './Seo'
@@ -188,6 +189,7 @@ function App() {
         <Route path="/tagit" element={<TagIt />} />
         <Route path="/fridge-organiser" element={<FridgeOrganiser />} />
         <Route path="/beat-battle" element={<BeatBattle />} />
+        <Route path="/na-selo" element={<NaSelo />} />
       </Routes>
     </BrowserRouter>
   )

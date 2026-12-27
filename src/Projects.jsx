@@ -10,6 +10,7 @@ import beats from "./assets/beats_menu.png";
 import studyEasy from "./assets/study_easy.png";
 import whiteboard from "./assets/whiteboard.png";
 import flipside from "./assets/flipside.png";
+import naSelo from "./assets/na_selo.png";
 import leftArrow from "./assets/left_arrow.png";
 import rightArrow from "./assets/right_arrow.png";
 
@@ -64,6 +65,12 @@ const projects = [
     description: "A flashcard app for making sets by hand or from notes, slides and photos, which AI turns into cards that can be checked and corrected before saving. Sets can be studied as swipeable flashcards, a multiple choice quiz, a typing mode or three games, with progress tracked for each card. Built with Claude, with a React and TypeScript frontend and a FastAPI backend, using PostgreSQL, Google and Microsoft sign-in and Hack Club AI.",
     path: "/flipside/",
     external: true
+  },
+  {
+    title: "Na Selo",
+    image: naSelo,
+    description: "A 3D village game with a single player storyline and online multiplayer. This was my first major project built with Claude. It uses JavaScript and Three.js, without a game engine. Multiplayer is peer to peer through PeerJS, so friends can join with a code.",
+    path: "/na-selo"
   },
   { 
     title: "Jay", 
