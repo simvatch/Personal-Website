@@ -1367,15 +1367,15 @@ stagePoint('unpack', 2, BUNGALOW.x - 1.6, BUNGALOW.z - 3.4, 1.8,
 {
   const kit = [[110, -30.6, 0x8a5c34, 'Riding boots'], [118, 26, 0xd94848, 'Spiked shoes'],
                [166, 36, 0xff7a00, 'Shin pads'], [166, -21, 0x2f9ec4, 'A worn towel'],
-               [178, -70.5, 0x3c5ca8, 'A rowing vest']];
-  for (const [x, z, col, what] of kit) {
+               [178, -70.5, 0x3c5ca8, 'A rowing vest', 0.72]]; // up on the quay deck
+  for (const [x, z, col, what, y] of kit) {
     const mesh = what === 'A worn towel' ? makeTowelProp(col)
                 : what === 'Shin pads' ? makeShinPadProp(col)
                 : what === 'Riding boots' ? makeBootProp(col)
                 : what === 'Spiked shoes' ? makeSpikeShoeProp(col)
                 : what === 'A rowing vest' ? makeVestProp(col)
                 : makeKitProp(col);
-    const p = addPoint('kitbag', x, z, 2.2, `Press E to pick up the ${what.toLowerCase()}`, what, mesh);
+    const p = addPoint('kitbag', x, z, 2.2, `Press E to pick up the ${what.toLowerCase().replace(/^a /, '')}`, what, mesh, undefined, y);
     p.stage = 0;
   }
 }
@@ -1452,7 +1452,7 @@ stagePoint('strongbox', 2, STRONGBOX[0], STRONGBOX[1], 2.0,
 stagePoints('letters', 0, [[126, -88], [194, 78], [98, 74]], 2,
             'Press E to pick up the letter', 'Letter', makeLetterProp);
 stagePoint('letters', 1, 172, -70, 2.4, 'Press E to lift the stone at the quay', null, makeLetterProp(),
-           q => { toast('The last one he wrote out here, and never posted either.'); stageHit(q); return 'keep'; });
+           q => { toast('The last one he wrote out here, and never posted either.'); stageHit(q); return 'keep'; }, 0.72);
 stagePoint('letters', 2, BUNGALOW.x + 1.2, BUNGALOW.z + 1.5, 2.2,
            'Press E to sit and read the letters', null, null,
            q => { toast('Four years of a man explaining himself to a child who never got them.'); stageHit(q); return 'keep'; });
