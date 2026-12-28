@@ -263,6 +263,7 @@ function specTick(dt) {
       const d = w - o.rotation.y;
       o.rotation.y += Math.atan2(Math.sin(d), Math.cos(d)) * j;
       if (a.av) [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x += ((a.to.w[i] || 0) - m.rotation.x) * j; });
+      if (a.av) clearHead(a.av);
       if (a.ball && a.to.b) a.ball.position.set(a.ball.position.x + (a.to.b[0] - a.ball.position.x) * j, 0.16, a.ball.position.z + (a.to.b[1] - a.ball.position.z) * j);
     }
     if (s.kick) {

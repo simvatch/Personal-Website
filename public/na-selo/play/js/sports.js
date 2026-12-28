@@ -1116,8 +1116,7 @@ function swimPose(av, t, surfaceY) {
   const s = Math.sin(t * 5.5), c2 = Math.cos(t * 5.5);
   av.arms[0].rotation.x = -1.9 + s * 1.9;        // alternating overarm
   av.arms[1].rotation.x = -1.9 - s * 1.9;
-  av.arms[0].rotation.z = 0.25;
-  av.arms[1].rotation.z = -0.25;
+  clearHead(av);
   av.legs[0].rotation.x = c2 * 0.35;             // a steady flutter kick
   av.legs[1].rotation.x = -c2 * 0.35;
 }

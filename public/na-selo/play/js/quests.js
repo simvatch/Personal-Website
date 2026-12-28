@@ -51,53 +51,20 @@ function makeBubble(text) {
   return spr;
 }
 
+// Up close a long line is wider than the screen, so shrink it to fit. On a phone
+// held sideways it also has to stay clear of the map in the corner.
+function fitBubble(spr, dist) {
+  const w = spr.material.map.image.width * 0.010, h = spr.material.map.image.height * 0.010;
+  const room = document.body.classList.contains('touch') && innerWidth > innerHeight ? 1 - 260 / innerWidth : 0.94;
+  const view = 2 * Math.max(0.5, dist) * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
+  const k = Math.min(1, view * room / w);
+  spr.scale.set(w * k, h * k, 1);
+}
+
 function buildNPC(x, z, rotY, phrase, shirtColor, opts = {}) {
-  const { hairColor = 0x3a2a18, radius = 2.5 } = opts;
-  const g = new THREE.Group();
-  const shirt = new THREE.MeshLambertMaterial({ color: shirtColor });
-  const skin  = new THREE.MeshLambertMaterial({ color: 0xe8b890 });
-  const pants = new THREE.MeshLambertMaterial({ color: 0x4a4a5c });
-  const hairM = new THREE.MeshLambertMaterial({ color: hairColor });
-
-  const legs = [];
-  for (const sx of [-0.13, 0.13]) {
-    const hip = new THREE.Group();
-    hip.position.set(sx, 0.72, 0);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.72, 0.22), pants);
-    leg.position.y = -0.36;
-    leg.castShadow = true;
-    hip.add(leg);
-    g.add(hip);
-    legs.push(hip);
-  }
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.65, 0.32), shirt);
-  torso.position.y = 1.05;
-  torso.castShadow = true;
-  g.add(torso);
-
-  const arms = [];
-  for (const sx of [-0.36, 0.36]) {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(sx, 1.3, 0);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.6, 0.18), shirt);
-    arm.position.y = -0.28;
-    arm.castShadow = true;
-    shoulder.add(arm);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.16), skin);
-    hand.position.y = -0.6;
-    shoulder.add(hand);
-    g.add(shoulder);
-    arms.push(shoulder);
-  }
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), skin);
-  head.position.y = 1.62;
-  head.castShadow = true;
-  g.add(head);
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.255, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.45), hairM);
-  cap.position.y = 1.64;
-  g.add(cap);
+  const { hairColor, radius = 2.5, look } = opts;       // look: see makePerson in people.js
+  const person = makeVillager(shirtColor, hairColor, look);
+  const g = person.group;
 
   const bubble = makeBubble(phrase);
   bubble.position.y = 2.35;
@@ -108,7 +75,9 @@ function buildNPC(x, z, rotY, phrase, shirtColor, opts = {}) {
   scene.add(g);
 
   const npc = {
-    group: g, bubble, legs, arms,
+    group: g, bubble, legs: person.legs, arms: person.arms,
+    lift: Math.max(0, person.top - 1.94),       // a tall hat pushes the speech bubble up
+    stride: person.stride, carries: person.carries,
     homeRot: rotY, home: { x, z }, radius,
     target: null, waitT: Math.random() * 3,
     walkPhase: Math.random() * 10, walkAmt: 0,
@@ -121,24 +90,24 @@ function buildNPC(x, z, rotY, phrase, shirtColor, opts = {}) {
 
 // Villagers by doorways, around the plaza, and along the lanes
 buildNPC(-12.4, -10.6, Math.PI,       "Lovely morning, isn't it?",     0xa83c3c);
-buildNPC( 16.0, -10.4, Math.PI,       "Fresh bread, just baked!",      0xd9a03c);
-buildNPC(-12.4,  12.6,  0,            "Have you seen my cat?",         0x3c78a8);
+buildNPC( 16.0, -10.4, Math.PI,       "Fresh bread, just baked!",      0xd9a03c, { look: { wear: 'apron', hat: 'chef', tache: true, hold: 'loaf' } });
+buildNPC(-12.4,  12.6,  0,            "Have you seen my cat?",         0x3c78a8, { look: { wear: 'dress', style: 'bun', hair: 0x8a8078 } });
 buildNPC( 16.6,  12.4,  0,            "Welcome, traveler!",            0x5c9c4a);
-buildNPC(  2.8,   2.8, -Math.PI*0.75, "The well water is sweet.",      0x8a5ca8, { hairColor: 0x6a5a3a });
-buildNPC( -6,   -20,    Math.PI*0.2,  "Mind the fences!",              0x4a8a8a);
-buildNPC( 20,     2,   -Math.PI/2,    "I hear the hills are lovely.",  0xa8703c, { hairColor: 0x8a2a1a, radius: 4 });
-buildNPC(-20,     3,    Math.PI/2,    "Stay awhile, stranger.",        0x707c8c, { hairColor: 0xd9c090, radius: 4 });
+buildNPC(  2.8,   2.8, -Math.PI*0.75, "The well water is sweet.",      0x8a5ca8, { hairColor: 0x6a5a3a, look: { wear: 'dress', style: 'braid', hold: 'basket' } });
+buildNPC( -6,   -20,    Math.PI*0.2,  "Mind the fences!",              0x4a8a8a, { look: { wear: 'dungarees', hat: 'straw', tache: true } });
+buildNPC( 20,     2,   -Math.PI/2,    "I hear the hills are lovely.",  0xa8703c, { hairColor: 0x8a2a1a, radius: 4, look: { wear: 'shirt', beard: true } });
+buildNPC(-20,     3,    Math.PI/2,    "Stay awhile, stranger.",        0x707c8c, { hairColor: 0xd9c090, radius: 4, look: { wear: 'shirt', tache: true } });
 buildNPC( -9.2, -33.5,  Math.PI/2,    "Not many visitors out here.",   0x9c4a6a);
 buildNPC( -9.0,  36.5,  Math.PI/2,    "Watch the lamp posts at dusk.", 0x3c5ca8, { hairColor: 0x2a2a2a });
 buildNPC( 14.2,  13.8,  Math.PI/2,    "Make yourself at home.",        0x6a8a3c, { radius: 0 });
 buildNPC(  2.4, -55,   -Math.PI*0.3,  "The kids love the new house!",  0xd97a3c, { radius: 3 });
 // Market-square folk and new-quarter residents (indices 12–19)
-buildNPC( 53,    8.6,  Math.PI,      "Everything's fresh today!",       0x3c8a5c);
-buildNPC( 44.8, -7.8,  0,            "Walk-ins welcome!",               0xd95c8a);
-buildNPC( 56.6, -7.2,  0,            "Coldest ale in the valley!",      0x8a4a2a, { radius: 1.2 }); // clear of the tavern doorway
-buildNPC( 45.6,  6.6, -Math.PI/2,    "Mind the sparks!",                0x555560, { hairColor: 0x1a1a1a, radius: 0.8 }); // clear of the smithy doorway
-buildNPC( 59.6,  7.2,  Math.PI/2,    "Try my honey cakes!",             0xe8d8c0, { hairColor: 0x8a5a2a });
-buildNPC( 52,    2,    Math.PI,      "Market day is the best day.",     0xa8a83c, { radius: 5 });
+buildNPC( 53,    8.6,  Math.PI,      "Everything's fresh today!",       0x3c8a5c, { look: { wear: 'apron', skin: 0xa86c44, hold: 'basket' } });
+buildNPC( 44.8, -7.8,  0,            "Walk-ins welcome!",               0xd95c8a, { look: { wear: 'dress', style: 'bob', skin: 0xf0c8a4, hair: 0xa8522a } });
+buildNPC( 56.6, -7.2,  0,            "Coldest ale in the valley!",      0x8a4a2a, { radius: 1.2, look: { wear: 'apron', beard: true, hair: 0x8a4a22 } }); // clear of the tavern doorway
+buildNPC( 45.6,  6.6, -Math.PI/2,    "Mind the sparks!",                0x555560, { hairColor: 0x1a1a1a, radius: 0.8, look: { wear: 'dungarees', style: 'bald', beard: true, skin: 0xc68a5c, pants: 0x4a3626 } }); // clear of the smithy doorway
+buildNPC( 59.6,  7.2,  Math.PI/2,    "Try my honey cakes!",             0xe8d8c0, { hairColor: 0x8a5a2a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
+buildNPC( 52,    2,    Math.PI,      "Market day is the best day.",     0xa8a83c, { radius: 5, look: { wear: 'dress', style: 'long', skin: 0x8a5a38, hair: 0x1a1210 } });
 buildNPC(-46,   -7.6,  Math.PI,      "Quiet out west, isn't it?",       0x6a7a9c);
 buildNPC( 10.5,  46,   0,            "The flowers up north are lovely.", 0xc87ab0, { radius: 3 });
 
@@ -149,7 +118,7 @@ buildNPC(-18,   -40,   0,            "I lost a glove out here somewhere.", 0xb06
 buildNPC( 24,   -34,  -Math.PI/2,    "That maze has beaten me twice.",   0x7a9c4a, { radius: 2 });
 buildNPC(-58,    22,   Math.PI/2,    "The west lane needs resurfacing.", 0x9c5a7a, { radius: 3 });
 buildNPC( 30,    44,  -Math.PI*0.4,  "Careful on that hill, it sheds rocks.", 0x5a8a9c, { radius: 3 });
-buildNPC(-24,    58,   Math.PI,      "Best hedges in the county, mine.", 0x8a8a4a, { radius: 2 });
+buildNPC(-24,    58,   Math.PI,      "Best hedges in the county, mine.", 0x8a8a4a, { radius: 2, look: { wear: 'dungarees', hat: 'straw', beard: true, hair: 0xd8d4cc, pants: 0x5b5140, hold: 'rake' } });
 buildNPC( 62,   -26,   Math.PI/2,    "Bus is late again.",               0xa84a4a, { radius: 2 });
 buildNPC( 68,    30,  -Math.PI/2,    "Off to the market, are you?",      0x4a9c7a, { radius: 4 });
 buildNPC( 96,     6,  -Math.PI/2,    "The park's just up the road.",     0xc8a04a, { radius: 3 });
@@ -167,25 +136,25 @@ buildNPC(112,  -104,   0,            "The old racecourse still draws a crowd.", 
 
 // Ten sports-park folk, each with something they need doing.
 const spN = {};
-spN.groom      = buildNPC(110, -30.5, 0,          "The stalls want mucking out. (E)", 0x8a6a4a, { radius: 0 });
-spN.jockey     = buildNPC(120, -68,  Math.PI,     "Fancy a turn round the course? (E)", 0xd94848, { radius: 2 });
-spN.groundsman = buildNPC(180,  18,  Math.PI,     "Pitch wants marking out. (E)",     0x4a8a4a, { radius: 2 });
+spN.groom      = buildNPC(110, -30.5, 0,          "The stalls want mucking out. (E)", 0x8a6a4a, { radius: 0, look: { wear: 'dungarees', hat: 'straw', skin: 0xa86c44, hold: 'rake' } });
+spN.jockey     = buildNPC(120, -68,  Math.PI,     "Fancy a turn round the course? (E)", 0xd94848, { radius: 2, look: { wear: 'shirt', hat: 'cap', hatColor: 0xf2f2f0, pants: 0xe8e2d0 } });
+spN.groundsman = buildNPC(180,  18,  Math.PI,     "Pitch wants marking out. (E)",     0x4a8a4a, { radius: 2, look: { wear: 'dungarees', hat: 'cap', hatColor: 0x3f6a3c, tache: true } });
 spN.trackRef   = buildNPC(118,  16,  Math.PI,     "Need a hand with the blocks. (E)", 0xa8a8c8, { radius: 2 });
 spN.coach      = buildNPC(166, -30,  -Math.PI/2,  "Someone has lost their goggles. (E)", 0x2f9ec4, { radius: 0 });
 spN.archer     = buildNPC(160, -46,  -Math.PI/2,  "Arrows all over the field. (E)",   0x6a8a3c, { radius: 2 });
 spN.pro        = buildNPC(102,  74,  -Math.PI/2,  "Balls in the rough again. (E)",    0xe8e2d0, { radius: 2 });
 spN.cox        = buildNPC(207, -75,  -Math.PI/2,  "We are an oar short. (E)",         0x3c5ca8, { radius: 2 });
 spN.tennis     = buildNPC(182,  84,  -Math.PI/2,  "Could you run this over? (E)",     0xb0653c, { radius: 2 });
-spN.cafe       = buildNPC(158,  20,  Math.PI,     "Refreshments for the coach? (E)",  0xd9a03c, { radius: 2 });
+spN.cafe       = buildNPC(158,  20,  Math.PI,     "Refreshments for the coach? (E)",  0xd9a03c, { radius: 2, look: { wear: 'dress', style: 'ponytail', skin: 0xe0ac7e, hair: 0x6a4a2a } });
 
 // Six restaurant-district owners and chefs, round the new north-east courtyard.
 const rdN = {};
-rdN.italian = buildNPC(36, 58,  Math.PI,      "Table for one? (E)",                0x3c8a48, { radius: 2 });
-rdN.sushi   = buildNPC(60, 58,  Math.PI,      "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 2 });
-rdN.chinese = buildNPC(40, 50,  Math.PI / 2,  "Lucky day for dumplings! (E)",      0xb03028, { radius: 2 });
-rdN.indian  = buildNPC(56, 50, -Math.PI / 2,  "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 2 });
-rdN.burger  = buildNPC(36, 42,  0,            "Best patty in the valley. (E)",     0x8a4a2a, { radius: 2 });
-rdN.fish    = buildNPC(60, 42,  0,            "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 2 });
+rdN.italian = buildNPC(36, 58,  Math.PI,      "Table for one? (E)",                0x3c8a48, { radius: 2, look: { wear: 'apron', hat: 'chef', tache: true, hair: 0x1e1612 } });
+rdN.sushi   = buildNPC(60, 58,  Math.PI,      "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0xf6eedc, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.chinese = buildNPC(40, 50,  Math.PI / 2,  "Lucky day for dumplings! (E)",      0xb03028, { radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.indian  = buildNPC(56, 50, -Math.PI / 2,  "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 2, look: { wear: 'apron', hat: 'chef', tache: true, skin: 0x9c6640, hair: 0x1a1210 } });
+rdN.burger  = buildNPC(36, 42,  0,            "Best patty in the valley. (E)",     0x8a4a2a, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0xb03028, skin: 0x744628, hair: 0x1a1210 } });
+rdN.fish    = buildNPC(60, 42,  0,            "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0x3c6ea0, beard: true, hair: 0x9a9a94 } });
 // Icon board beside each door, plus a themed interior prop and a second
 // member of staff, so every restaurant reads at a glance from the courtyard.
 function restaurantIcon(x, z, rotY, kind) {
@@ -216,7 +185,7 @@ restaurantIcon(60, 38, 0,            'fish');
   oven.rotation.y = Math.PI;
   scene.add(oven);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, 0, "Fresh from the wood oven! (E)", 0xf2f2f0, { hairColor: 0x2a2a2a, radius: 2 });
+  buildNPC(nx, nz, 0, "Fresh from the wood oven! (E)", 0xf2f2f0, { hairColor: 0x2a2a2a, radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
 }
 // Sakura Sushi: a conveyor belt of coloured plates, and a second chef.
 {
@@ -238,7 +207,7 @@ restaurantIcon(60, 38, 0,            'fish');
   belt.rotation.y = Math.PI;
   scene.add(belt);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, 0, "Omakase today, chef's choice! (E)", 0x2a2a2e, { hairColor: 0x1a1a1a, radius: 2 });
+  buildNPC(nx, nz, 0, "Omakase today, chef's choice! (E)", 0x2a2a2e, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });
 }
 // Golden Dragon: a hanging red-and-gold lantern, and a second cook at the wok.
 {
@@ -256,7 +225,7 @@ restaurantIcon(60, 38, 0,            'fish');
   lantern.position.set(lx2, 1.95, lz2);
   scene.add(lantern);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, -Math.PI / 2, "Wok's hot — sit anywhere! (E)", 0xb03028, { hairColor: 0x1a1a1a, radius: 2 });
+  buildNPC(nx, nz, -Math.PI / 2, "Wok's hot — sit anywhere! (E)", 0xb03028, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });
 }
 // Taste of Delhi: a spice rack of little coloured jars, and a second cook.
 {
@@ -276,7 +245,7 @@ restaurantIcon(60, 38, 0,            'fish');
   rack.rotation.y = Math.PI / 2;
   scene.add(rack);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI / 2, "Mild, medium, or the fire special? (E)", 0xd97a3c, { hairColor: 0x1a1a1a, radius: 2 });
+  buildNPC(nx, nz, Math.PI / 2, "Mild, medium, or the fire special? (E)", 0xd97a3c, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0x9c6640 } });
 }
 // Ranch House Burgers: a sizzling flat-top grill, and a second cook.
 {
@@ -294,7 +263,7 @@ restaurantIcon(60, 38, 0,            'fish');
   grill.position.set(gx, 0, gz);
   scene.add(grill);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI, "Flipping fresh, hang tight! (E)", 0x8a4a2a, { hairColor: 0x3a2a1a, radius: 2 });
+  buildNPC(nx, nz, Math.PI, "Flipping fresh, hang tight! (E)", 0x8a4a2a, { hairColor: 0x3a2a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xc68a5c } });
 }
 // The Catch: a fryer basket heaped with golden chips, and a second cook.
 {
@@ -316,7 +285,7 @@ restaurantIcon(60, 38, 0,            'fish');
   fryer.position.set(fx, 0, fz);
   scene.add(fryer);
   const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI, "Battered to order! (E)", 0x3c6ea0, { hairColor: 0xd9d9d9, radius: 2 });
+  buildNPC(nx, nz, Math.PI, "Battered to order! (E)", 0x3c6ea0, { hairColor: 0xd9d9d9, radius: 2, look: { wear: 'apron', hat: 'chef', tache: true } });
 }
 
 // ---------- Quest system ----------
@@ -343,7 +312,7 @@ function setMarker(n, ch, color) {
   if (n.marker) { n.group.remove(n.marker); n.marker = null; }
   if (ch) {
     n.marker = makeMarker(ch, color);
-    n.marker.position.y = n.markerY || 2.95; // markerY: keep indoor markers under the ceiling
+    n.marker.position.y = n.markerY || 2.95 + n.lift; // markerY: keep indoor markers under the ceiling
     n.group.add(n.marker);
   }
 }
@@ -355,17 +324,17 @@ function setBubble(n, text) {
   n.bubble.material.dispose();
   n.bubble = makeBubble(text);
   n.bubble.material.opacity = oldOpacity;
-  n.bubble.position.y = 2.35;
+  n.bubble.position.y = 2.35 + n.lift;
   n.group.add(n.bubble);
 }
 
 // Old Maren — stands where the north lane meets the plaza
 const maren = buildNPC(3, 8, Math.PI * 0.9, "Could you help me? (E)", 0xc8a028,
-                       { hairColor: 0xd9d9d9, radius: 0 });
+                       { hairColor: 0xd9d9d9, radius: 0, look: { wear: 'dress', style: 'bun' } });
 
 // Mum — in the kitchen of the player's teal house; the main story starts with her
 const mum = buildNPC(-47.2, -32.2, 0, "Welcome home, love! (E)", 0xb03060,
-                     { hairColor: 0x6a4a2a, radius: 0 });
+                     { hairColor: 0x6a4a2a, radius: 0, look: { wear: 'dress', style: 'braid' } });
 mum.markerY = 2.4; // ceiling slab starts at 2.87; marker half-height 0.3 + bob 0.1 must fit under it
 
 // npcs built in order: 0 red house1, 1 baker, 2 cat lady, 3 welcomer, 4 well woman,
@@ -989,15 +958,28 @@ function makeFlowerMesh() {
   addBloom(g, petalMats[flowersMade++ % petalMats.length], petalYolk, 0, 0.33, 0, 1.2);
   return g;
 }
-// Paper-wrapped bouquet in its own colours
+// Paper-wrapped bouquet in its own colours: a dome of blooms in an open paper
+// cone, tied at the waist with the cut stems splaying out below
 function makeBouquetMesh(paper, ribbon, petals, centre) {
   const g = new THREE.Group();
-  addPart(g, new THREE.ConeGeometry(0.075, 0.18, 9), lambert(paper), 0, 0, 0, Math.PI, 0, 0);
-  addPart(g, new THREE.TorusGeometry(0.036, 0.009, 5, 12), lambert(ribbon), 0, -0.01, 0, Math.PI / 2, 0, 0);
-  const mats = petals.map(lambert), eye = lambert(centre);
-  for (const [i, [x, z, y]] of [[0, 0, 0.17], [-0.075, 0.02, 0.13], [0.075, 0.01, 0.14], [0.03, 0.07, 0.115], [-0.035, -0.06, 0.15]].entries()) {
-    addPart(g, new THREE.CylinderGeometry(0.006, 0.008, 0.12, 5), mat.leaf2, x * 0.7, y - 0.06, z * 0.7);
-    addBloom(g, mats[i % mats.length], eye, x, y, z, 0.85, 0.7);
+  const wrap = new THREE.MeshLambertMaterial({ color: paper, side: THREE.DoubleSide });
+  addPart(g, new THREE.CylinderGeometry(0.092, 0.026, 0.17, 14, 1, true), wrap, 0, 0.045, 0);
+  addPart(g, new THREE.CylinderGeometry(0.026, 0.04, 0.045, 14, 1, true), wrap, 0, -0.0625, 0);
+  addPart(g, new THREE.CylinderGeometry(0.03, 0.03, 0.018, 12), lambert(ribbon), 0, -0.04, 0);
+  for (let i = 0; i < 5; i++) {
+    const a = i / 5 * Math.PI * 2 + 0.3;
+    addPart(g, new THREE.CylinderGeometry(0.005, 0.005, 0.1, 5), mat.leaf2, Math.cos(a) * 0.017, -0.09, Math.sin(a) * 0.017,
+      -Math.sin(a) * 0.2, 0, Math.cos(a) * 0.2);
+  }
+  // greenery filling the mouth of the paper, behind the blooms
+  addPart(g, new THREE.SphereGeometry(0.084, 12, 7), mat.leaf2, 0, 0.12, 0).scale.y = 0.5;
+  const mats = petals.map(lambert), eye = lambert(centre), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < 7; i++) {
+    // one on top, six round it, each facing outwards from the dome
+    const a = i / 6 * Math.PI * 2 + 0.52, r = i ? 0.078 : 0;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    addBloom(g, mats[i < 5 ? i : i - 4], eye, x, i ? 0.142 : 0.178, z, i ? 0.52 : 0.58);
+    g.children[g.children.length - 1].quaternion.setFromUnitVectors(up, new THREE.Vector3(x * 9, 1, z * 9 + 0.25).normalize());
   }
   return g;
 }
@@ -2438,10 +2420,11 @@ function updateNPCs(dt, t) {
     // Bubble fade + float
     const target = playerNear ? 1 : 0;
     n.bubble.material.opacity += (target - n.bubble.material.opacity) * Math.min(1, dt * 8);
-    n.bubble.position.y = 2.35 + Math.sin(t * 2 + n.bobPhase) * 0.05;
+    n.bubble.position.y = 2.35 + n.lift + Math.sin(t * 2 + n.bobPhase) * 0.05;
+    if (playerNear) fitBubble(n.bubble, dist);
     if (n.marker) {
       n.marker.visible = !mg; // quest/turn-in markers hidden during minigames too
-      n.marker.position.y = (n.markerY || 2.95) + Math.sin(t * 3 + n.bobPhase) * 0.1;
+      n.marker.position.y = (n.markerY || 2.95 + n.lift) + Math.sin(t * 3 + n.bobPhase) * 0.1;
     }
 
     let walking = false;
@@ -2505,11 +2488,11 @@ function updateNPCs(dt, t) {
     n.walkAmt += ((walking ? 1 : 0) - n.walkAmt) * Math.min(1, dt * 8);
     if (n.walkAmt > 0.01) {
       n.walkPhase += dt * 9;
-      const s = Math.sin(n.walkPhase) * 0.55 * n.walkAmt;
+      const s = Math.sin(n.walkPhase) * 0.55 * n.stride * n.walkAmt;
       n.legs[0].rotation.x = s;
       n.legs[1].rotation.x = -s;
       n.arms[0].rotation.x = -s * 0.7;
-      n.arms[1].rotation.x = s * 0.7;
+      n.arms[1].rotation.x = n.carries ? 0 : s * 0.7;    // a full hand keeps still
     } else {
       n.legs[0].rotation.x = n.legs[1].rotation.x = 0;
       n.arms[0].rotation.x = n.arms[1].rotation.x = 0;

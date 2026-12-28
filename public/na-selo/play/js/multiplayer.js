@@ -338,8 +338,7 @@ function makeNameSprite(name) {
 }
 
 // ---- hairstyles (cut at the salon on the market square) ----
-// Each builder returns meshes in avatar space: the head is a 0.24 sphere at y 1.62,
-// and the face looks down +z.
+// The hair itself is modelled in bodyHair, in people.js.
 const HAIR_STYLES = [
   { id: 'short',    name: 'Short crop' },
   { id: 'bob',      name: 'Bob' },
@@ -349,127 +348,26 @@ const HAIR_STYLES = [
   { id: 'pigtails', name: 'Pigtails' },
   { id: 'afro',     name: 'Afro' },
   { id: 'mohawk',   name: 'Mohawk' },
+  { id: 'curly',    name: 'Curls' },
+  { id: 'waves',    name: 'Long waves' },
+  { id: 'braid',    name: 'Side braid' },
+  { id: 'twinbraids', name: 'Twin braids' },
+  { id: 'spacebuns', name: 'Space buns' },
+  { id: 'locs',     name: 'Locs' },
+  { id: 'bowl',     name: 'Bowl cut' },
+  { id: 'quiff',    name: 'Quiff' },
+  { id: 'spiky',    name: 'Spikes' },
+  { id: 'mullet',   name: 'Mullet' },
+  { id: 'buzz',     name: 'Buzz cut' },
   { id: 'bald',     name: 'Clean shave' },
 ];
-function makeHair(style, hairM) {
-  const out = [];
-  const add = (geo, x, y, z, rx = 0) => {
-    const m = new THREE.Mesh(geo, hairM);
-    m.position.set(x, y, z);
-    m.rotation.x = rx;
-    out.push(m);
-    return m;
-  };
-  // The eyes sit at y 1.60 and stick out to z 0.26, so any hair wider than the
-  // skull has to stay BEHIND them or it swallows the face. Everything here is
-  // built from two kinds of solid piece: a cap that hugs the crown (it ends
-  // above the brow), and volumes placed at the sides and back of the head.
-  // Nothing crosses the face, and nothing is a thin open shell — those read as
-  // floating arcs up close.
-  const crown = (r, sweep, cy = 1.64) =>
-    add(new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI * sweep), 0, cy, 0);
-  // a rounded lump of hair: a sphere squashed to shape, so nothing reads as a
-  // hard-edged box stuck to the head
-  const blob = (r, sx, sy, sz, x, y, z) => {
-    const m = add(new THREE.SphereGeometry(r, 12, 8), x, y, z);
-    m.scale.set(sx, sy, sz);
-    return m;
-  };
-  // matching lumps down both sides of the head, tucked back past the cheekbone
-  const sides = (r, sx, sy, sz, x, y, z) => { blob(r, sx, sy, sz, -x, y, z); blob(r, sx, sy, sz, x, y, z); };
-  switch (style) {
-    case 'bald':
-      break;
-    case 'bob':
-      crown(0.265, 0.42, 1.63);
-      sides(0.13, 0.72, 1.55, 1.1, 0.2, 1.52, -0.05);                 // down to the jaw
-      blob(0.16, 1.45, 1.15, 0.8, 0, 1.52, -0.16);                    // and round the back
-      break;
-    case 'long':
-      crown(0.258, 0.42);
-      sides(0.13, 0.72, 2.1, 1.1, 0.2, 1.44, -0.04);
-      blob(0.17, 1.35, 2.0, 0.75, 0, 1.4, -0.17);                     // falls down the back
-      break;
-    case 'ponytail':
-      crown(0.255, 0.44);
-      blob(0.15, 1.15, 0.95, 0.65, 0, 1.58, -0.16);                   // swept back to the nape
-      add(new THREE.SphereGeometry(0.085, 8, 6), 0, 1.56, -0.24);     // the tie
-      add(new THREE.CylinderGeometry(0.055, 0.03, 0.44, 8), 0, 1.34, -0.3, 0.33);
-      break;
-    case 'bun':
-      crown(0.255, 0.4);
-      add(new THREE.SphereGeometry(0.11, 10, 8), 0, 1.88, -0.04);
-      break;
-    case 'pigtails':
-      crown(0.255, 0.44);
-      blob(0.15, 1.15, 0.8, 0.65, 0, 1.62, -0.15);                    // gathered at the back
-      for (const sx of [-1, 1]) {          // bobble sits against the head, tail hangs from it
-        blob(0.1, 0.65, 0.9, 1.0, sx * 0.21, 1.66, -0.05);
-        add(new THREE.SphereGeometry(0.085, 8, 6), sx * 0.25, 1.58, -0.06);
-        add(new THREE.CylinderGeometry(0.055, 0.03, 0.3, 8), sx * 0.27, 1.42, -0.08);
-      }
-      break;
-    case 'afro': {                          // a cluster of puffs — big, round, and solid
-      const puffs = [[0, 1.87, -0.04, 0.2], [0, 1.7, -0.22, 0.19],
-                     [-0.22, 1.75, -0.05, 0.18], [0.22, 1.75, -0.05, 0.18],
-                     [-0.19, 1.58, -0.14, 0.16], [0.19, 1.58, -0.14, 0.16],
-                     [-0.13, 1.82, 0.11, 0.15], [0.13, 1.82, 0.11, 0.15]];
-      for (const [px, py, pz, pr] of puffs)
-        add(new THREE.SphereGeometry(pr, 10, 8), px, py, pz);
-      break;
-    }
-    case 'mohawk':
-      crown(0.25, 0.3);
-      for (let i = 0; i < 7; i++) { // crest running front to back, tallest in the middle
-        const h = 0.3 - Math.abs(i - 3) * 0.05;
-        add(new THREE.BoxGeometry(0.1, h, 0.08), 0, 1.83 + h / 2, 0.21 - i * 0.07);
-      }
-      break;
-    default: // 'short'
-      crown(0.255, 0.34);
-  }
-  return out;
-}
-
 function makeAvatar(ap) {
-  const g = new THREE.Group();
-  const shirtM = new THREE.MeshLambertMaterial({ color: ap.shirt });
-  const skinM = new THREE.MeshLambertMaterial({ color: ap.skin });
-  const pantsM = new THREE.MeshLambertMaterial({ color: ap.pants });
-  const hairM = new THREE.MeshLambertMaterial({ color: ap.hair });
-  const legs = [], arms = [];
-  for (const sx of [-0.13, 0.13]) {
-    const hip = new THREE.Group();
-    hip.position.set(sx, 0.72, 0);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.72, 0.22), pantsM);
-    leg.position.y = -0.36; leg.castShadow = true;
-    hip.add(leg); g.add(hip); legs.push(hip);
-  }
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.65, 0.32), shirtM);
-  torso.position.y = 1.05; torso.castShadow = true; g.add(torso);
-  for (const sx of [-0.36, 0.36]) {
-    const sh = new THREE.Group();
-    sh.position.set(sx, 1.3, 0);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.6, 0.18), shirtM);
-    arm.position.y = -0.28; arm.castShadow = true; sh.add(arm);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.16), skinM);
-    hand.position.y = -0.6; sh.add(hand);
-    g.add(sh); arms.push(sh);
-  }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), skinM);
-  head.position.y = 1.62; head.castShadow = true; g.add(head);
-  for (const piece of makeHair(ap.style, hairM)) g.add(piece);
-  for (const ex of [-0.085, 0.085]) {
-    const white = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), mat.white);
-    white.position.set(ex, 1.6, 0.2); g.add(white);
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 5),
-                                new THREE.MeshLambertMaterial({ color: ap.eye }));
-    iris.position.set(ex, 1.6, 0.235); g.add(iris);
-  }
+  const p = makePerson({ skin: ap.skin, shirt: ap.shirt, pants: ap.pants, hair: ap.hair, eye: ap.eye, style: ap.style });
   const nameSpr = makeNameSprite(ap.name || 'Player');
-  nameSpr.position.y = 2.12;
-  g.add(nameSpr);
-  return { group: g, legs, arms };
+  nameSpr.position.y = p.top + 0.2;
+  p.group.add(nameSpr);
+  p.tag = nameSpr;
+  return p;
 }
 
 // ---- held items: whatever is in my hands, mirrored into everyone else's hands ----
@@ -512,7 +410,14 @@ function fillHand(rp, arm, keys, water) {
     return item;
   });
   if (items.length > 1) pileUp(items);
-  for (const item of items) { arm.add(item); rp.held.push(item); } // parented to the arm, so it swings along with the walk cycle
+  // parented to the arm, so it swings along with the walk cycle, but turned
+  // back at the fist: the arm leans outwards and what it carries hangs level
+  const grip = new THREE.Group();
+  grip.position.y = -0.57;
+  grip.rotation.z = -arm.parent.rotation.z;
+  for (const item of items) { item.position.y += 0.57; grip.add(item); }
+  arm.add(grip);
+  rp.held.push(grip);
 }
 // Stacked from the palm up, in front of the arm, and never above the shoulder
 const PILE = { base: -0.7, tall: 0.75, wide: 0.3, z: 0.27 };
@@ -553,7 +458,7 @@ function addRemote(id, ap, pose) {
   return rp;
 }
 function dropRig(rp) {
-  if (rp.rig) { scene.remove(rp.rig.mesh); rp.rig = null; }
+  if (rp.rig) { scene.remove(rp.rig.mesh); dropPerson(rp.rig.rider); rp.rig = null; }
 }
 function dropRaceCar(rp) {
   if (rp.raceCar) { scene.remove(rp.raceCar.mesh); rp.raceCar = null; }
@@ -562,6 +467,7 @@ function removeRemote(id) {
   const rp = remotePlayers.get(id);
   if (!rp) return;
   scene.remove(rp.av.group);
+  dropPerson(rp.av);
   if (rp.ballMesh) scene.remove(rp.ballMesh);
   dropRaceCar(rp);
   dropRig(rp);
@@ -576,6 +482,7 @@ function setRemoteAp(id, ap) {
   rp.ap = ap; rp.name = ap.name;
   if (!same) {                         // a new ball alone needs no new body
     scene.remove(rp.av.group);
+    dropPerson(rp.av);
     rp.av = makeAvatar(ap);
     rp.held = []; rp.heldTag = ''; // new arms — the next pose re-attaches the item
     scene.add(rp.av.group);
@@ -2301,11 +2208,14 @@ function mpUpdate(dt) {
       if (rowing) { yaw += db; sitInBoat(); }             // a passenger turns with the boat
     }
     rp.av.group.visible = !drv && !racingBoat;
+    rp.av.tag.position.y = rp.av.top + (bus ? 0.4 : 0.2);    // clear of the bus roof
     if (bus) {
       // seat the avatar inside the bus, facing the way it drives
-      rp.av.group.position.set(bus.mesh.position.x, bus.mesh.position.y + 0.75, bus.mesh.position.z);
+      // the bus is solid, so keep everything up to the hair under its roof
+      rp.av.group.position.set(bus.mesh.position.x, bus.mesh.position.y + 2.02 - rp.av.top, bus.mesh.position.z);
       rp.av.group.rotation.y = bus.yaw + Math.PI / 2;
-      for (const part of [...rp.av.legs, ...rp.av.arms]) part.rotation.x = 0;
+      for (const part of rp.av.legs) part.rotation.x = -1.45;
+      for (const part of rp.av.arms) part.rotation.x = 0;
     } else if (t.m === 5) {
       // in the water: the shared swimming pose, so they are not standing on it
       rp.av.group.position.set(rp.cur.x, 0, rp.cur.z);
@@ -2326,7 +2236,7 @@ function mpUpdate(dt) {
       for (const part of rp.av.legs) part.rotation.x = -1.2;
     } else if (mount && mount !== horse) {
       // in the saddle, facing the way the horse runs
-      rp.av.group.position.set(mount.x - Math.sin(mount.yaw) * 0.1, mount.y + 0.95, mount.z - Math.cos(mount.yaw) * 0.1);
+      rp.av.group.position.set(mount.x - Math.sin(mount.yaw) * 0.1, mount.y + SADDLE_Y, mount.z - Math.cos(mount.yaw) * 0.1);
       rp.av.group.rotation.y = mount.yaw;
       for (const part of rp.av.legs) part.rotation.x = -0.5;
       for (const part of rp.av.arms) part.rotation.x = -0.9;
@@ -2334,9 +2244,10 @@ function mpUpdate(dt) {
       rp.av.group.position.set(rp.cur.x, rp.cur.y - PLAYER.height, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI; // view yaw → model facing
     }
-    const splay = mount && mount !== horse ? 0.35 : 0;      // knees either side of the horse
-    rp.av.legs[0].rotation.z = splay;
-    rp.av.legs[1].rotation.z = -splay;
+    const splay = mount && mount !== horse ? ASTRIDE : 0;   // knees either side of the horse
+    rp.av.legs[0].rotation.z = -splay;
+    rp.av.legs[1].rotation.z = splay;
+    clearHead(rp.av);
     // move the shared car they're driving (never my own)
     const racer = drv && t.rc;
     let car = racer ? worldCars.find(c => c.temp && c.driver === rp.id) : drv ? worldCars[t.ci] : null;
@@ -2469,7 +2380,7 @@ function draftAp() {
 let pvDraft = draftAp;
 function refreshPreview() {
   if (!pvScene) return;
-  if (pvAvatar) pvScene.remove(pvAvatar.group);
+  if (pvAvatar) { pvScene.remove(pvAvatar.group); dropPerson(pvAvatar); }
   pvAvatar = makeAvatar(pvDraft());
   pvAvatar.group.rotation.y = pvSpin;
   pvScene.add(pvAvatar.group);
@@ -2538,6 +2449,7 @@ let salonStyle = 'short';
 function salonDraft() { return { ...myAp, style: salonStyle, hair: document.getElementById('sHair').value }; }
 function renderSalonStyles() {
   const box = document.getElementById('salonStyles');
+  const at = box.scrollTop;               // on a phone the list scrolls: stay where it was
   box.innerHTML = '';
   for (const s of HAIR_STYLES) {
     const b = document.createElement('button');
@@ -2546,6 +2458,7 @@ function renderSalonStyles() {
     b.addEventListener('click', () => { salonStyle = s.id; renderSalonStyles(); refreshPreview(); });
     box.appendChild(b);
   }
+  box.scrollTop = at;
 }
 function openSalon() {
   uiOpen = true;
@@ -2751,7 +2664,7 @@ function mirrorUpdate(dt) {
 
   const sig = JSON.stringify([myAp.skin, myAp.hair, myAp.eye, myAp.shirt, myAp.pants, myAp.style, myAp.name]);
   if (sig !== mirrorSig) {
-    if (mirrorMe) scene.remove(mirrorMe.group);
+    if (mirrorMe) { scene.remove(mirrorMe.group); dropPerson(mirrorMe); }
     mirrorMe = makeAvatar(myAp);
     mirrorMe.group.traverse(o => o.layers.set(MIRROR.meLayer));
     scene.add(mirrorMe.group);

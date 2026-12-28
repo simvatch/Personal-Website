@@ -175,27 +175,21 @@ const BOOTH = { x: 98, z: 10 };
 }
 const steward = buildNPC(BOOTH.x - 1.9, BOOTH.z, -Math.PI / 2,
                          'Entering a competition? (E)', 0xff5a1e, { radius: 0,
-                         hairColor: 0x2a2a2a });
+                         hairColor: 0x2a2a2a,
+                         look: { wear: 'shirt', hat: 'cap', hatColor: 0xf0c030, tache: true } });
 {
   // a bright official: peaked cap, whistle and a rosette, so he is obviously
   // the person to talk to
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12),
-                             new THREE.MeshLambertMaterial({ color: 0xf0c030 }));
-  cap.position.y = 1.86;
-  steward.group.add(cap);
-  const peak = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.3),
-                              new THREE.MeshLambertMaterial({ color: 0xf0c030 }));
-  peak.position.set(0, 1.8, 0.26);
-  steward.group.add(peak);
-  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.5),
-                              new THREE.MeshLambertMaterial({ color: 0xf2f2f0 }));
-  sash.position.y = 1.15;
+  const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.262, 0.12, 20, 1, true),
+                              new THREE.MeshLambertMaterial({ color: 0xf2f2f0, side: THREE.DoubleSide }));
+  sash.position.y = 1.05;
   sash.rotation.z = 0.5;
+  sash.scale.z = 0.88;
   steward.group.add(sash);
   const rosette = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 10),
                                  new THREE.MeshLambertMaterial({ color: 0x3ca8d9 }));
   rosette.rotation.x = Math.PI / 2;
-  rosette.position.set(0.17, 1.28, 0.26);
+  rosette.position.set(0.1, 1.1, 0.24);
   steward.group.add(rosette);
   setMarker(steward, '★', '#ffd435');
 }
@@ -300,12 +294,12 @@ function makeAIRacer(i, ev, team, diff) {
     c.mesh = makeHorseMesh(HORSE_COLOURS[(i + 1) % HORSE_COLOURS.length][1]);
     c.yawOff = -Math.PI / 2;                       // the horse model's nose is +x
     c.rider = makeAvatar(ap);
-    c.rider.group.position.set(-0.1, 0.95, 0);     // in the saddle
+    c.rider.group.position.set(-0.1, SADDLE_Y, 0);   // in the saddle
     c.rider.group.rotation.y = Math.PI / 2;        // facing the way the horse runs
     c.rider.legs[0].rotation.x = -0.5;             // astride, knees forward
     c.rider.legs[1].rotation.x = -0.5;
-    c.rider.legs[0].rotation.z = 0.35;
-    c.rider.legs[1].rotation.z = -0.35;
+    c.rider.legs[0].rotation.z = -ASTRIDE;
+    c.rider.legs[1].rotation.z = ASTRIDE;
     c.rider.arms[0].rotation.x = -0.9;             // hands down on the reins
     c.rider.arms[1].rotation.x = -0.9;
     c.mesh.add(c.rider.group);
@@ -329,6 +323,7 @@ function clearField() {
     c.jump = null;
     if (c.av) scene.remove(c.av.group);
     if (c.mesh) scene.remove(c.mesh);
+    if (c.isAI) dropPerson(c.av || c.rider);
     if (c.mesh && c.rp && c.rp.av) c.rp.av.group.visible = true;   // give their body back
   }
   COMP.on.field.length = 0;
@@ -1027,6 +1022,7 @@ function updateScoreEvent(dt) {
       } else {
         const sw = Math.sin((1 - f.arm / 0.45) * Math.PI);
         f.av.arms[0].rotation.x = -0.2 - sw * 2.6;
+        clearHead(f.av);
       }
     }
     if (f.jump) updateAIJump(f, dt);
@@ -1628,6 +1624,7 @@ function aiJump(f, metres) {
 function standPose(av) {
   av.legs[0].rotation.x = 0; av.legs[1].rotation.x = 0;
   av.arms[0].rotation.x = 0; av.arms[1].rotation.x = 0;
+  clearHead(av);
 }
 function updateAIJump(f, dt) {
   const j = f.jump;
@@ -1650,6 +1647,7 @@ function updateAIJump(f, dt) {
   f.av.legs[1].rotation.x = -0.9 * tuck;
   f.av.arms[0].rotation.x = -1.8 * tuck;
   f.av.arms[1].rotation.x = -1.8 * tuck;
+  clearHead(f.av);
 }
 
 // ---- footprints in the pit ----

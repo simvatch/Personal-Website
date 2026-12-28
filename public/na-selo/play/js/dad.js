@@ -170,7 +170,7 @@ const DAD_PLAZA = [-10.4, 4.8];
 const DAD_HOME = [BUNGALOW.x, BUNGALOW.z + 6.6];
 const dad = buildNPC(DAD_PLAZA[0], DAD_PLAZA[1], -Math.PI / 2,
                      'I know that face... (E)', 0xb03028,
-                     { hairColor: 0x9a9a94, radius: 0 });
+                     { hairColor: 0x9a9a94, radius: 0, look: { wear: 'shirt', beard: true, pants: 0x4e4436 } });
 dad.group.visible = false;      // nobody in the village has seen him in years
 
 // Called by festivalNight when Mum's story closes — and again every time a

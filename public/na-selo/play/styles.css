@@ -114,7 +114,8 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
   #salon .hint, #wardrobe .hint, #carbox .hint { font-size: 0.75rem; opacity: 0.65; margin: 8px 0 0; }
 
 /* hair salon: pick a cut, see it on the mirror preview */
-#salonStyles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
+#salonStyles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px;
+  max-height: max(120px, calc(100vh - 240px)); overflow-y: auto; }   /* in a short window the cuts scroll, so Done stays in view */
 #salonStyles button {
   background: rgba(255,255,255,0.08); border: 1px solid #8a6a3c; color: #f0e2c0;
   padding: 7px 4px; border-radius: 6px; font-family: inherit; font-size: 0.85rem; cursor: pointer;
@@ -505,7 +506,8 @@ body.touch #fixList button, body.touch #salonStyles button { padding: 11px 4px; 
 }
 @media (max-width: 620px) and (orientation: portrait) {
   #wardrobe, #carbox, #salon { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }
-  #wardrobePreview, #carboxPreview { left: 50%; top: 10px; transform: translateX(-50%); }
+  #salonStyles { max-height: max(120px, calc(100vh - 510px)); overflow-y: auto; }   /* the cuts scroll, so the preview above stays clear */
+  #wardrobePreview, #carboxPreview { left: calc(50% - 61px); top: 10px; transform: translateX(-50%); }   /* left of the map */
   #sbCols { gap: 8px; }
   #sbSide, #sbCanvas { width: 120px; }
   body.touch #prompt { bottom: 228px; max-width: 70vw; }
