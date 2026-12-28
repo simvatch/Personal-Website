@@ -53,6 +53,7 @@ const mat = {
   water:  new THREE.MeshLambertMaterial({ color: 0x3a6ea8 }),
   lamp:   new THREE.MeshBasicMaterial({ color: 0xffe9a0 }),
   metal:  new THREE.MeshLambertMaterial({ color: 0x3a3a3a }),
+  steel:  new THREE.MeshLambertMaterial({ color: 0x98a2ac }),
   glass:  new THREE.MeshLambertMaterial({ color: 0x8fc4e0 }),
   white:  new THREE.MeshLambertMaterial({ color: 0xf2f2f0 }),
   cushion:new THREE.MeshLambertMaterial({ color: 0x7a4a55 }),
@@ -146,7 +147,44 @@ groundShape.holes.push(wellHole);
   h.lineTo(POOL_HOLE.x1, -POOL_HOLE.z0);
   groundShape.holes.push(h);
 }
-const ground = new THREE.Mesh(new THREE.ShapeGeometry(groundShape, 24), mat.grass);
+// Seamless mottled lawn: two sizes mixed up close, fading to one even green far away
+const lawnMat = (() => {
+  const S = 512, cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  c.fillStyle = '#6a9c48'; c.fillRect(0, 0, S, S);
+  const spot = (x, y, r, col) => {
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      if (x + ox + r < 0 || x + ox - r > S || y + oy + r < 0 || y + oy - r > S) continue;
+      const f = c.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      f.addColorStop(0, col + '0.3)'); f.addColorStop(1, col + '0)');
+      c.fillStyle = f;
+      c.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  };
+  for (let i = 0; i < 70; i++) spot(rnd() * S, rnd() * S, 32 + rnd() * 68, i % 2 ? 'rgba(70,122,44,' : 'rgba(146,178,86,');
+  for (let i = 0; i < 9000; i++) {
+    c.fillStyle = i % 2 ? 'rgba(62,104,38,0.3)' : 'rgba(158,192,98,0.28)';
+    c.fillRect(rnd() * S, rnd() * S, 1.3, 2 + rnd() * 5);
+  }
+  const map = new THREE.CanvasTexture(cv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(1 / 9, 1 / 9);
+  map.anisotropy = 4;
+  const m = new THREE.MeshLambertMaterial({ map });
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.rgb *= 0.35 + 0.65 * texture2D(map, vMapUv * 0.137 + 0.31).g / 0.33;
+      vec3 even = texture2D(map, vMapUv, 16.0).rgb;
+      even *= 0.35 + 0.65 * even.g / 0.33;
+      diffuseColor.rgb = mix(diffuseColor.rgb, even, 0.92 * smoothstep(20.0, 95.0, length(vViewPosition)));`);
+  };
+  return m;
+})();
+const ground = new THREE.Mesh(new THREE.ShapeGeometry(groundShape, 24), lawnMat);
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);

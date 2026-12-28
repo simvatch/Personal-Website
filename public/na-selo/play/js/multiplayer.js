@@ -43,8 +43,8 @@ if (!myAp.uid) {
   saveAp();
 }
 
-// ---- team-quest history, one tally per person you have played with ----
-// pairs[their uid] = how many team quests the two of you have finished together.
+// ---- team-quest history: how many each person has finished ----
+// Older saves hold one tally per person played with; the furthest of them counts.
 const TEAM_KEY = 'villagewalk_team';
 let myPairs = {};
 try { myPairs = JSON.parse(localStorage.getItem(TEAM_KEY) || '{}') || {}; } catch (e) {}
@@ -57,34 +57,24 @@ function lobbyRecords() {
           ...[...remotePlayers.values()].map(rp => ({ uid: uidOf(rp), pairs: rp.pairs || {} }))]
          .filter(r => r.uid);
 }
-// The team starts wherever the least-experienced pairing in the room has got to:
-// two veterans carry on, but the moment a newcomer joins, the whole lobby drops
-// back to the quest they have all done together (none, for a stranger).
+function teamDone(pairs) { return Math.max(0, ...Object.values(pairs)); }
+// The team starts wherever the person furthest back has got to
 function groupStartIdx() {
   const recs = lobbyRecords();
   if (recs.length < 2) return mpQ.idx;
-  let min = Infinity;
-  for (let i = 0; i < recs.length; i++)
-    for (let j = i + 1; j < recs.length; j++)
-      min = Math.min(min, Math.min(recs[i].pairs[recs[j].uid] || 0, recs[j].pairs[recs[i].uid] || 0));
-  return Math.max(0, Math.min(min, mpQuests.length));
+  return Math.min(mpQuests.length, ...recs.map(r => teamDone(r.pairs)));
 }
-// finishing quest number n credits it against everyone who was in the lobby for it
+// Quest number n counts for everyone it was next for: someone who dropped in
+// halfway through a later one still has the ones in between to play
 function recordTeamProgress(n) {
-  let changed = false;
-  const room = lobbyRecords().map(r => r.uid);
+  if (teamDone(myPairs) === n - 1) {
+    myPairs[myAp.uid] = n;
+    localStorage.setItem(TEAM_KEY, JSON.stringify(myPairs));
+  }
   for (const rp of remotePlayers.values()) {
     const u = uidOf(rp);
-    if (!u) continue;
-    if ((myPairs[u] || 0) < n) { myPairs[u] = n; changed = true; }
-    // every peer in the room applies this same completion, so their tallies with
-    // us and with each other also become n — update our cached copies now rather
-    // than waiting on their next 'hi' handshake, or the group start index never
-    // advances.
-    if (!rp.pairs) rp.pairs = {};
-    for (const o of room) if (o !== u && (rp.pairs[o] || 0) < n) rp.pairs[o] = n;
+    if (u && teamDone(rp.pairs || {}) === n - 1) rp.pairs = { ...rp.pairs, [u]: n };
   }
-  if (changed) localStorage.setItem(TEAM_KEY, JSON.stringify(myPairs));
 }
 
 // ---- shared cars: claiming, releasing, painting (host is the referee) ----
@@ -931,7 +921,7 @@ const mpQuests = [
   { t: 'collect', item: 'streamer', pts: [[-6, 14], [7, 15], [14, -6], [-14, 6], [0, -14], [-15, -13]], title: 'Scattered Streamers', desc: 'The wind blew festival streamers across the plaza. Collect all six as a team.' },
   { t: 'relay', a: [64, 4], b: [1.5, -56.5], la: 'bakery door', lb: 'big-house porch', title: 'Hot Handoff', desc: 'One player picks up bread at the bakery; a DIFFERENT player must receive it at the big house porch.' },
   { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Stage Huddle', desc: 'The whole team gathers at the plaza stage.' },
-  { t: 'collect', item: 'mushroom', pts: [[-21, -5], [22, -6], [-7, -23], [7, 21], [24, 8], [-23, 7], [8, -22], [-8, 23]], title: 'Mushroom Muster', desc: 'Eight mushrooms for the festival soup, spread all around the plaza ring.' },
+  { t: 'collect', item: 'mushroom', pts: [[-21, -5], [22, -6], [-7, -23], [7, 21], [25, 8], [-23, 7], [9, -22], [-8, 23]], title: 'Mushroom Muster', desc: 'Eight mushrooms for the festival soup, spread all around the plaza ring.' },
   { t: 'sync2', a: [52, 0], b: [0, 0], la: 'market square', lb: 'plaza well', win: 30, title: 'Market & Square', desc: 'Split up! One player signals from the market while another answers from the well — within 30 seconds.' },
   { t: 'relay', a: [49, -37], b: [49, -47], la: 'maze gate', lb: 'maze heart', title: 'Maze Relay', desc: 'One player marks the maze entrance, then a DIFFERENT player must reach the maze heart.' },
   { t: 'gather', x: 96, z: 15, r: 4, title: 'Summit Meeting', desc: "Every player climbs the eastern hill to the founder's cairn." },
@@ -946,7 +936,7 @@ const mpQuests = [
   { t: 'sync2', a: [69.6, 6.5], b: [-67.6, 6], la: 'east ring shelter', lb: 'west ring shelter', win: 75, title: 'Crosstown Signals', desc: 'Signal from the east AND west ring-road shelters within 75 seconds — take the car or the bus!' },
   { t: 'relay', a: [44.5, 6.5], b: [52, -3], la: 'the forge', lb: "the founder's statue", title: 'Iron Errand', desc: "Collect a bracket from the forge; a DIFFERENT player fits it at the founder's plinth." },
   { t: 'gather', x: 49, z: -47, r: 2.5, title: 'Heart of Hedges', desc: 'The ENTIRE team meets in the heart of the hedge maze.' },
-  { t: 'collect', item: 'lost lantern', pts: [[-46, -14], [20, -46], [-24, 44], [64, 22], [-60, 14], [36, -18], [-6, 66], [70, 14], [-27, -45], [12, 50]], title: 'Lost Lanterns', desc: 'Ten festival lanterns blew away across the whole village. Split up and find them all.' },
+  { t: 'collect', item: 'lost lantern', pts: [[-45.8, -13.8], [20, -46], [-22.9, 44], [64, 22], [-60.1, 13.6], [37.1, -18], [-4.9, 66], [71.2, 14], [-25.8, -45], [12.3, 50]], title: 'Lost Lanterns', desc: 'Ten festival lanterns blew away across the whole village. Split up and find them all.' },
   { t: 'sync2', a: [0, 74], b: [0, -74], la: 'north ring road', lb: 'south ring road', win: 60, title: 'Poles Apart', desc: 'One player on the northern ring road, one on the southern — signal within 60 seconds.' },
   { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Curtain Call', desc: 'The whole troupe takes a bow together at the plaza stage!' },
 
@@ -969,7 +959,7 @@ const mpQuests = [
   { t: 'relay', a: [102, 74], b: [-58, 22], la: 'the golf links', lb: 'the west lane', title: 'Links to the West', desc: 'One player takes a golf ball at the links; a DIFFERENT player must carry it clear across to the west lane.' },
   { t: 'gather', x: -13.5, z: 0, r: 3, title: 'One Last Muster', desc: 'One final gathering at the plaza stage before the closing signal.' },
   { t: 'sync2', a: [0, 74], b: [112, -104], la: 'the north ring road', lb: 'the old racecourse', win: 45, title: 'Ring to Racecourse', desc: 'Signal from the northern ring road AND the racecourse within 45 seconds — the longest stretch of all.' },
-  { t: 'collect', item: 'festival banner', pts: [[-60, -60], [60, -60], [-60, 60], [60, 60], [0, 3.2], [100, 0], [-100, 0], [150, 0], [180, 20], [180, -20], [140, 54], [140, -54], [207, -75], [102, 74], [-58, 22], [-46, -7.6], [10.5, 46], [112, -104]], title: 'Banners of the Whole Village', desc: 'Eighteen banners, one for every corner of the village and the park beyond — the biggest haul yet.' },
+  { t: 'collect', item: 'festival banner', pts: [[-60, -60], [60.5, -60], [-60, 60], [60, 60], [0, 3.2], [100, 0], [-100, 0], [150, 0], [180, 20], [180, -20], [140, 54], [140, -54], [207, -75], [102, 74], [-58, 22], [-46, -7.6], [10.5, 46], [112, -104]], title: 'Banners of the Whole Village', desc: 'Eighteen banners, one for every corner of the village and the park beyond — the biggest haul yet.' },
   { t: 'gather', x: -13.5, z: 0, r: 3.2, title: 'Grand Finale Bow', desc: 'Every player who ever wore a team badge takes one last bow together at the plaza stage!' },
 ];
 let mpQ = { idx: 0, state: 'none', prog: 0, taken: [], aBy: null, aT: 0 };
@@ -999,7 +989,7 @@ function hostSyncTeamStart() {
   if (idx === mpQ.idx) return;
   const back = idx < mpQ.idx;
   mpQ.idx = idx; mpQ.prog = 0; mpQ.taken = []; mpQ.aBy = null;
-  broadcastMp(back ? `Team quests rewound to ${idx + 1}/${mpQuests.length} — the newest of you starts there.`
+  broadcastMp(back ? `Team quests rewound to ${idx + 1}/${mpQuests.length} — where the furthest back of you has got to.`
                    : `Team quests resume at ${idx + 1}/${mpQuests.length} — welcome back!`);
 }
 
@@ -1140,19 +1130,25 @@ function makeLitterMesh(kind) {
 }
 // ---- distinct pickup props for the other team-quest collectibles, so nothing
 // on the ground is left as a plain floating orb ----
+// Curled paper streamer: one long ribbon coiled along the ground
 function makeStreamerMesh(color) {
-  // a curled paper streamer: a chain of short flat strips arcing on the ground
   const g = new THREE.Group();
-  const m = new THREE.MeshLambertMaterial({ color });
-  const n = 7, r = 0.22;
-  for (let i = 0; i < n; i++) {
-    const a = (i / (n - 1)) * Math.PI * 1.3;
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.05), m);
-    strip.position.set(Math.cos(a) * r, 0.02 + Math.sin(i * 1.7) * 0.015, Math.sin(a) * r);
-    strip.rotation.y = a + Math.PI / 2;
-    strip.castShadow = true;
-    g.add(strip);
-  }
+  const coil = (turns, length, r, tone, x, z, turn) => {
+    const n = turns * 14, P = [], I = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, a = t * turns * Math.PI * 2, k = r * (0.65 + 0.35 * Math.sin(t * Math.PI));
+      const sag = Math.sin(t * 5) * 0.03;
+      for (const side of [-0.5, 0.5]) P.push((t - 0.5) * length + side * 0.045, k + 0.006 - Math.cos(a) * k, Math.sin(a) * k + sag);
+      if (i < n) { const j = i * 2; I.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setIndex(I);
+    geo.computeVertexNormals();
+    addPart(g, geo, new THREE.MeshLambertMaterial({ color: tone, side: THREE.DoubleSide }), x, 0, z, 0, turn, 0);
+  };
+  coil(5, 0.55, 0.065, color, 0, 0, 0.2);
+  coil(3, 0.3, 0.045, new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.55), 0.04, 0.14, -0.6);
   return g;
 }
 function makeConfettiBagMesh() {
@@ -1268,6 +1264,21 @@ function makeFestivalBannerMesh() {
   g.add(stripe);
   return g;
 }
+// Round paper lantern, blown over on its side
+function makePaperLanternMesh(color) {
+  const g = new THREE.Group(), lamp = new THREE.Group();
+  const gold = lambert(0xe0b040), rib = lambert(new THREE.Color(color).multiplyScalar(0.62));
+  addPart(lamp, new THREE.SphereGeometry(0.22, 14, 10), new THREE.MeshBasicMaterial({ color })).scale.y = 0.85;
+  for (const [y, r] of [[-0.1, 0.188], [0, 0.222], [0.1, 0.188]])
+    addPart(lamp, new THREE.TorusGeometry(r, 0.008, 5, 20), rib, 0, y, 0, Math.PI / 2, 0, 0);
+  for (const y of [-0.19, 0.19]) addPart(lamp, new THREE.CylinderGeometry(0.09, 0.09, 0.045, 12), gold, 0, y, 0);
+  addPart(lamp, new THREE.TorusGeometry(0.06, 0.009, 5, 12, Math.PI), gold, 0, 0.21, 0);
+  addPart(lamp, new THREE.ConeGeometry(0.035, 0.16, 7), gold, 0, -0.3, 0);
+  lamp.position.y = 0.23;
+  lamp.rotation.z = 1.15;
+  g.add(lamp);
+  return g;
+}
 // the name shown on the prompt and in the "collected by" message
 function mpItemName(q, i) { return (q.items && q.items[i]) || q.item; }
 
@@ -1297,8 +1308,8 @@ function rebuildMpOrbs() {
           orb.scale.setScalar(1.7);
           break;
         case 'lost lantern':
-          orb = makeLanternMesh(2.6);
-          y = 0.5;
+          orb = makePaperLanternMesh([0xf04838, 0xff9430, 0xffd040, 0xf070a8, 0x58c8d8][i % 5]);
+          orb.scale.setScalar(1.6);
           break;
         case 'streamer':
           orb = makeStreamerMesh(flagColors[i % flagColors.length]);

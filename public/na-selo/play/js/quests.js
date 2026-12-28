@@ -730,28 +730,67 @@ function addPoint(questId, x, z, r, label, thing, mesh, fn, y = 0) {
   return p;
 }
 
+// Whiskers: ginger tabby with a white bib, stripes and a curled tail
 function makeCatMesh(x, z) {
   const c = new THREE.Group();
-  const fur = new THREE.MeshLambertMaterial({ color: 0xd9873c });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.17), fur);
-  body.position.y = 0.16; body.castShadow = true; c.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), fur);
-  head.position.set(0.24, 0.28, 0); c.add(head);
-  for (const ez of [-0.05, 0.05]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.07, 4), fur);
-    ear.position.set(0.24, 0.4, ez); c.add(ear);
+  const fur = lambert(0xdd8a3e), stripe = lambert(0xa85a20), bib = lambert(0xf6ead8), pink = lambert(0xe89a94);
+  const ball = (r, m, x, y, z, sx = 1, sy = 1, sz = 1) => {
+    const o = addPart(c, new THREE.SphereGeometry(r, 12, 9), m, x, y, z);
+    o.scale.set(sx, sy, sz);
+    return o;
+  };
+  ball(0.13, fur, -0.04, 0.23, 0, 1.6, 0.92, 0.85);
+  ball(0.115, fur, -0.15, 0.225, 0, 1, 1.02, 0.95);
+  ball(0.095, bib, 0.12, 0.215, 0, 0.8, 1.05, 0.8);
+  for (const [lx, m2] of [[0.1, bib], [-0.17, fur]]) for (const side of [-1, 1]) {
+    addPart(c, new THREE.CylinderGeometry(0.032, 0.028, 0.18, 8), fur, lx, 0.1, side * 0.065);
+    ball(0.036, m2 === bib ? bib : fur, lx + 0.018, 0.022, side * 0.065, 1.3, 0.62, 1);
   }
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.045, 0.045), fur);
-  tail.position.set(-0.32, 0.28, 0); tail.rotation.z = 0.55; c.add(tail);
+  // head
+  ball(0.115, fur, 0.21, 0.37, 0, 0.95, 0.92, 1.05);
+  for (const side of [-1, 1]) {
+    addPart(c, new THREE.ConeGeometry(0.045, 0.09, 4), fur, 0.195, 0.485, side * 0.066, side * 0.2, Math.PI / 4, 0);
+    addPart(c, new THREE.ConeGeometry(0.025, 0.055, 4), pink, 0.213, 0.477, side * 0.066, side * 0.2, Math.PI / 4, 0);
+    ball(0.034, bib, 0.305, 0.338, side * 0.026, 0.8, 0.75, 1);
+    ball(0.024, lambert(0x9ccc4a), 0.297, 0.392, side * 0.05, 0.6, 1, 0.9);
+    ball(0.013, mat.dark, 0.31, 0.392, side * 0.051, 0.5, 1.4, 0.6);
+    for (const tilt of [-0.12, 0.12])
+      addPart(c, new THREE.BoxGeometry(0.004, 0.004, 0.11), mat.white, 0.312, 0.34 + tilt * 0.1, side * 0.09, side * tilt, 0, 0);
+  }
+  ball(0.015, pink, 0.332, 0.358, 0, 0.8, 0.7, 1.1);
+  // stripes over the back and brow
+  for (const sx of [-0.19, -0.1, -0.01])
+    addPart(c, new THREE.TorusGeometry(0.106, 0.014, 5, 12, Math.PI), stripe, sx, 0.236, 0, 0, Math.PI / 2, 0).scale.y = 1.08;
+  for (const sz of [-0.03, 0, 0.03]) addPart(c, new THREE.BoxGeometry(0.05, 0.012, 0.011), stripe, 0.247, 0.466, sz, 0, 0, -0.5);
+  // tail, rising and curling over
+  let tx = -0.24, ty = 0.26;
+  for (let i = 0; i < 9; i++) {
+    const a = 2.7 - i * 0.24;
+    ball(0.034 - i * 0.0014, i === 8 ? bib : i % 3 === 1 ? stripe : fur, tx, ty, 0);
+    tx += Math.cos(a) * 0.042; ty += Math.sin(a) * 0.042;
+  }
   c.position.set(x, 0, z);
   return c;
 }
+// Add one shape to a prop
+function addPart(g, geo, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const o = new THREE.Mesh(geo, material);
+  o.position.set(x, y, z);
+  o.rotation.set(rx, ry, rz);
+  o.castShadow = true;
+  g.add(o);
+  return o;
+}
+const lambert = color => new THREE.MeshLambertMaterial({ color });
+// Red apple with a green blush, stem and leaf
 function makeAppleMesh() {
   const g = new THREE.Group();
-  const a = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshLambertMaterial({ color: 0xd93030 }));
-  a.position.y = 0.09; a.castShadow = true; g.add(a);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 5), mat.woodD);
-  stem.position.y = 0.19; g.add(stem);
+  const skin = lambert(0xc8242c);
+  addPart(g, new THREE.SphereGeometry(0.09, 12, 9), skin, 0, 0.1, 0);
+  addPart(g, new THREE.SphereGeometry(0.066, 10, 8), skin, 0, 0.066, 0);
+  addPart(g, new THREE.SphereGeometry(0.07, 10, 8), lambert(0xa8bc3c), 0.026, 0.112, 0.014);
+  addPart(g, new THREE.CylinderGeometry(0.009, 0.012, 0.08, 5), mat.woodD, 0, 0.215, 0, 0, 0, -0.25);
+  addPart(g, new THREE.SphereGeometry(0.04, 8, 5), mat.leaf2, 0.05, 0.222, 0, 0, 0, 0.35).scale.set(1, 0.2, 0.5);
   return g;
 }
 function makeMushroomMesh(capColor = 0xc03028, s = 1, spots = false) {
@@ -781,14 +820,55 @@ function makeLogMesh() {
   const g = new THREE.Group(); g.add(l);
   return g;
 }
+// Long trunk for the stage: pale sawn ends and a branch stub
+function makeStageLogMesh() {
+  const g = new THREE.Group(), log = new THREE.Group();
+  const sawn = lambert(0xd8b880), ring = lambert(0xa87c4a);
+  addPart(log, new THREE.CylinderGeometry(0.17, 0.2, 1.7, 12), mat.woodD, 0, 0, 0, 0, 0, Math.PI / 2);
+  for (const side of [-1, 1]) {
+    const r = side < 0 ? 0.15 : 0.18;
+    addPart(log, new THREE.CylinderGeometry(r, r, 0.02, 12), sawn, side * 0.85, 0, 0, 0, 0, Math.PI / 2);
+    addPart(log, new THREE.TorusGeometry(r * 0.55, 0.012, 5, 14), ring, side * 0.862, 0, 0, 0, Math.PI / 2, 0);
+  }
+  addPart(log, new THREE.CylinderGeometry(0.045, 0.06, 0.2, 7), mat.woodD, -0.3, 0.2, 0.05, 0.3, 0, 0.35);
+  addPart(log, new THREE.CylinderGeometry(0.04, 0.04, 0.02, 7), sawn, -0.336, 0.296, 0.082, 0.3, 0, 0.35);
+  log.position.y = 0.19;
+  log.rotation.y = Math.random() * Math.PI;
+  g.add(log);
+  return g;
+}
+// Toy sailing boat: pointed red hull, wooden deck, mainsail and jib
 function makeBoatMesh() {
   const g = new THREE.Group();
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.09, 0.14), mat.woodL);
-  hull.position.y = 0.06; hull.castShadow = true; g.add(hull);
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 6), mat.woodD);
-  mast.position.y = 0.22; g.add(mast);
-  const sail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.17, 4), mat.white);
-  sail.position.y = 0.26; g.add(sail);
+  const outline = s => {
+    const p = new THREE.Shape();
+    p.moveTo(-0.17 * s, -0.055 * s);
+    p.quadraticCurveTo(0.06 * s, -0.095 * s, 0.21 * s, 0);
+    p.quadraticCurveTo(0.06 * s, 0.095 * s, -0.17 * s, 0.055 * s);
+    p.closePath();
+    return p;
+  };
+  const layer = (s, depth, m, y) =>
+    addPart(g, new THREE.ExtrudeGeometry(outline(s), { depth, bevelEnabled: false, curveSegments: 8 }), m, 0, y, 0, -Math.PI / 2, 0, 0);
+  const red = lambert(0xc8323a);
+  layer(0.78, 0.035, red, 0);
+  layer(0.9, 0.035, red, 0.03);
+  layer(1, 0.022, mat.white, 0.065);
+  layer(0.88, 0.006, mat.woodL, 0.085);
+  addPart(g, new THREE.BoxGeometry(0.075, 0.035, 0.055), mat.woodD, -0.095, 0.105, 0);
+  addPart(g, new THREE.CylinderGeometry(0.007, 0.009, 0.33, 6), mat.woodD, 0.02, 0.25, 0);
+  addPart(g, new THREE.CylinderGeometry(0.005, 0.005, 0.17, 6), mat.woodD, -0.065, 0.125, 0, 0, 0, Math.PI / 2);
+  const cloth = new THREE.MeshLambertMaterial({ color: 0xf6f2e6, side: THREE.DoubleSide });
+  const blue = new THREE.MeshLambertMaterial({ color: 0x3c78c8, side: THREE.DoubleSide });
+  const sail = (m, pts) => {
+    const s = new THREE.Shape();
+    pts.forEach(([x, y], i) => i ? s.lineTo(x, y) : s.moveTo(x, y));
+    s.closePath();
+    addPart(g, new THREE.ShapeGeometry(s), m);
+  };
+  sail(cloth, [[0.008, 0.135], [-0.145, 0.135], [0.008, 0.4]]);
+  sail(blue, [[0.032, 0.125], [0.185, 0.105], [0.032, 0.36]]);
+  addPart(g, new THREE.ConeGeometry(0.02, 0.05, 3), red, -0.005, 0.412, 0, 0, 0, Math.PI / 2).scale.z = 0.2;
   return g;
 }
 
@@ -812,61 +892,121 @@ addPoint('water', 0, 0, 3.4, 'Press E to fill the bucket', null, null,
   q => { bucket.userData.water.visible = true; toast('Bucket filled with well water'); setReady(q); });
 addPoint('wellcheck', 0, 0, 3.4, 'Press E to peer into the well', 'Rope checked', null);
 
+// Hairdresser's scissors: two pointed blades, a pivot and finger loops
 function makeScissorsMesh() {
   const g = new THREE.Group();
-  for (const r of [0.5, -0.5]) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.015, 0.035), mat.metal);
-    blade.rotation.y = r;
-    blade.position.y = 0.02;
-    g.add(blade);
+  const steel = lambert(0xc4ccd4), grip = lambert(0xc83a4a);
+  for (const side of [-1, 1]) {
+    const half = new THREE.Group();
+    addPart(half, new THREE.BoxGeometry(0.17, 0.012, 0.03), steel, 0.075, 0, 0);
+    addPart(half, new THREE.ConeGeometry(0.0212, 0.07, 4), steel, 0.193, 0, 0, 0, 0, -Math.PI / 2).scale.x = 0.4;
+    addPart(half, new THREE.BoxGeometry(0.1, 0.014, 0.022), grip, -0.05, 0, 0);
+    addPart(half, new THREE.TorusGeometry(0.038, 0.011, 6, 14), grip, -0.13, 0, side * 0.012, Math.PI / 2, 0, 0);
+    half.rotation.y = side * 0.32;
+    half.position.y = 0.024 + side * 0.007;
+    g.add(half);
   }
+  addPart(g, new THREE.CylinderGeometry(0.013, 0.013, 0.036, 8), mat.dark, 0, 0.026, 0);
+  g.scale.setScalar(1.25);
   return g;
 }
+// Clasp purse with a few coins spilled beside it
 function makePurseMesh() {
   const g = new THREE.Group();
-  const bag = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), mat.woodD);
-  bag.position.y = 0.1; bag.scale.y = 0.85; g.add(bag);
-  const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 5),
-                               new THREE.MeshLambertMaterial({ color: 0xd9b93c }));
-  clasp.position.y = 0.21; g.add(clasp);
+  const cloth = lambert(0x9a2f4e), brass = lambert(0xe0b63e);
+  addPart(g, new THREE.SphereGeometry(0.125, 14, 10), cloth, 0, 0.1, 0).scale.set(1.12, 0.82, 0.72);
+  addPart(g, new THREE.CylinderGeometry(0.075, 0.115, 0.06, 14), cloth, 0, 0.175, 0).scale.z = 0.62;
+  for (let i = 0; i < 7; i++) {          // gathers below the frame
+    const x = (i - 3) * 0.026;
+    addPart(g, new THREE.BoxGeometry(0.008, 0.07, 0.012), lambert(0x74203a), x, 0.165, 0.063 - Math.abs(x) * 0.25, -0.35, 0, x * -3);
+  }
+  addPart(g, new THREE.TorusGeometry(0.085, 0.011, 6, 18, Math.PI), brass, 0, 0.196, 0).scale.y = 0.5;
+  addPart(g, new THREE.BoxGeometry(0.19, 0.016, 0.034), brass, 0, 0.197, 0);
+  for (const side of [-1, 1]) addPart(g, new THREE.SphereGeometry(0.019, 8, 6), brass, side * 0.013, 0.254, side * 0.008);
+  for (const [x, z, y, tilt] of [[0.17, 0.05, 0.006, 0], [0.2, 0.0, 0.006, 0], [0.18, 0.035, 0.018, 0.12], [0.1, 0.13, 0.006, 0], [-0.15, 0.1, 0.006, 0]])
+    addPart(g, new THREE.CylinderGeometry(0.032, 0.032, 0.01, 14), brass, x, y, z, tilt, 0, tilt);
   return g;
 }
-function makeRockMesh() {
-  const r = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 0),
-                           new THREE.MeshLambertMaterial({ color: 0x77787c }));
-  r.position.y = 0.16;
-  r.rotation.set(Math.random(), Math.random() * 3, 0);
-  r.castShadow = true;
-  const g = new THREE.Group(); g.add(r);
+// Iron ore: dark rock with rust-red seams and bright metal
+function makeOreMesh() {
+  const g = new THREE.Group(), lump = new THREE.Group();
+  const rock = lambert(0x4a4248), rust = lambert(0xb4552a), shine = lambert(0xd8dee6);
+  addPart(lump, new THREE.IcosahedronGeometry(0.23, 0), rock, 0, 0.17, 0, 0.4, 0.3, 0);
+  addPart(lump, new THREE.IcosahedronGeometry(0.14, 0), rock, 0.2, 0.1, 0.08, 1, 0.5, 0);
+  for (const [x, y, z, s] of [[0.09, 0.32, 0.1, 0.09], [-0.15, 0.24, 0.1, 0.085], [0.05, 0.15, 0.19, 0.09],
+                              [0.27, 0.16, 0.11, 0.07], [-0.08, 0.26, -0.15, 0.09]])
+    addPart(lump, new THREE.IcosahedronGeometry(s, 0), rust, x, y, z, x * 9, y * 9, z * 9);
+  for (const [x, y, z] of [[-0.02, 0.38, 0.05], [-0.07, 0.24, 0.2], [0.17, 0.25, 0.13], [0.2, 0.14, 0.2], [-0.19, 0.31, 0]])
+    addPart(lump, new THREE.OctahedronGeometry(0.036, 0), shine, x, y, z, x * 7, y * 5, 0);
+  lump.rotation.y = Math.random() * 6;
+  g.add(lump);
   return g;
 }
+// Dandelion: jagged leaves lying flat, two yellow heads and a seed clock
 function makeWeedMesh() {
   const g = new THREE.Group();
-  for (let i = 0; i < 3; i++) {
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.4, 4),
-                                 new THREE.MeshLambertMaterial({ color: 0x7aa03c }));
-    blade.position.set((i - 1) * 0.07, 0.2, (i % 2) * 0.06);
-    blade.rotation.z = (i - 1) * 0.3;
+  const leaf = lambert(0x5c8a2c), stalk = lambert(0x8aa84c), gold = lambert(0xf4c820), fluff = lambert(0xf2f2ec);
+  for (let i = 0; i < 8; i++) {
+    const blade = new THREE.Group(), len = 0.2 + (i % 3) * 0.035;
+    addPart(blade, new THREE.BoxGeometry(len, 0.008, 0.03), leaf, len / 2, 0.02, 0);
+    for (let k = 1; k <= 3; k++) for (const side of [-1, 1])
+      addPart(blade, new THREE.ConeGeometry(0.02, 0.055, 3), leaf, len * k / 3.4, 0.02, side * 0.025, side * Math.PI / 2, 0, 0).scale.x = 0.9;
+    addPart(blade, new THREE.ConeGeometry(0.026, 0.07, 3), leaf, len + 0.02, 0.02, 0, 0, 0, -Math.PI / 2);
+    blade.rotation.set(0, i * 0.785, 0.16 + (i % 2) * 0.22);
     g.add(blade);
   }
+  for (const [x, z, h] of [[0.05, 0.03, 0.27], [-0.07, 0.04, 0.2]]) {
+    addPart(g, new THREE.CylinderGeometry(0.009, 0.011, h, 5), stalk, x, h / 2, z);
+    addPart(g, new THREE.SphereGeometry(0.052, 9, 6), gold, x, h, z).scale.y = 0.5;
+    addPart(g, new THREE.ConeGeometry(0.03, 0.035, 7), leaf, x, h - 0.028, z, Math.PI, 0, 0);
+  }
+  addPart(g, new THREE.CylinderGeometry(0.008, 0.01, 0.34, 5), stalk, 0, 0.17, -0.06);
+  addPart(g, new THREE.IcosahedronGeometry(0.06, 1), fluff, 0, 0.37, -0.06);
   return g;
 }
 const petalMats = [0xe873a8, 0xe8d84a, 0x9a6ae8, 0xf0f0f0].map(c => new THREE.MeshLambertMaterial({ color: c }));
+// One bloom: a ring of petals round a centre
+function addBloom(g, petal, centre, x, y, z, s = 1, tilt = 0.5) {
+  const bloom = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2;
+    addPart(bloom, new THREE.SphereGeometry(0.045, 7, 5), petal, Math.cos(a) * 0.055, 0, Math.sin(a) * 0.055, 0, -a, 0)
+      .scale.set(1, 0.35, 0.62);
+  }
+  addPart(bloom, new THREE.SphereGeometry(0.03, 7, 5), centre, 0, 0.014, 0).scale.y = 0.7;
+  bloom.position.set(x, y, z);
+  bloom.rotation.x = tilt;
+  bloom.scale.setScalar(s);
+  g.add(bloom);
+}
+const petalYolk = lambert(0xe8a020);
+let flowersMade = 0;
 function makeFlowerMesh() {
   const g = new THREE.Group();
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.32, 5), mat.leaf2);
-  stem.position.y = 0.16; g.add(stem);
-  const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.07, 7, 6),
-                               petalMats[Math.floor(Math.random() * petalMats.length)]);
-  bloom.position.y = 0.34; g.add(bloom);
+  addPart(g, new THREE.CylinderGeometry(0.012, 0.016, 0.32, 5), mat.leaf2, 0, 0.16, 0);
+  for (const side of [-1, 1])
+    addPart(g, new THREE.SphereGeometry(0.06, 7, 5), mat.leaf2, side * 0.05, 0.12, 0, 0, 0, side * 0.6).scale.set(1, 0.18, 0.4);
+  addBloom(g, petalMats[flowersMade++ % petalMats.length], petalYolk, 0, 0.33, 0, 1.2);
+  return g;
+}
+// Paper-wrapped bouquet in its own colours
+function makeBouquetMesh(paper, ribbon, petals, centre) {
+  const g = new THREE.Group();
+  addPart(g, new THREE.ConeGeometry(0.075, 0.18, 9), lambert(paper), 0, 0, 0, Math.PI, 0, 0);
+  addPart(g, new THREE.TorusGeometry(0.036, 0.009, 5, 12), lambert(ribbon), 0, -0.01, 0, Math.PI / 2, 0, 0);
+  const mats = petals.map(lambert), eye = lambert(centre);
+  for (const [i, [x, z, y]] of [[0, 0, 0.17], [-0.075, 0.02, 0.13], [0.075, 0.01, 0.14], [0.03, 0.07, 0.115], [-0.035, -0.06, 0.15]].entries()) {
+    addPart(g, new THREE.CylinderGeometry(0.006, 0.008, 0.12, 5), mat.leaf2, x * 0.7, y - 0.06, z * 0.7);
+    addBloom(g, mats[i % mats.length], eye, x, y, z, 0.85, 0.7);
+  }
   return g;
 }
 
 addPoint('scissors', 48, -5.5, 2, 'Press E to pick up the scissors', 'Scissors', makeScissorsMesh());
 addPoint('purse', 56, 4, 2, 'Press E to pick up the purse', 'Purse', makePurseMesh());
-addPoint('ore', 70, -16, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
-addPoint('ore', 68, 12, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
-addPoint('ore', 86, -13, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
+addPoint('ore', 70, -16, 2, 'Press E to collect the ore', 'Iron ore', makeOreMesh());
+addPoint('ore', 68, 12, 2, 'Press E to collect the ore', 'Iron ore', makeOreMesh());
+addPoint('ore', 86, -13, 2, 'Press E to collect the ore', 'Iron ore', makeOreMesh());
 addPoint('weeds', -45, -8.5, 2, 'Press E to pull the weed', 'Weed pulled', makeWeedMesh());
 addPoint('weeds', -55, -10, 2, 'Press E to pull the weed', 'Weed pulled', makeWeedMesh());
 addPoint('weeds', -44, 7, 2, 'Press E to pull the weed', 'Weed pulled', makeWeedMesh());
@@ -894,13 +1034,20 @@ addPoint('flowers', -8, 62, 2, 'Press E to pick the flower', 'Flower', makeFlowe
 addPoint('view', 96, 15, 3, 'Press E to take in the view', 'View admired', null);
 
 // ---- Restaurant-district side-quest items ----
+// Squat ribbed tomato with a green star on top
 function makeTomatoMesh() {
   const g = new THREE.Group();
-  const t = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
-                           new THREE.MeshLambertMaterial({ color: 0xd93838 }));
-  t.position.y = 0.09; t.castShadow = true; g.add(t);
-  const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.05, 5), mat.leaf2);
-  leaf.position.y = 0.17; g.add(leaf);
+  const skin = lambert(0xe8502a);
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2;
+    addPart(g, new THREE.SphereGeometry(0.072, 9, 7), skin, Math.cos(a) * 0.05, 0.068, Math.sin(a) * 0.05).scale.y = 0.92;
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = i / 5 * Math.PI * 2;
+    addPart(g, new THREE.SphereGeometry(0.036, 6, 4), mat.leaf2, Math.cos(a) * 0.038, 0.136, Math.sin(a) * 0.038, 0, -a, 0)
+      .scale.set(1, 0.22, 0.38);
+  }
+  addPart(g, new THREE.CylinderGeometry(0.009, 0.011, 0.045, 5), mat.leaf2, 0, 0.155, 0);
   return g;
 }
 function makeCookieTinMesh() {
@@ -921,18 +1068,53 @@ function makeSpiceJarMesh() {
   const spice = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 10),
                                new THREE.MeshLambertMaterial({ color: jarColors[Math.floor(Math.random() * 4)] }));
   spice.position.y = 0.06; g.add(spice);
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10), mat.metal);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10), mat.steel);
   lid.position.y = 0.165; g.add(lid);
   return g;
 }
+// Printed newspaper with headlines, columns and grease spots
+const newsprint = (() => {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 256;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#ddd8c8'; c.fillRect(0, 0, 256, 256);
+  c.fillStyle = '#2c2c2c';
+  c.font = 'bold 30px Georgia, serif'; c.textAlign = 'center';
+  c.fillText('VILLAGE NEWS', 128, 34);
+  c.fillRect(8, 44, 240, 3);
+  c.fillText('VILLAGE NEWS', 128, 164);
+  c.fillRect(8, 174, 240, 3);
+  for (let col = 0; col < 4; col++)
+    for (let y = 56; y < 252; y += 8)
+      if (y < 134 || y > 182) c.fillRect(10 + col * 61, y, 40 + (y * 7 + col * 13) % 13, 3);
+  c.fillStyle = '#8a8a86'; c.fillRect(71, 62, 52, 44); c.fillRect(193, 190, 52, 44);
+  c.fillStyle = 'rgba(176, 138, 60, 0.4)';
+  for (const [x, y, r] of [[60, 110, 20], [170, 90, 14], [215, 150, 18], [110, 215, 16]]) {
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+  }
+  const map = new THREE.CanvasTexture(cv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide, flatShading: true });
+})();
+// Newspaper chip cone on its side, a few chips left in it
 function makeChipWrapMesh() {
-  const g = new THREE.Group();
-  const wrap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.16, 5, 1, true),
-                              new THREE.MeshLambertMaterial({ color: 0xe8e0c8, side: THREE.DoubleSide }));
-  wrap.rotation.x = Math.PI;
-  wrap.position.y = 0.08;
-  wrap.rotation.z = Math.random() * 0.6;
-  g.add(wrap);
+  const g = new THREE.Group(), cone = new THREE.Group();
+  const paper = new THREE.CylinderGeometry(0.15, 0.02, 0.36, 11, 3, true), p = paper.attributes.position;
+  // crumple the paper, keeping the seam closed
+  for (let i = 0; i < p.count; i++) {
+    const a = i % 12 % 11, k = 1 + Math.sin(a * 2.6 + Math.floor(i / 12) * 1.9) * 0.1;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) + (i < 12 ? Math.sin(a * 1.7) * 0.03 : 0), p.getZ(i) * k);
+  }
+  paper.computeVertexNormals();
+  addPart(cone, paper, newsprint);
+  const chip = lambert(0xe8b848), crisp = lambert(0xcf9030);
+  for (const [i, x, z, lean] of [[0, -0.05, 0.02, 0.2], [1, 0.03, 0.04, -0.15], [2, 0.05, -0.03, -0.3], [3, -0.02, -0.05, 0.1]])
+    addPart(cone, new THREE.BoxGeometry(0.026, 0.17, 0.026), i % 2 ? crisp : chip, x, 0.13 + i * 0.012, z, lean, i, lean);
+  cone.rotation.z = -1.35;
+  cone.position.y = 0.12;
+  g.add(cone);
+  addPart(g, new THREE.BoxGeometry(0.15, 0.026, 0.026), chip, 0.29, 0.015, 0.06, 0, 0.7, 0);
+  g.rotation.y = Math.random() * Math.PI * 2;
   return g;
 }
 addPoint('dough', 44, 58, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
@@ -953,13 +1135,15 @@ addPoint('chipwrap', 37, 34, 2, 'Press E to pick up the chip wrap', 'Chip wrap',
 // Little props scattered round each venue; picking one up ticks its quest along.
 function makeBucketProp() {
   const g = new THREE.Group();
-  const pail = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.3, 10), mat.metal);
+  const pail = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.3, 10), mat.steel);
   pail.position.y = 0.15;
   g.add(pail);
   const feed = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 10),
                               new THREE.MeshLambertMaterial({ color: 0xc8a45c }));
   feed.position.y = 0.29;
   g.add(feed);
+  for (const y of [0.06, 0.29]) addPart(g, new THREE.TorusGeometry(y < 0.1 ? 0.166 : 0.2, 0.01, 5, 18), mat.steel, 0, y, 0, Math.PI / 2, 0, 0);
+  addPart(g, new THREE.TorusGeometry(0.2, 0.009, 5, 16, Math.PI), mat.metal, 0, 0.29, 0, 0.75, 0, 0);
   return g;
 }
 function makeFlagProp() {
@@ -973,9 +1157,28 @@ function makeFlagProp() {
   g.add(cloth);
   return g;
 }
+// Racecourse furlong post: red and white bands with a numbered disc
+function makeFurlongProp(n) {
+  const g = new THREE.Group();
+  const white = lambert(0xf4f4f0), red = lambert(0xc02830);
+  for (let i = 0; i < 6; i++)
+    addPart(g, new THREE.CylinderGeometry(0.05, 0.05, 0.25, 10), i % 2 ? red : white, 0, 0.125 + i * 0.25, 0);
+  addPart(g, new THREE.CylinderGeometry(0.3, 0.3, 0.06, 24), red, 0, 1.7, 0, Math.PI / 2, 0, 0);
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#f4f4f0'; c.fillRect(0, 0, 128, 128);
+  c.fillStyle = '#1c1c24'; c.font = 'bold 100px Georgia, serif';
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(String(n), 64, 68);
+  const face = new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(cv) });
+  for (const side of [0, 1])
+    addPart(g, new THREE.CircleGeometry(0.25, 24), face, 0, 1.7, side ? -0.032 : 0.032, 0, side * Math.PI, 0);
+  return g;
+}
 function makeBlockProp() {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.34), mat.metal);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.34), mat.steel);
   base.position.y = 0.03;
   g.add(base);
   for (const bx of [-0.1, 0.12]) {
@@ -1001,16 +1204,30 @@ function makeGogglesProp() {
   g.add(strap);
   return g;
 }
-function makeArrowProp() {
+// One arrow, point down: steel head, shaft and three feathers
+function makeArrowStick(feather, cock, broad = false) {
   const g = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 6), mat.woodL);
-  shaft.rotation.z = Math.PI / 2.6;
-  shaft.position.y = 0.3;
-  g.add(shaft);
-  const fletch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.02),
-                                new THREE.MeshLambertMaterial({ color: 0xd94848 }));
-  fletch.position.set(-0.3, 0.6, 0);
-  g.add(fletch);
+  const steel = lambert(broad ? 0x5c646e : 0xb8c0c8);
+  addPart(g, new THREE.CylinderGeometry(0.014, 0.014, 0.76, 6), mat.woodL, 0, 0.47, 0);
+  const head = addPart(g, new THREE.ConeGeometry(broad ? 0.055 : 0.028, broad ? 0.15 : 0.1, broad ? 4 : 8), steel,
+                       0, broad ? 0.075 : 0.05, 0, Math.PI, 0, 0);
+  if (broad) head.scale.z = 0.35;
+  for (let i = 0; i < 3; i++) {
+    const fin = new THREE.Group();
+    addPart(fin, new THREE.BoxGeometry(0.055, 0.17, 0.008), lambert(i ? feather : cock), 0.036, 0.73, 0);
+    fin.rotation.y = i / 3 * Math.PI * 2;
+    g.add(fin);
+  }
+  addPart(g, new THREE.CylinderGeometry(0.019, 0.016, 0.03, 6), lambert(cock), 0, 0.86, 0);
+  return g;
+}
+// An arrow come to rest at a slant, point in the grass
+function makeArrowProp(feather = 0xd94848, cock = 0xf4f0e4, broad = false) {
+  const g = new THREE.Group();
+  const arrow = makeArrowStick(feather, cock, broad);
+  arrow.rotation.z = 0.95;
+  arrow.position.y = 0.02;
+  g.add(arrow);
   return g;
 }
 function makeGolfBallProp() {
@@ -1032,18 +1249,41 @@ function makeOarProp() {
   g.add(blade);
   return g;
 }
+// See-through outline of something to be put in place, shown during its quest
+const ghosts = [];
+function makeGhost(g) {
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
+  g.traverse(o => { if (o.isMesh) { o.material = m; o.castShadow = false; } });
+  g.visible = false;
+  ghosts.push(g);
+  return g;
+}
+function showGhosts() {
+  for (const p of points)
+    if (ghosts.includes(p.mesh)) p.mesh.visible = !p.taken && questById(p.questId).state === 'active';
+}
+// The real thing, hidden until it is put in place
+function standAt(g, x, z) {
+  g.position.set(x, 0, z);
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
 // feed buckets round the stable yard
 for (const [px, pz] of [[100, -29], [120, -29], [110, -43.5], [124, -40]])
   addPoint('muckout', px, pz, 2, 'Press E to pick up the feed bucket', 'Feed bucket', makeBucketProp());
 // furlong markers on the racecourse turf
-for (const [px, pz] of [[96, -88], [120, -70], [144, -88]])
-  addPoint('gallops', px, pz, 3.5, 'Press E to check the furlong marker', 'Marker checked', makeFlagProp());
+for (const [px, pz, n] of [[96, -88, 3], [120, -70, 2], [144, -88, 1]])
+{
+  const p = addPoint('gallops', px, pz, 3.5, 'Press E to check the furlong marker', 'Marker checked', makeFurlongProp(n));
+  p.reveal = p.mesh;   // checked, not taken
+}
 // corner flags at the football pitch
 for (const [px, pz] of [[167, 20], [217, 20], [167, 52], [217, 52]])
-  addPoint('pitchmark', px, pz, 2.5, 'Press E to plant the corner flag', 'Corner flag', makeFlagProp());
+  addPoint('pitchmark', px, pz, 2.5, 'Press E to plant the corner flag', 'Corner flag', makeGhost(makeFlagProp())).reveal = standAt(makeFlagProp(), px, pz);
 // starting blocks in the outside lanes of the athletics track
 for (const [px, pz] of [[118, 20.5], [118, 57.5], [96, 39], [140, 39]])
-  addPoint('blocks', px, pz, 2.5, 'Press E to set the starting blocks', 'Blocks set', makeBlockProp());
+  addPoint('blocks', px, pz, 2.5, 'Press E to set the starting blocks', 'Blocks set', makeGhost(makeBlockProp())).reveal = standAt(makeBlockProp(), px, pz);
 // goggles round the pool deck
 for (const [px, pz] of [[168, -37], [192, -37], [192, -23]])
   addPoint('goggles', px, pz, 2, 'Press E to pick up the goggles', 'Goggles', makeGogglesProp());
@@ -1099,8 +1339,8 @@ addPoint('watchfire', HILL.x, HILL.z, 3.2, 'Press E to light the founder\'s watc
 addPoint('homecoming', -46.6, -30, 2.6, 'Press E to look around your old room', null, null,
   q => { toast('Dusty trophies, the old ping-pong table... good to be back.'); setReady(q); }).minY = 5;
 addPoint('lantern', 0, 0, 3.4, 'Press E to haul the old lantern up', 'Lantern', null);
-addPoint('forge', 81, 11, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
-addPoint('forge', 78, 14, 2, 'Press E to collect the ore', 'Iron ore', makeRockMesh());
+addPoint('forge', 81, 11, 2, 'Press E to collect the ore', 'Iron ore', makeOreMesh());
+addPoint('forge', 78, 14, 2, 'Press E to collect the ore', 'Iron ore', makeOreMesh());
 addPoint('festival', 0, 0, 3.4, 'Press E to hang the festival lantern', null, null,
   q => {
     putDown('lantern', q.id);
@@ -1140,34 +1380,96 @@ function startFestival() {
 function festivalCrowd() { if (typeof dadArrive === 'function') dadArrive(); }
 
 // ================= Main story, part two =================
+// Festival crate: open top with bunting, lanterns and streamers inside
 function makeCrateMesh() {
   const g = new THREE.Group();
-  const box = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), mat.wood);
-  box.position.y = 0.225; box.castShadow = true; g.add(box);
-  for (const py of [0.06, 0.4]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.06, 0.58), mat.woodD);
-    band.position.y = py; g.add(band);
+  addPart(g, new THREE.BoxGeometry(0.55, 0.4, 0.55), mat.woodL, 0, 0.2, 0);
+  for (const y of [0.05, 0.37]) addPart(g, new THREE.BoxGeometry(0.59, 0.06, 0.59), mat.wood, 0, y, 0);
+  addPart(g, new THREE.BoxGeometry(0.48, 0.02, 0.48), mat.dark, 0, 0.395, 0);
+  const cols = [0xd94848, 0xf0c838, 0x4878c8, 0x48a848, 0xd858a0].map(lambert);
+  for (const [i, x, z, r] of [[1, -0.13, -0.1, 0.12], [4, 0.12, -0.12, 0.11], [2, 0.02, 0.09, 0.11]]) {
+    addPart(g, new THREE.SphereGeometry(r, 10, 7), cols[i], x, 0.44, z);
+    addPart(g, new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8), mat.dark, x, 0.44 + r, z);
+  }
+  // pennants hung over the front and one side
+  for (let i = 0; i < 5; i++) {
+    const t = (i - 2) * 0.115, drop = 0.33 - Math.cos((i - 2) * 0.7) * 0.05;
+    addPart(g, new THREE.ConeGeometry(0.055, 0.14, 3), cols[i], t, drop, 0.31, Math.PI, 0, 0).scale.z = 0.25;
+    addPart(g, new THREE.ConeGeometry(0.055, 0.14, 3), cols[(i + 2) % 5], 0.31, drop, t, Math.PI, Math.PI / 2, 0).scale.z = 0.25;
+  }
+  addPart(g, new THREE.TorusGeometry(0.07, 0.014, 5, 14), cols[0], -0.16, 0.46, 0.15, 1.2, 0.4, 0);
+  return g;
+}
+// Ribbon chest: lid thrown back, ribbons spilling over the front
+function makeChestMesh() {
+  const g = new THREE.Group();
+  const brass = lambert(0xd9b23c);
+  addPart(g, new THREE.BoxGeometry(0.6, 0.3, 0.4), mat.woodD, 0, 0.15, 0);
+  addPart(g, new THREE.BoxGeometry(0.54, 0.02, 0.34), mat.dark, 0, 0.301, 0);
+  addPart(g, new THREE.BoxGeometry(0.62, 0.12, 0.42), mat.wood, 0, 0.44, -0.29, -1.25, 0, 0);
+  for (const x of [-0.24, 0.24]) addPart(g, new THREE.BoxGeometry(0.05, 0.31, 0.42), brass, x, 0.15, 0);
+  addPart(g, new THREE.BoxGeometry(0.09, 0.1, 0.03), brass, 0, 0.22, 0.21);
+  const cols = [0xd03048, 0xf0c838, 0x3c78d0, 0xf4f0e4, 0x9a4fc8].map(lambert);
+  for (const [i, x, z] of [[0, -0.19, -0.05], [1, -0.03, 0.03], [2, 0.14, -0.06], [4, 0.2, 0.07], [3, -0.11, -0.1]]) {
+    addPart(g, new THREE.CylinderGeometry(0.075, 0.075, 0.06, 14), cols[i], x, 0.35, z, 0.5, 0, x * 2);
+    addPart(g, new THREE.CylinderGeometry(0.025, 0.025, 0.066, 8), mat.dark, x, 0.35, z, 0.5, 0, x * 2);
+  }
+  for (const [i, x, len] of [[0, -0.16, 0.26], [1, -0.08, 0.17], [2, 0.1, 0.27], [4, 0.17, 0.2]]) {
+    addPart(g, new THREE.BoxGeometry(0.045, 0.012, 0.13), cols[i], x, 0.325, 0.155);
+    addPart(g, new THREE.BoxGeometry(0.045, len, 0.012), cols[i], x, 0.33 - len / 2, 0.218, 0, 0, x * 0.3);
   }
   return g;
 }
-function makeChestMesh() {
+// The five broken pieces of the founder, in statueOrder
+const shardStone = lambert(0xa4a498), shardBreak = lambert(0xc6c4b6);
+const shardNames = ['Statue base', 'Statue legs', 'Statue torso', 'Statue head', 'Lantern arm'];
+function makeShardMesh(piece) {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.4), mat.woodD);
-  base.position.y = 0.15; base.castShadow = true; g.add(base);
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.42), mat.wood);
-  lid.position.y = 0.36; g.add(lid);
-  const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.03), mat.metal);
-  clasp.position.set(0, 0.28, 0.21); g.add(clasp);
-  return g;
-}
-function makeShardMesh() {
-  const s = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0),
-                           new THREE.MeshLambertMaterial({ color: 0x9a9a90 }));
-  s.position.y = 0.15;
-  s.scale.y = 0.6;
-  s.rotation.set(Math.random(), Math.random() * 3, 0);
-  s.castShadow = true;
-  const g = new THREE.Group(); g.add(s);
+  const add = (geo, ...at) => addPart(g, geo, shardStone, ...at);
+  if (piece === 0) {          // stepped base with a chipped corner
+    add(new THREE.BoxGeometry(0.62, 0.12, 0.62), 0, 0.06, 0);
+    add(new THREE.BoxGeometry(0.48, 0.1, 0.48), 0, 0.17, 0);
+    for (const x of [-0.09, 0.09]) addPart(g, new THREE.BoxGeometry(0.12, 0.03, 0.2), shardBreak, x, 0.235, 0);
+    addPart(g, new THREE.IcosahedronGeometry(0.09, 0), shardBreak, 0.29, 0.1, 0.29);
+  } else if (piece === 1) {   // a pair of legs in boots
+    for (const x of [-0.1, 0.1]) {
+      add(new THREE.CylinderGeometry(0.085, 0.07, 0.42, 9), x, 0.29, 0);
+      add(new THREE.CylinderGeometry(0.095, 0.095, 0.05, 9), x, 0.26, 0);
+      add(new THREE.BoxGeometry(0.14, 0.1, 0.26), x, 0.05, 0.05);
+    }
+    add(new THREE.BoxGeometry(0.36, 0.1, 0.2), 0, 0.52, 0);
+    addPart(g, new THREE.BoxGeometry(0.3, 0.02, 0.15), shardBreak, 0, 0.575, 0, 0, 0, 0.06);
+  } else if (piece === 2) {   // a coat, broken at neck and one shoulder
+    add(new THREE.CylinderGeometry(0.21, 0.16, 0.42, 10), 0, 0.24, 0).scale.z = 0.65;
+    add(new THREE.SphereGeometry(0.1, 9, 7), -0.22, 0.38, 0);
+    add(new THREE.CylinderGeometry(0.065, 0.055, 0.3, 8), -0.26, 0.23, 0.02, 0, 0, -0.12);
+    add(new THREE.BoxGeometry(0.36, 0.05, 0.25), 0, 0.09, 0);
+    for (const x of [-0.055, 0.055]) add(new THREE.BoxGeometry(0.09, 0.16, 0.03), x, 0.37, 0.135, -0.15, 0, x * 7);
+    for (const y of [0.17, 0.25]) add(new THREE.SphereGeometry(0.018, 6, 5), 0, y, 0.125);
+    addPart(g, new THREE.CylinderGeometry(0.075, 0.08, 0.03, 8), shardBreak, 0, 0.46, 0, 0, 0, 0.12);
+    addPart(g, new THREE.CylinderGeometry(0.07, 0.07, 0.03, 8), shardBreak, 0.21, 0.37, 0, 0, 0, Math.PI / 2);
+  } else if (piece === 3) {   // bearded head in a brimmed hat
+    addPart(g, new THREE.CylinderGeometry(0.09, 0.11, 0.08, 9), shardBreak, 0, 0.04, 0);
+    add(new THREE.SphereGeometry(0.17, 12, 9), 0, 0.23, 0).scale.y = 1.1;
+    add(new THREE.ConeGeometry(0.03, 0.08, 4), 0, 0.23, 0.175, 0.3, 0, 0);
+    add(new THREE.SphereGeometry(0.12, 9, 7), 0, 0.13, 0.085).scale.y = 1.1;
+    for (const x of [-0.062, 0.062]) {
+      addPart(g, new THREE.SphereGeometry(0.024, 7, 5), mat.dark, x, 0.265, 0.148);
+      add(new THREE.BoxGeometry(0.07, 0.02, 0.03), x, 0.3, 0.155, 0, 0, x * -3);
+    }
+    add(new THREE.CylinderGeometry(0.27, 0.27, 0.03, 16), 0, 0.345, 0);
+    add(new THREE.CylinderGeometry(0.14, 0.165, 0.14, 12), 0, 0.42, 0);
+  } else {                    // forearm with a stone lantern in its fist
+    addPart(g, new THREE.CylinderGeometry(0.085, 0.085, 0.03, 9), shardBreak, -0.36, 0.09, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.06, 0.08, 0.42, 9), -0.15, 0.09, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 9), 0.03, 0.09, 0, 0, 0, Math.PI / 2);
+    add(new THREE.SphereGeometry(0.08, 9, 7), 0.11, 0.09, 0);
+    add(new THREE.TorusGeometry(0.06, 0.014, 6, 12), 0.19, 0.1, 0, Math.PI / 2, 0, 0);
+    for (const y of [0.02, 0.27]) add(new THREE.BoxGeometry(0.2, 0.04, 0.2), 0.34, y, 0);
+    for (const x of [-1, 1]) for (const z of [-1, 1]) add(new THREE.BoxGeometry(0.03, 0.22, 0.03), 0.34 + x * 0.08, 0.145, z * 0.08);
+    addPart(g, new THREE.SphereGeometry(0.06, 8, 6), shardBreak, 0.34, 0.13, 0);
+    add(new THREE.ConeGeometry(0.13, 0.09, 4), 0.34, 0.335, 0, 0, Math.PI / 4, 0);
+  }
   return g;
 }
 
@@ -1186,7 +1488,7 @@ addPoint('crates', 46, 4, 1.8, 'Press E to look under the stall', 'Crate found',
 
 // -- Quest: stage timber --
 for (const [lx, lz] of [[-33, -41], [-27.5, -52], [-38, -46], [-44, -38], [-17, -42], [-29, -36]])
-  addPoint('timber', lx, lz, 2, 'Press E to gather the log', 'Log', makeLogMesh());
+  addPoint('timber', lx, lz, 2, 'Press E to gather the log', 'Log', makeStageLogMesh());
 
 // the blacksmith raises the stage on the plaza when the timber quest is turned in
 function buildStage() {
@@ -1356,11 +1658,11 @@ addPoint('riddle', 44.5, 6.5, 2, 'Press E to search around the forge', null, nul
 });
 
 // -- Quest: statue shards, scattered far and wide --
-addPoint('shards', 49, -43, 1.8, 'Press E to dig out the stone piece', 'Statue piece', makeShardMesh());
-addPoint('shards', 81.5, 7.5, 2, 'Press E to lift the stone piece', 'Statue piece', makeShardMesh());
-addPoint('shards', 44.5, 5.5, 1.8, 'Press E to pull the piece from the scrap', 'Statue piece', makeShardMesh());
-addPoint('shards', 1.5, -56.8, 1.8, 'Press E to pry up the porch board', 'Statue piece', makeShardMesh());
-addPoint('shards', -44.5, -30, 2, 'Press E to open the dusty box', 'Statue piece', makeShardMesh(), undefined, 5.9).minY = 5;
+addPoint('shards', 49, -43, 1.8, 'Press E to dig out the stone piece', shardNames[1], makeShardMesh(1));
+addPoint('shards', 81.5, 7.5, 2, 'Press E to lift the stone piece', shardNames[0], makeShardMesh(0));
+addPoint('shards', 44.5, 5.5, 1.8, 'Press E to pull the piece from the scrap', shardNames[4], makeShardMesh(4));
+addPoint('shards', 1.5, -56.8, 1.8, 'Press E to pry up the porch board', shardNames[2], makeShardMesh(2));
+addPoint('shards', -44.5, -30, 2, 'Press E to open the dusty box', shardNames[3], makeShardMesh(3), undefined, 5.9).minY = 5;
 
 // -- Quest: raise the founder (assembly on the market plinth) --
 const statuePieces = [];
@@ -1542,7 +1844,7 @@ const bucket = new THREE.Group();
 {
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.10, 0.18, 12), mat.wood);
   bucket.add(body);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.014, 6, 14), mat.metal);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.014, 6, 14), mat.steel);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.09;
   bucket.add(rim);
@@ -1569,31 +1871,40 @@ function handItem(group, px, py, pz, rz = 0) {
   camera.add(group);
   return group;
 }
+// Crusty tin loaf, cut end towards you, with one slice fallen forward
 const breadHand = new THREE.Group();
 {
-  const loaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.11, 0.13), new THREE.MeshLambertMaterial({ color: 0xc08040 }));
+  const crust = lambert(0xa8622a), top = lambert(0xc88440), crumb = new THREE.MeshBasicMaterial({ color: 0xf0dcb0 }), score = lambert(0xf0d09a);
+  const profile = s => {
+    const p = new THREE.Shape();
+    p.moveTo(-0.075 * s, -0.07 * s);
+    p.lineTo(0.075 * s, -0.07 * s);
+    p.lineTo(0.078 * s, 0.015 * s);
+    p.bezierCurveTo(0.115 * s, 0.03 * s, 0.105 * s, 0.088 * s, 0.05 * s, 0.088 * s);
+    p.lineTo(-0.05 * s, 0.088 * s);
+    p.bezierCurveTo(-0.105 * s, 0.088 * s, -0.115 * s, 0.03 * s, -0.078 * s, 0.015 * s);
+    p.closePath();
+    return p;
+  };
+  const cut = (g, depth, z) => {
+    addPart(g, new THREE.ExtrudeGeometry(profile(1), { depth, bevelEnabled: false, curveSegments: 6 }), crust, 0, 0, z - depth);
+    addPart(g, new THREE.ShapeGeometry(profile(0.87), 6), crumb, 0, 0.001, z + 0.002);
+  };
+  const loaf = new THREE.Group();
+  cut(loaf, 0.25, 0.1);
+  addPart(loaf, new THREE.SphereGeometry(0.085, 12, 8), top, 0, 0.052, -0.03).scale.set(1.02, 0.56, 1.45);
+  for (const z of [-0.1, -0.045, 0.01])
+    addPart(loaf, new THREE.BoxGeometry(0.11, 0.012, 0.016), score, 0, 0.097, z, 0, 0.5, 0);
+  const slice = new THREE.Group();
+  cut(slice, 0.022, 0);
+  slice.position.set(0.012, -0.018, 0.165);
+  slice.rotation.x = -0.42;
+  loaf.add(slice);
+  loaf.rotation.set(0.12, 0.62, 0);
   breadHand.add(loaf);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.1), new THREE.MeshLambertMaterial({ color: 0xd9a060 }));
-  top.position.y = 0.07;
-  breadHand.add(top);
 }
-handItem(breadHand, -0.36, -0.42, -0.7, -0.08);
-const flowersHand = new THREE.Group();
-{
-  const wrap = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 8),
-                              new THREE.MeshLambertMaterial({ color: 0xe8dcc0 }));
-  wrap.position.y = -0.02;
-  flowersHand.add(wrap);
-  for (const [sx, sz, sy] of [[0, 0, 0.14], [-0.04, 0.02, 0.11], [0.04, -0.02, 0.12], [0.02, 0.04, 0.1]]) {
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.14, 5), mat.leaf2);
-    stem.position.set(sx, sy - 0.02, sz);
-    flowersHand.add(stem);
-    const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.05, 7, 6),
-                                 petalMats[Math.floor(Math.random() * petalMats.length)]);
-    bloom.position.set(sx, sy + 0.06, sz);
-    flowersHand.add(bloom);
-  }
-}
+handItem(breadHand, -0.33, -0.31, -0.74, -0.04);
+const flowersHand = makeBouquetMesh(0xe8dcc0, 0xc83a4a, [0xe873a8, 0xf0c838, 0x9a6ae8, 0xf08038, 0xe04848], 0x6a4022);
 handItem(flowersHand, -0.32, -0.4, -0.68, -0.06);
 const letterHand = new THREE.Group();
 {
@@ -1620,13 +1931,20 @@ const basketHand = new THREE.Group();
   }
 }
 handItem(basketHand, -0.3, -0.46, -0.72);
+// Wooden tankard: staves, iron bands, a handle and a head of foam
 const mugHand = new THREE.Group();
 {
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.12, 10), new THREE.MeshLambertMaterial({ color: 0xc8b088 }));
-  mugHand.add(cup);
-  const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.02, 10), mat.white);
-  foam.position.y = 0.07;
-  mugHand.add(foam);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2;
+    addPart(mugHand, new THREE.BoxGeometry(0.031, 0.135, 0.012), i % 2 ? mat.wood : mat.woodL, Math.sin(a) * 0.054, 0, Math.cos(a) * 0.054, 0, a, 0);
+  }
+  addPart(mugHand, new THREE.CylinderGeometry(0.052, 0.052, 0.12, 12), mat.woodD, 0, -0.006, 0);
+  for (const y of [-0.045, 0.04]) addPart(mugHand, new THREE.CylinderGeometry(0.064, 0.064, 0.014, 16), mat.steel, 0, y, 0);
+  addPart(mugHand, new THREE.TorusGeometry(0.042, 0.011, 7, 14, Math.PI * 1.1), mat.wood, 0.058, 0, 0, 0, 0, -Math.PI * 0.55);
+  const foam = lambert(0xfcf6e6);
+  for (const [x, z, r] of [[0, 0, 0.042], [0.03, 0.012, 0.028], [-0.028, 0.018, 0.03], [-0.012, -0.03, 0.028], [0.022, -0.026, 0.026], [0.004, 0.034, 0.026]])
+    addPart(mugHand, new THREE.SphereGeometry(r, 9, 7), foam, x, 0.07, z).scale.y = 0.75;
+  addPart(mugHand, new THREE.SphereGeometry(0.014, 7, 6), foam, -0.02, 0.045, 0.06).scale.y = 2;
 }
 handItem(mugHand, 0.18, -0.38, -0.62);
 const cakeHand = new THREE.Group();
@@ -1700,36 +2018,22 @@ const trayHand = new THREE.Group();
   trayHand.add(roll);
 }
 handItem(trayHand, 0.04, -0.5, -0.72);
-// A sushi platter — a lacquered board with rolls and a dab of wasabi, so the
-// staff-party delivery is not just another café tray.
+// A sushi platter: maki on a pale wooden board, with ginger and wasabi
 const sushiHand = new THREE.Group();
 {
-  const board = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.025, 0.28),
-                               new THREE.MeshLambertMaterial({ color: 0x2a1e14 }));
-  sushiHand.add(board);
-  const riceM = new THREE.MeshLambertMaterial({ color: 0xf2ede0 });
-  const nariM = new THREE.MeshLambertMaterial({ color: 0x2a3a24 });
-  const rollSpots = [[-0.13, -0.07], [0, -0.07], [0.13, -0.07], [-0.065, 0.03], [0.065, 0.03]];
-  for (const [rx, rz] of rollSpots) {   // maki rolls: rice cylinder wrapped in a nori band
-    const rice = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 10), riceM);
-    rice.position.set(rx, 0.038, rz);
-    sushiHand.add(rice);
-    const nori = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.043, 0.05, 10, 1, true), nariM);
-    nori.position.set(rx, 0.038, rz);
-    nori.rotation.y = rx * 3;
-    sushiHand.add(nori);
-    const topM = new THREE.MeshLambertMaterial({ color: rx > 0.1 || rx < -0.1 ? 0xd9503c : 0xe89840 });
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 10), topM);
-    top.position.set(rx, 0.066, rz);
-    sushiHand.add(top);
+  addPart(sushiHand, new THREE.BoxGeometry(0.44, 0.025, 0.28), lambert(0xc99c66));
+  for (const x of [-0.14, 0.14]) addPart(sushiHand, new THREE.BoxGeometry(0.03, 0.03, 0.26), lambert(0xa87c4a), x, -0.026, 0);
+  const rice = lambert(0xfaf6ea), nori = lambert(0x18241c);
+  const salmon = lambert(0xf58656), tuna = lambert(0xb42a3a), cucumber = lambert(0x86b85c);
+  for (const [x, z, filling] of [[-0.13, -0.07, salmon], [0, -0.07, tuna], [0.13, -0.07, salmon], [-0.065, 0.03, cucumber], [0.065, 0.03, tuna]]) {
+    addPart(sushiHand, new THREE.CylinderGeometry(0.046, 0.046, 0.05, 14), nori, x, 0.038, z);
+    addPart(sushiHand, new THREE.CylinderGeometry(0.04, 0.04, 0.052, 14), rice, x, 0.039, z);
+    addPart(sushiHand, new THREE.CylinderGeometry(0.019, 0.019, 0.054, 10), filling, x, 0.0405, z);
   }
-  const gari = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 5), new THREE.MeshLambertMaterial({ color: 0xf0c8d0 }));
-  gari.scale.set(1, 0.35, 0.7);
-  gari.position.set(0.17, 0.02, 0.09);
-  sushiHand.add(gari);
-  const wasabi = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.03, 8), new THREE.MeshLambertMaterial({ color: 0x8ac83c }));
-  wasabi.position.set(-0.17, 0.03, 0.09);
-  sushiHand.add(wasabi);
+  const ginger = lambert(0xf2b8a8);
+  for (const [x, z, turn] of [[0.155, 0.085, 0.3], [0.18, 0.1, 1.2], [0.165, 0.105, 2.2]])
+    addPart(sushiHand, new THREE.SphereGeometry(0.032, 8, 5), ginger, x, 0.02 + turn * 0.004, z, 0.2, turn, 0).scale.set(1, 0.25, 0.65);
+  addPart(sushiHand, new THREE.ConeGeometry(0.03, 0.032, 8), lambert(0x9cb854), -0.17, 0.028, 0.09);
 }
 handItem(sushiHand, 0.02, -0.48, -0.74);
 // And a tennis racket, so the coach's errand is not another grocery basket.
@@ -1772,7 +2076,7 @@ function makeJavelinMesh(len = 2.4) {
   shaft.rotation.x = Math.PI / 2;
   shaft.castShadow = true;
   g.add(shaft);
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.3, 7), mat.metal);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.3, 7), mat.steel);
   head.rotation.x = Math.PI / 2;
   head.position.z = len / 2 + 0.13;
   g.add(head);
@@ -1801,7 +2105,7 @@ const hands = { bucket, bread: breadHand, letter: letterHand, boat: boatHand,
 // takes another quest's loaf with it. Repeats are clones of the first.
 const carriedFor = {};   // item -> the quests it is being carried for
 const spares = {};       // item -> the clones shown beside the first
-const SPARE_GAP = { letter: 0.12 };   // clear of a second loaf as well
+const SPARE_GAP = { letter: 0.12 }, SPARE_LIFT = { letter: [0.05, 0.09] };   // clear of a second loaf as well: up, nearer
 function carry(key, questId) {
   (carriedFor[key] = carriedFor[key] || new Set()).add(questId);
   showCarried(key);
@@ -1823,6 +2127,9 @@ function showCarried(key) {
     const step = (size.x + (SPARE_GAP[key] || 0.03)) * (hands[key].position.x > 0 ? -1 : 1);
     spare.position.copy(hands[key].position);
     spare.position.x += step * (list.length + 1);
+    const [up, near] = SPARE_LIFT[key] || [0, 0];
+    spare.position.y += up;
+    spare.position.z += near;
     list.push(spare);
     hands[key].parent.add(spare);
   }
@@ -1832,6 +2139,7 @@ function showCarried(key) {
 const greeted = new Set();
 
 function updateMarkers() {
+  showGhosts();
   const want = new Map();
   for (const q of quests) {
     if (q.state === 'ready') want.set(q.turnin, '?');

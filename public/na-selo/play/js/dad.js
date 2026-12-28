@@ -1037,7 +1037,7 @@ function makeToolCrate() {
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.6), mat.woodD);
   box.position.y = 0.25; box.castShadow = true; g.add(box);
   for (const py of [0.08, 0.44]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.64), mat.metal);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.64), mat.steel);
     band.position.y = py; g.add(band);
   }
   return g;
@@ -1213,33 +1213,51 @@ function makeDuffelProp(colour) {
 // but kept as its own prop: sharing `hands.flowers` with "A Fresh Bouquet"
 // meant finishing this quest could leave you holding flowers forever if that
 // unrelated side quest was still active — now the two can never collide.
-const tableFlowersHand = new THREE.Group();
-{
-  const wrap = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 8),
-                              new THREE.MeshLambertMaterial({ color: 0xe8dcc0 }));
-  wrap.position.y = -0.02;
-  tableFlowersHand.add(wrap);
-  for (const [sx, sz, sy] of [[0, 0, 0.14], [-0.04, 0.02, 0.11], [0.04, -0.02, 0.12], [0.02, 0.04, 0.1]]) {
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.14, 5), mat.leaf2);
-    stem.position.set(sx, sy - 0.02, sz);
-    tableFlowersHand.add(stem);
-    const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.05, 7, 6),
-                                 petalMats[Math.floor(Math.random() * petalMats.length)]);
-    bloom.position.set(sx, sy + 0.06, sz);
-    tableFlowersHand.add(bloom);
+const tableFlowersHand = makeBouquetMesh(0xf4f0e8, 0x2f5fb8, [0x3f6fd8, 0xf6f6f2, 0x8fb8f0, 0xf6f6f2, 0x3f6fd8], 0xf0cc48);
+// The same blue and white flowers, growing in a clump
+function makeTableFlowersPatch() {
+  const g = new THREE.Group(), eye = lambert(0xf0cc48);
+  const cols = [0x3f6fd8, 0xf6f6f2, 0x8fb8f0].map(lambert);
+  for (const [i, x, z, h] of [[0, 0, 0, 0.36], [1, -0.13, 0.05, 0.28], [2, 0.12, 0.07, 0.3], [1, 0.07, -0.12, 0.33], [0, -0.09, -0.11, 0.25]]) {
+    addPart(g, new THREE.CylinderGeometry(0.01, 0.014, h, 5), mat.leaf2, x, h / 2, z);
+    addPart(g, new THREE.SphereGeometry(0.055, 7, 5), mat.leaf2, x + 0.04, h * 0.35, z, 0, 0, 0.6).scale.set(1, 0.18, 0.4);
+    addBloom(g, cols[i], eye, x, h, z, 1.05);
   }
+  return g;
 }
 handItem(tableFlowersHand, -0.32, -0.4, -0.68, -0.06);
 hands.tableFlowers = tableFlowersHand;
+// Wolf prints: a pad and four toes each
 function makeTracksProp() {
   const g = new THREE.Group();
-  const m = new THREE.MeshLambertMaterial({ color: 0x4a4034 });
+  const m = lambert(0x4a4034);
   for (let i = 0; i < 5; i++) {
-    const paw = new THREE.Mesh(new THREE.CircleGeometry(0.13, 8), m);
-    paw.rotation.x = -Math.PI / 2;
+    const paw = new THREE.Group();
+    addPart(paw, new THREE.CircleGeometry(0.085, 10), m, 0, 0, 0, -Math.PI / 2, 0, 0).scale.x = 1.2;
+    for (const [x, z] of [[-0.105, 0.08], [-0.042, 0.135], [0.042, 0.135], [0.105, 0.08]])
+      addPart(paw, new THREE.CircleGeometry(0.036, 8), m, x, 0, z, -Math.PI / 2, 0, 0);
     paw.position.set((i % 2) * 0.4 - 0.2, 0.028, i * 0.55);
+    paw.rotation.y = (i % 2 ? -1 : 1) * 0.12;
     g.add(paw);
   }
+  return g;
+}
+// Kill site: churned earth, hoofprints, a torn halter and grey mane
+function makeKillSiteProp() {
+  const g = new THREE.Group();
+  const earth = lambert(0x5a4632), wet = lambert(0x3e3024), leather = lambert(0x7a4a28), mane = lambert(0xb4b4b8);
+  for (const [x, z, r, sx] of [[0, 0, 0.8, 1.3], [0.8, 0.6, 0.5, 1.2], [-0.8, 0.5, 0.45, 1.4], [0.2, 1.2, 0.5, 1.5]])
+    addPart(g, new THREE.CircleGeometry(r, 9), earth, x, 0.024 + r * 0.004, z, -Math.PI / 2, 0, x).scale.x = sx;
+  for (const [x, z, a] of [[-0.35, 0.1, 0.3], [0.3, -0.25, 1.2], [0.85, 0.65, 2.1], [-0.8, 0.5, 4], [0.1, 1.15, 5.2]])
+    addPart(g, new THREE.RingGeometry(0.07, 0.12, 12, 1, 0, Math.PI * 1.5), wet, x, 0.034, z, -Math.PI / 2, 0, a);
+  for (let i = 0; i < 9; i++)
+    addPart(g, new THREE.IcosahedronGeometry(0.05 + (i % 3) * 0.025, 0), i % 2 ? earth : wet,
+            Math.cos(i * 2.4) * (0.5 + i * 0.09), 0.04, 0.4 + Math.sin(i * 2.4) * (0.4 + i * 0.07), i, i, 0);
+  addPart(g, new THREE.TorusGeometry(0.16, 0.02, 5, 16, Math.PI * 1.6), leather, 0.1, 0.06, 0.45, -Math.PI / 2, 0, 0.5);
+  addPart(g, new THREE.BoxGeometry(0.34, 0.015, 0.045), leather, 0.4, 0.05, 0.3, 0, 0.5, 0);
+  addPart(g, new THREE.TorusGeometry(0.035, 0.009, 5, 12), mat.steel, 0.24, 0.06, 0.4, -Math.PI / 2, 0, 0);
+  for (let i = 0; i < 6; i++)
+    addPart(g, new THREE.BoxGeometry(0.26, 0.008, 0.012), mane, -0.4, 0.045 + i * 0.004, 0.65 + i * 0.022, 0, i * 0.22 - 0.5, 0);
   return g;
 }
 function makeLetterProp() {
@@ -1255,29 +1273,40 @@ function makeLetterProp() {
   g.add(seal);
   return g;
 }
+// The quay letter, pinned down by a beach stone
+function makeWeightedLetterProp() {
+  const g = makeLetterProp();
+  addPart(g, new THREE.SphereGeometry(0.075, 9, 7), riverMat.stone, -0.055, 0.06, -0.035, 0, 0.6, 0).scale.set(1.25, 0.65, 0.9);
+  return g;
+}
+// English saddle: dipped seat, curved flaps, girth straps and stirrups
 function makeSaddleProp() {
   const g = new THREE.Group();
-  const leather = new THREE.MeshLambertMaterial({ color: 0x6a4028 });
-  const trim = new THREE.MeshLambertMaterial({ color: 0x3a2a1a });
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.42), leather);
-  seat.position.y = 0.14;
-  seat.castShadow = true;
-  g.add(seat);
-  const cantle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.06), leather);
-  cantle.position.set(0, 0.2, 0.19);
-  g.add(cantle);
-  const pommel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.09, 0.05), leather);
-  pommel.position.set(0, 0.18, -0.19);
-  g.add(pommel);
-  for (const sx of [-0.15, 0.15]) {
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 0.04), trim);
-    strap.position.set(sx, 0.02, 0);
-    strap.castShadow = true;
-    g.add(strap);
-    const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 6, 10), trim);
-    stirrup.position.set(sx, -0.1, 0);
-    stirrup.rotation.x = Math.PI / 2;
-    g.add(stirrup);
+  const leather = new THREE.MeshLambertMaterial({ color: 0x8a5230, side: THREE.DoubleSide });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x5e3620, side: THREE.DoubleSide });
+  const pad = lambert(0xe8dfca);
+  // a sheet bent over the horse's back: x across, z front to back
+  const sheet = (half, from, to, height, m) => {
+    const geo = new THREE.PlaneGeometry(1, 1, 12, 10), p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) * 2, v = p.getY(i) + 0.5, z = from + (to - from) * v;
+      const wide = half * (0.72 + 0.28 * Math.sin(v * Math.PI));
+      p.setXYZ(i, Math.sin(u * 1.35) * wide, height(v) - (1 - Math.cos(u * 1.35)) * half * 1.35, z);
+    }
+    geo.computeVertexNormals();
+    return addPart(g, geo, m);
+  };
+  const dip = v => 0.3 + Math.pow(Math.abs(v - 0.45) * 2, 2.2) * 0.075;
+  sheet(0.2, -0.25, 0.25, () => 0.265, pad);
+  sheet(0.185, -0.21, 0.13, () => 0.282, dark);
+  sheet(0.125, -0.22, 0.23, dip, leather);
+  addPart(g, new THREE.TorusGeometry(0.085, 0.02, 7, 14, Math.PI), leather, 0, 0.3, 0.215, -0.3, 0, 0).scale.y = 0.9;
+  addPart(g, new THREE.TorusGeometry(0.055, 0.017, 7, 12, Math.PI), leather, 0, 0.32, -0.21, 0.3, 0, 0);
+  for (const side of [-1, 1]) {
+    addPart(g, new THREE.BoxGeometry(0.012, 0.1, 0.026), dark, side * 0.188, 0.11, -0.03);
+    addPart(g, new THREE.TorusGeometry(0.035, 0.007, 6, 14, Math.PI), mat.steel, side * 0.188, 0.035, -0.03, 0, Math.PI / 2, 0);
+    addPart(g, new THREE.BoxGeometry(0.026, 0.008, 0.08), mat.steel, side * 0.188, 0.033, -0.03);
+    addPart(g, new THREE.SphereGeometry(0.009, 6, 5), lambert(0xe0b63e), side * 0.09, 0.315, -0.17);
   }
   return g;
 }
@@ -1294,20 +1323,41 @@ function makeTimberProp() {
 function makeIronProp() {
   const g = new THREE.Group();
   for (let i = 0; i < 4; i++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.2), mat.metal);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.2), mat.steel);
     bar.position.set((i % 2) * 0.16 - 0.08, 0.06 + Math.floor(i / 2) * 0.11, 0);
     bar.castShadow = true;
     g.add(bar);
   }
   return g;
 }
+// Three broadheads for the hunt, tied with cord
 function makeArrowBundle() {
   const g = new THREE.Group();
-  for (let i = 0; i < 3; i++) {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 6), mat.woodL);
-    shaft.rotation.set(Math.PI / 2.6, i * 0.4, 0);
-    shaft.position.set(i * 0.08, 0.28, 0);
-    g.add(shaft);
+  for (const [x, z, lean] of [[-0.045, 0, 0.09], [0.045, 0.01, -0.09], [0, 0.05, 0]]) {
+    const arrow = makeArrowStick(0x6a5a48, 0xd8d0bc, true);
+    arrow.position.set(x * 0.5, 0, z);
+    arrow.rotation.z = lean;
+    g.add(arrow);
+  }
+  addPart(g, new THREE.CylinderGeometry(0.055, 0.055, 0.05, 9), lambert(0xc8a468), 0, 0.42, 0.018);
+  return g;
+}
+// Leather quiver of target arrows, feathers up
+function makeQuiverProp() {
+  const g = new THREE.Group();
+  const hide = lambert(0x8a5a30), trim = lambert(0x4a2e1a);
+  addPart(g, new THREE.CylinderGeometry(0.085, 0.055, 0.62, 12), hide, 0, 0.25, 0);
+  for (const [y, r] of [[-0.04, 0.06], [0.54, 0.092]])
+    addPart(g, new THREE.CylinderGeometry(r, r, 0.045, 12), trim, 0, y, 0);
+  addPart(g, new THREE.CylinderGeometry(0.075, 0.075, 0.01, 12), mat.dark, 0, 0.563, 0);
+  // shoulder strap hanging slack, and a stitched cross
+  addPart(g, new THREE.TorusGeometry(0.26, 0.011, 5, 18, Math.PI), trim, -0.07, 0.26, 0, 0, 0, Math.PI / 2 + 0.05).scale.y = 0.38;
+  for (const t of [-0.7, 0.7]) addPart(g, new THREE.BoxGeometry(0.012, 0.16, 0.012), trim, 0, 0.3, 0.073, -0.05, 0, t);
+  for (const [x, z] of [[-0.035, -0.015], [0.035, -0.02], [0, 0.035], [0.005, -0.045]]) {
+    const arrow = makeArrowStick(0xf0c830, 0x2f6fc0);
+    arrow.position.set(x, 0.03, z);
+    arrow.rotation.set(z * 1.5, x * 20, -x * 1.5);
+    g.add(arrow);
   }
   return g;
 }
@@ -1326,7 +1376,7 @@ function makePicksProp() {
                               new THREE.MeshLambertMaterial({ color: 0x6a4028 }));
   g.add(roll);
   for (let i = 0; i < 5; i++) {
-    const pick = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.26), mat.metal);
+    const pick = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.26), mat.steel);
     pick.position.set(-0.12 + i * 0.06, 0.025, -0.05);
     g.add(pick);
   }
@@ -1334,13 +1384,13 @@ function makePicksProp() {
 }
 function makeOilCanProp() {
   const g = new THREE.Group();
-  const can = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 12), mat.metal);
+  const can = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 12), mat.steel);
   can.position.y = 0.09;
   g.add(can);
   const top = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.08, 12), dadRed);
   top.position.y = 0.22;
   g.add(top);
-  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.016, 0.2, 6), mat.metal);
+  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.016, 0.2, 6), mat.steel);
   spout.position.set(0.05, 0.32, 0);
   spout.rotation.z = -0.5;
   g.add(spout);
@@ -1420,7 +1470,7 @@ dadHand('spikes', 'firstlesson', makeSpikeShoeProp(0xd94848), 0.45, LEFT, [0.45,
         step => step >= 1);
 dadHand('wolfArrows', 'wolfhunt', makeArrowBundle(), 0.45, LEFT, [0.3, 0.3, 0],
         (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
-dadHand('saddle', 'stablewatch', makeSaddleProp(), 0.6, [-0.32, -0.36, -0.75], [0.25, 0.6, 0],
+dadHand('saddle', 'stablewatch', makeSaddleProp(), 0.6, [-0.32, -0.42, -0.75], [0.3, 1.95, 0],
         step => step === 1 || step === 2);
 dadHand('lockPicks', 'strongbox', makePicksProp(), 0.6, [-0.32, -0.32, -0.68], [0.5, 0.2, 0],
         step => step === 1 || step === 2);
@@ -1434,7 +1484,7 @@ dadHand('iron', 'bridge', makeIronProp(), 0.32, [0.34, -0.38, -0.8], [0.1, -0.5,
         (step, n) => (step === 1 && n > 0) || step === 2);
 dadHand('goggles', 'lakerun', makeGogglesProp(), 0.7, [-0.3, -0.34, -0.68], [0.2, 0.3, 0],
         step => step === 1 || step === 2);
-dadHand('quiverArrows', 'steadyhand', makeArrowBundle(), 0.45, LEFT, [0.3, 0.3, 0],
+dadHand('quiverArrows', 'steadyhand', makeQuiverProp(), 0.45, LEFT, [0.3, 0.3, 0],
         (step, n) => (step === 0 && n > 0) || step === 1 || step === 2);
 dadHand('foundersCup', 'founderscup', makeCupProp(), 0.65, [-0.32, -0.46, -0.72], [0, 0.3, 0],
         step => step >= 3);
@@ -1552,7 +1602,7 @@ stagePoints('wolftracks', 0, [[104, -43.5], [118, -68], [98, -70], [131, -44]], 
 // Sits right at the corner of the training field — same prints as the stage 0
 // spots, so it has to stay hidden until then or it reads as one more track you
 // can't pick up (see updateWolves, which reveals it once step one is done).
-const killSitePoint = stagePoint('wolftracks', 1, 136, -58, 3.0, 'Press E to look at what is left here', null, makeTracksProp(),
+const killSitePoint = stagePoint('wolftracks', 1, 139.9, -57.2, 3.0, 'Press E to look at what is left here', null, makeKillSiteProp(),
            q => { toast('A grey mare, and the ground churned for twenty yards. Five sets of prints.'); stageHit(q); return 'keep'; });
 killSitePoint.mesh.visible = false;
 stagePoint('wolftracks', 2, spN.groom.group.position.x + 1.4, spN.groom.group.position.z + 1.2, 2.6,
@@ -1561,7 +1611,7 @@ stagePoint('wolftracks', 2, spN.groom.group.position.x + 1.4, spN.groom.group.po
 
 // -- 6. wolfhunt: arrows, the bow, the pack (see updateWolves), the paddock gate --
 stagePoints('wolfhunt', 0, [[168, -47], [176, -52], [184, -45]], 2.2,
-            'Press E to pick up the arrow', 'Arrow', makeArrowBundle);
+            'Press E to pick up the arrow', 'Arrow', () => makeArrowProp(0x6a5a48, 0xd8d0bc, true));
 stagePoint('wolfhunt', 1, spN.archer.group.position.x + 1.2, spN.archer.group.position.z + 1.2, 2.6,
            'Press E to ask for a bow', null, null,
            q => { toast('"Take mine. Bring it back strung, or not at all."'); stageHit(q); });
@@ -1598,7 +1648,7 @@ stagePoint('strongbox', 2, STRONGBOX[0], STRONGBOX[1], 2.0,
 // -- 10. letters: three on the job, one at the quay, then read them --
 stagePoints('letters', 0, [[126, -88], [194, 78], [98, 74]], 2,
             'Press E to pick up the letter', 'Letter', makeLetterProp);
-stagePoint('letters', 1, 172, -70, 2.4, 'Press E to lift the stone at the quay', null, makeLetterProp(),
+stagePoint('letters', 1, 172, -70, 2.4, 'Press E to lift the stone at the quay', null, makeWeightedLetterProp(),
            q => { toast('The last one he wrote out here, and never posted either.'); stageHit(q); return 'keep'; }, 0.72);
 stagePoint('letters', 2, BUNGALOW.x + 1.2, BUNGALOW.z + 1.5, 2.2,
            'Press E to sit and read the letters', null, null,
@@ -1660,7 +1710,7 @@ stagePoints('lakerun', 1, [[POOL_WATER.x0 - 2.6, POOL.z], [POOL_WATER.x1 + 2.6, 
 
 // -- 16. steadyhand: arrows, the round, the quiver back --
 stagePoints('steadyhand', 0, [[170, -55], [182, -43], [190, -56], [176, -57]], 2.2,
-            'Press E to pick up the arrow', 'Arrow', makeArrowBundle);
+            'Press E to pick up the arrow', 'Arrow', () => makeArrowProp(0xf0c830, 0x2f6fc0));
 stagePoint('steadyhand', 2, spN.archer.group.position.x + 1.2, spN.archer.group.position.z + 1.2, 2.6,
            'Press E to hand the quiver back', null, null,
            q => { toast('"Thirty? On six arrows? Your father shot twenty-two."'); stageHit(q); return 'keep'; });
@@ -1689,7 +1739,7 @@ stagePoint('threeplates', 0, -45.4, -31.6, 2.4, 'Press E to set a third place at
 stagePoint('threeplates', 1, 62.4, 6.4, 2.6, 'Press E to ask the baker for a loaf', null, null,
            q => { carry('bread', 'threeplates');
                   toast('"For the three of you? Take the big one."'); stageHit(q); return 'keep'; });
-stagePoint('threeplates', 2, 11, 45, 2.6, 'Press E to pick flowers for the table', null, makeFlowerMesh(),
+stagePoint('threeplates', 2, 12.4, 46.2, 2.6, 'Press E to pick flowers for the table', null, makeTableFlowersPatch(),
            q => { putDown('bread', 'threeplates');
                   carry('tableFlowers', 'threeplates');
                   toast('The ones your mother always liked.'); stageHit(q); return 'keep'; });

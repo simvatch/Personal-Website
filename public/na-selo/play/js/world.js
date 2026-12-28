@@ -864,6 +864,12 @@ function hillHeightAt(x, z) {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(half * 2, top, half * 2),
                                 t % 3 === 0 ? rockM : grassM);
     slab.position.set(HILL.x, top / 2, HILL.z);
+    // the summit wears the same lawn as the village
+    if (t === HILL.tiers) {
+      const uv = slab.geometry.attributes.uv, p = slab.geometry.attributes.position;
+      for (let i = 8; i < 12; i++) uv.setXY(i, HILL.x + p.getX(i), -HILL.z - p.getZ(i));
+      slab.material = [grassM, grassM, lawnMat, grassM, grassM, grassM];
+    }
     slab.receiveShadow = true;
     slab.castShadow = true;
     scene.add(slab);
@@ -1039,14 +1045,37 @@ for (let i = 0; i < 14; i++) {
   hill.scale.y = 0.55;
   scene.add(hill);
 }
-const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-for (let i = 0; i < 10; i++) {
-  const cloud = new THREE.Group();
-  for (let j = 0; j < 4; j++) {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 3, 8, 6), cloudMat);
-    puff.position.set(j * 4 - 6 + Math.random() * 2, Math.random() * 1.5, Math.random() * 3);
-    cloud.add(puff);
+// Soft white clouds: rounded tops, flat pale undersides, all in one mesh
+{
+  const P = [], C = [], I = [];
+  const top = new THREE.Color(0xffffff), under = new THREE.Color(0xd3e2ee), tint = new THREE.Color();
+  for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2 + Math.random() * 0.3, far = 40 + Math.random() * 150;
+    const cx = 60 + Math.cos(a) * far * 1.3, cz = Math.sin(a) * far, cy = 62 + Math.random() * 22;
+    const size = 0.9 + Math.random() * 0.6, turn = Math.random() * 6, puffs = 6 + (i % 3);
+    for (let j = 0; j < puffs; j++) {
+      const t = j / (puffs - 1) - 0.5, r = (6.2 - Math.abs(t) * 7 + Math.random() * 1.4) * size;
+      const along = t * 26 * size, side = (Math.random() - 0.5) * 6 * size;
+      const px = cx + Math.cos(turn) * along - Math.sin(turn) * side, pz = cz + Math.sin(turn) * along + Math.cos(turn) * side;
+      const s = new THREE.SphereGeometry(r, 16, 11), p = s.attributes.position, base = P.length / 3;
+      for (let k = 0; k < p.count; k++) {
+        const y = Math.max(p.getY(k) * 0.8, -r * 0.16);
+        P.push(px + p.getX(k), cy + y, pz + p.getZ(k));
+        tint.copy(under).lerp(top, Math.min(1, Math.max(0, (y / r + 0.16) * 2.2)));
+        C.push(tint.r, tint.g, tint.b);
+      }
+      for (const k of s.index.array) I.push(base + k);
+    }
   }
-  cloud.position.set((Math.random() - 0.5) * 220, 45 + Math.random() * 15, (Math.random() - 0.5) * 220);
-  scene.add(cloud);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  geo.setIndex(I);
+  const cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  // far clouds stay whole on the lower settings, which stop drawing sooner
+  cloudMat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\ngl_Position.z = min(gl_Position.z, gl_Position.w * 0.99999);');
+  };
+  scene.add(new THREE.Mesh(geo, cloudMat));
 }

@@ -78,7 +78,7 @@ function batchObserve() {
 }
 function batchKey(m) {
   const t = m.material;
-  if (Array.isArray(t) || t.map || t.transparent || t.isShaderMaterial || !m.geometry.attributes.normal) return null;
+  if (m.isInstancedMesh || t.vertexColors || Array.isArray(t) || t.map || t.transparent || t.isShaderMaterial || !m.geometry.attributes.normal) return null;
   if (!t.isMeshLambertMaterial && !t.isMeshBasicMaterial) return null;
   if (t.emissive && t.emissive.getHex()) return null;
   return [t.type, t.side, t.flatShading, t.fog, m.castShadow, m.receiveShadow, m.layers.mask, m.renderOrder].join();
@@ -176,6 +176,13 @@ const GFX = { level: 0, choice: 'auto', frame: 0, sum: 0, n: 0, last: 0, warm: 0
 try { GFX.choice = localStorage.getItem(GFX_KEY) || 'auto'; } catch (e) { /* ignore */ }
 
 function gfx() { return GFX_LEVELS[GFX.level]; }
+// Only the grass near enough to see
+function showGrass() {
+  for (const t of grassTufts) {
+    const c = t.boundingSphere.center;
+    t.visible = GFX.level < 2 && Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < 85;
+  }
+}
 function setGfx(level) {
   GFX.level = Math.max(0, Math.min(GFX_LEVELS.length - 1, level));
   const g = gfx();
@@ -184,6 +191,7 @@ function setGfx(level) {
   camera.updateProjectionMatrix();
   scene.fog.near = g.fog[0];
   scene.fog.far = g.fog[1];
+  showGrass();
   sun.castShadow = g.shadow > 0;
   if (g.shadow && sun.shadow.mapSize.x !== g.shadow) {
     sun.shadow.mapSize.set(g.shadow, g.shadow);
@@ -218,6 +226,7 @@ function gfxStart() {
 // Called every frame, before the picture is drawn
 function gfxTick(now) {
   GFX.frame++;
+  showGrass();
   if (GFX.frame === 40) {
     batchScenery();
     if (!GFX.settled) {
