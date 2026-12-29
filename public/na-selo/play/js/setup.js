@@ -208,26 +208,12 @@ function addPath(x, z, w, d, rotY = 0) {
   p.receiveShadow = true;
   scene.add(p);
 }
-// Plaza (with the same hole cut out so the well shaft shows through)
-{
-  const plazaShape = new THREE.Shape();
-  plazaShape.moveTo(-9, -9);
-  plazaShape.lineTo(9, -9);
-  plazaShape.lineTo(9, 9);
-  plazaShape.lineTo(-9, 9);
-  const hole = new THREE.Path();
-  hole.absarc(0, 0, 1.3, 0, Math.PI * 2, true);
-  plazaShape.holes.push(hole);
-  const plaza = new THREE.Mesh(new THREE.ShapeGeometry(plazaShape, 24), mat.path);
-  plaza.rotation.x = -Math.PI / 2;
-  plaza.position.y = 0.02;
-  plaza.receiveShadow = true;
-  scene.add(plaza);
-}
-addPath(0, -32, 4, 46);
-addPath(0, 32, 4, 46);
-addPath(-32, 0, 4, 46, Math.PI / 2);
-addPath(32, 0, 4, 46, Math.PI / 2);
+// The lanes, from the pavement of the inner ring road outwards. The plaza and the
+// lanes across the green are paved in plaza.js.
+addPath(0, -38.8, 4, 32.4);
+addPath(0, 38.8, 4, 32.4);
+addPath(-38.8, 0, 4, 32.4, Math.PI / 2);
+addPath(38.8, 0, 4, 32.4, Math.PI / 2);
 addPath(0, -57, 3.4, 8); // lane extension to the big house
 addPath(0, 60, 4, 16);              // north lane extension (new houses)
 addPath(-60, 0, 4, 16, Math.PI / 2); // west lane extension (new houses)

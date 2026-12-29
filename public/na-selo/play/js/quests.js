@@ -1447,6 +1447,7 @@ addPoint('festival', 0, 0, 3.4, 'Press E to hang the festival lantern', null, nu
 const wellLantern = makeLanternMesh(1.6);
 wellLantern.position.set(0.62, 2.02, 0);
 wellLantern.visible = false;
+addPart(wellLantern, new THREE.CylinderGeometry(0.012, 0.012, 0.27, 6), mat.metal, 0, 0.365, 0);   // its hook, up to the bar
 scene.add(wellLantern);
 
 // festival decorations: strings of flags between the plaza lamps + warm light at the well
@@ -1673,14 +1674,15 @@ for (const L of lampDefs) {
     cx.fillStyle = c; cx.fillRect(14 + i * 62, 30, 44, 44);
     cx.fillStyle = '#f0e2c0';
   });
-  const banner = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.52),
-    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide }));
-  banner.position.set(0, 1.65, 2.1);
-  scene.add(banner);
-  for (const bx of [-0.72, 0.72]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.95, 0.07), mat.woodD);
-    post.position.set(bx, 0.975, 2.1);
-    scene.add(post);
+  const map = new THREE.CanvasTexture(cv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  // it glows a little, so the order can be read after dark. The frame is in plaza.js
+  const face = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.25 });
+  for (const s of [1, -1]) {             // the right way round from either side
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.52), face);
+    banner.position.set(0, 1.65, 2.1 + s * 0.016);
+    banner.rotation.y = s > 0 ? 0 : Math.PI;
+    scene.add(banner);
   }
 }
 
@@ -1766,8 +1768,7 @@ let statuePlaced = 0;
 {
   const plinthG = new THREE.Group();
   const stoneMat = new THREE.MeshLambertMaterial({ color: 0x8d8d85 });
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.7, 1.35), stoneMat);
-  plinth.position.y = 0.35; plinth.castShadow = true; plinthG.add(plinth);
+  // (the plinth itself, 0.7 high, is modelled in plaza.js)
   // the very pieces that were gathered, each broken face set into the one before it
   const founder = new THREE.Group();
   founder.position.y = 0.7;

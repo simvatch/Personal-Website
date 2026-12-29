@@ -494,7 +494,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
 
   const dark = new THREE.Color(0xf4ecd2), warm = new THREE.Color(0xffe2a0);
   return {
-    paveM, kerbM, pave, lamps, benches, kindAt, lift, ways, lots, isLot, TOP,
+    paveM, rowM, kerbM, pave, lamps, benches, kindAt, lift, ways, lots, isLot, TOP,
     glow: glowTex,
     setDead(list) { dead = new Set(list); relight(); },
     night(n) {

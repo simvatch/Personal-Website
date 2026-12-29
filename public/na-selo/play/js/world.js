@@ -257,60 +257,11 @@ buildGarage(-39.25, -30);
 addRoad(-39.25, -15, 4, 24.5, 0.018);
 addPath(-42.6, -25, 6.5, 2.2);
 
-// ---------- Well (real shaft: hole in the ground, water at the bottom) ----------
-{
-  const well = new THREE.Group();
-  const stoneOpen = new THREE.MeshLambertMaterial({ color: 0x8f8f8f, side: THREE.DoubleSide });
-  const shaftMat  = new THREE.MeshLambertMaterial({ color: 0x55524c, side: THREE.DoubleSide });
-  const deepWater = new THREE.MeshLambertMaterial({ color: 0x2e5f92 });
-
-  // outer stone ring (open-ended so you can look down inside)
-  const outer = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.52, 1.0, 14, 1, true), stoneOpen);
-  outer.position.y = 0.5;
-  outer.castShadow = outer.receiveShadow = true;
-  well.add(outer);
-  // flat rim on top of the ring
-  const rim = new THREE.Mesh(new THREE.RingGeometry(1.26, 1.5, 14), mat.stoneD);
-  rim.rotation.x = -Math.PI / 2;
-  rim.position.y = 1.0;
-  well.add(rim);
-  // shaft wall descending below ground level
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 3.6, 14, 1, true), shaftMat);
-  shaft.position.y = -0.8;
-  well.add(shaft);
-  // water at the bottom of the shaft
-  const water = new THREE.Mesh(new THREE.CircleGeometry(1.28, 14), deepWater);
-  water.rotation.x = -Math.PI / 2;
-  water.position.y = -2.3;
-  well.add(water);
-
-  // posts, crossbar, rope and hanging pail, roof
-  for (const sx of [-1.2, 1.2]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 0.18), mat.wood);
-    post.position.set(sx, 1.6, 0);
-    post.castShadow = true;
-    well.add(post);
-  }
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 8), mat.woodD);
-  bar.rotation.z = Math.PI / 2;
-  bar.position.y = 2.55;
-  well.add(bar);
-  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.15, 6),
-                              new THREE.MeshLambertMaterial({ color: 0xb8a878 }));
-  rope.position.y = 1.98;
-  well.add(rope);
-  const pail = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.2, 10), mat.wood);
-  pail.position.y = 1.32;
-  pail.castShadow = true;
-  well.add(pail);
-  const wroof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1, 4), mat.roof2);
-  wroof.position.y = 3.1;
-  wroof.rotation.y = Math.PI / 4;
-  wroof.castShadow = true;
-  well.add(wroof);
-  scene.add(well);
-  addObstacle(0, 0, 1.6, 1.6);
-}
+// ---------- What plaza.js draws ----------
+// Here is only what you bump into. The well (a real shaft, down through the hole
+// in the ground), lamp posts, fences and crates are modelled in plaza.js.
+const PROPS = { lamps: [], fences: [], crates: [] };
+addObstacle(0, 0, 1.6, 1.6);           // the well
 
 // ---------- Trees ----------
 // Only the trunk's footprint is laid down here. landscape.js grows the tree once
@@ -334,20 +285,7 @@ for (const [x, z] of treeSpots) buildTree(x, z, 0.85 + NATURE.hash(x, z, 1) * 0.
 // ---------- Fences ----------
 function buildFence(x1, z1, x2, z2) {
   const dx = x2 - x1, dz = z2 - z1;
-  const len = Math.hypot(dx, dz);
-  const n = Math.max(2, Math.round(len / 2));
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.1, 0.16), mat.woodD);
-    post.position.set(x1 + dx * t, 0.55, z1 + dz * t);
-    post.castShadow = true;
-    scene.add(post);
-  }
-  const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.1), mat.wood);
-  rail.position.set((x1 + x2) / 2, 0.85, (z1 + z2) / 2);
-  rail.rotation.y = -Math.atan2(dz, dx);
-  rail.castShadow = true;
-  scene.add(rail);
+  PROPS.fences.push([x1, z1, x2, z2]);
   addObstacle((x1 + x2) / 2, (z1 + z2) / 2, Math.abs(dx) / 2 + 0.15, Math.abs(dz) / 2 + 0.15, 0, 1.2);
 }
 buildFence(-9, -10, -9, -19);
@@ -359,13 +297,7 @@ buildFence(10, 9, 19, 9);
 
 // ---------- Lamp posts ----------
 function buildLamp(x, z) {
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3, 8), mat.metal);
-  pole.position.set(x, 1.5, z);
-  pole.castShadow = true;
-  scene.add(pole);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), mat.lamp);
-  head.position.set(x, 3.1, z);
-  scene.add(head);
+  PROPS.lamps.push([x, z]);
   const glow = new THREE.PointLight(0xffdf90, 6, 12, 2);
   glow.position.set(x, 3, z);
   scene.add(glow);
@@ -380,11 +312,7 @@ buildLamp(59, 5);
 
 // ---------- Crates ----------
 function buildCrate(x, z, s = 0.9) {
-  const c = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat.wood);
-  c.position.set(x, s / 2, z);
-  c.rotation.y = Math.random() * 0.8;
-  c.castShadow = c.receiveShadow = true;
-  scene.add(c);
+  PROPS.crates.push([x, z, s]);
   addObstacle(x, z, s * 0.6, s * 0.6, 0, s);
 }
 buildCrate(-11.5, -12);

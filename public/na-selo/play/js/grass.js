@@ -24,7 +24,7 @@ const grassTufts = [];
     if (box.min.y < 0.5 && box.max.y > -1) mark(box);
   });
   for (const r of roadRects) mark({ min: { x: r.minX, z: r.minZ }, max: { x: r.maxX, z: r.maxZ } });
-  for (const [x0, x1, z0, z1] of STREET.pave) mark({ min: { x: x0, z: z0 }, max: { x: x1, z: z1 } });
+  for (const [x0, x1, z0, z1] of [...STREET.pave, ...PLAZA.pave]) mark({ min: { x: x0, z: z0 }, max: { x: x1, z: z1 } });
   for (const o of obstacles)
     if (o.minY < 0.5) mark({ min: { x: o.minX, z: o.minZ }, max: { x: o.maxX, z: o.maxZ } });
   const clear = (x, z) => natureClear(x, z) && !(taken.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) || [])
