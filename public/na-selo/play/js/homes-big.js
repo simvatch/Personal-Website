@@ -404,12 +404,12 @@ HOMES.south = (x, z) => {
     P.pic(g, 3.83, 2.15, .75, -PI / 2, .8, .5, 0);
     P.rug(g, 2.3, 1.25, 2.3, 2.1, kilim(0x8a2f28, 0xf0d8a0));
     P.sofa(g, .95, 1.35, PI / 2, red, cloth(0xd9a03c, 'patch', 0xf5e8c8), 1.8);
-    P.armchair(g, 2.7, 2.85, PI, cloth(green), gold);
+    P.armchair(g, 3.78, 2.9, PI, cloth(green), gold);   // clear of the timber that lies at 3, 2
     B(g, .5, .3, .5, M('weave', 0xb08a5c), 2.1, .16, .8, .2, 0, 0, .08);
     [0xb03a30, 0x3f6a8a, 0xe0b050, 0x5a8a45].forEach((c, i) => B(g, .13, .13, .13, C(c, .5), 1.85 + i * .16 - (i > 2 ? .4 : 0), .1 + (i > 2 ? .131 : 0), 1.7, i * .3));
     P.shelf(g, 4.1, -1.65, -PI / 2, oak, 1.1, 5);
     P.plant(g, -2.75, 0, -.6, 1, 0);
-    cat(g, 2.9, .03, 1.3, -.8, 0x5a5a60);
+    cat(g, 2.85, .03, .72, -.8, 0x5a5a60);
     B(g, 1.1, .015, .6, M('weave', 0x7a4a3a), 0, .012, 3.45);
     slab(r, FLOOR1, UP, TH, oak);
   });

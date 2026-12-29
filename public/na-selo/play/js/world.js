@@ -6,18 +6,18 @@
 // They all drive alike; forward is +z (matches driving math).
 // What they look like, and how big they are (carSize), is in cars.js.
 // eyeY sits just ABOVE each car's tallest roof piece (like the sports car's
-// 1.56 over its 1.42 roof) so the view is never inside glass or roof panels
+// 1.76 over its 1.62 roof) so the view is never inside glass or roof panels
 const CAR_TYPES = {
-  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.56 },
-  family:    { name: 'family car',   body: '#3c78c8', eyeY: 1.92 },
+  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.76 },
+  family:    { name: 'family car',   body: '#3c78c8', eyeY: 2.14 },
   suv:       { name: 'SUV',          body: '#3c8a50', eyeY: 2.3 },
   van:       { name: 'van',          body: '#d9a03c', eyeY: 2.45 },
-  pickup:    { name: 'pickup truck', body: '#8a5ca8', eyeY: 2.08 },
-  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 2.03 },
-  limo:      { name: 'limousine',    body: '#1a1a20', eyeY: 1.81 },
+  pickup:    { name: 'pickup truck', body: '#8a5ca8', eyeY: 2.21 },
+  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 2.25 },
+  limo:      { name: 'limousine',    body: '#1a1a20', eyeY: 2.02 },
   jeep:      { name: 'jeep',         body: '#5a6a34', eyeY: 2.15 },
-  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 1.78 },
-  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.8 },
+  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 2.02 },
+  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.97 },
 };
 const BUS_EYE = 3.55;                    // a passenger's, up on the roof
 function carEyeY(type) { return (CAR_TYPES[type] || CAR_TYPES.sports).eyeY; }

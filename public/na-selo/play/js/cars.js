@@ -301,12 +301,12 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
   // the width, base = bottom of the bodywork, top = [z, height] along it, wh = axles,
   // r = wheel size, cab = [back, front] of the cabin at its bottom and its roof, y and
   // cw = its heights and half widths, win = side windows as fractions of its length.
-  // Sized against the villagers, who are 1.9 m tall: a family car comes up to their
-  // eyes, a van stands over them, and a bus is getting on for twice their height.
+  // Sized against the villagers, who are 1.9 m tall: a family car is as tall as
+  // they are, big heads and all, a van stands over them, and a bus is getting on for twice their height.
   const family = {
     k: 1.16,
-    z: [-1.46, 1.46], W: 0.68, base: 0.22, top: [[-1.46, 0.85], [-0.9, 0.9], [0.6, 0.88], [1.46, 0.78]],
-    wh: [-0.9, 0.92], r: 0.3, cab: [[-1.24, 0.76], [-0.84, 0.3]], y: [0.85, 1.44], cw: [0.6, 0.5],
+    z: [-1.46, 1.46], W: 0.68, base: 0.22, top: [[-1.46, 0.88], [-0.9, 0.93], [0.6, 0.91], [1.46, 0.81]],
+    wh: [-0.9, 0.92], r: 0.32, cab: [[-1.26, 0.8], [-0.88, 0.28]], y: [0.88, 1.63], cw: [0.6, 0.5],
     win: [[0.07, 0.46], [0.51, 0.94]], doors: [[-0.51, -0.332], [-0.32, 0.5]], trimRoof: true, strip: true,
   };
   const MODELS = {
@@ -316,13 +316,13 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
         const a = -0.52 + i * 0.066, y = 0.58 + j * 0.055;
         panel(o.side(s), 0.007, a, a + 0.066, y, y + 0.055, 0.002, dark, o.g);
       }
-      mk(rbox(0.46, 0.05, 0.2, 0.02), dark, o.g, 0, 1.48, -0.27);
-      mk(box(0.42, 0.13, 0.15), signBox(taxiSign, true), o.g, 0, 1.55, -0.27);
+      mk(rbox(0.46, 0.05, 0.2, 0.02), dark, o.g, 0, 1.67, -0.29);
+      mk(box(0.42, 0.13, 0.15), signBox(taxiSign, true), o.g, 0, 1.74, -0.29);
     } },
     sports: {
       k: 1.12,
-      z: [-1.36, 1.96], W: 0.67, base: 0.18, top: [[-1.36, 0.79], [-0.8, 0.82], [0.5, 0.78], [1.35, 0.74], [1.96, 0.57]],
-      wh: [-0.88, 1.16], r: 0.28, tyreW: 0.22, cab: [[-1.04, 0.8], [-0.52, 0.18]], y: [0.75, 1.24], cw: [0.58, 0.45],
+      z: [-1.36, 1.96], W: 0.67, base: 0.18, top: [[-1.36, 0.81], [-0.8, 0.84], [0.5, 0.8], [1.35, 0.76], [1.96, 0.59]],
+      wh: [-0.88, 1.16], r: 0.3, tyreW: 0.22, cab: [[-1.08, 0.84], [-0.56, 0.16]], y: [0.77, 1.41], cw: [0.58, 0.45],
       win: [[0.13, 0.56], [0.6, 0.93]], doors: [[-0.42, 0.66]], lamp: 0.082, extra(o) {
         const y = o.tp(o.zb + 0.2);
         mk(rbox(1.18, 0.035, 0.24, 0.016), bodyF, o.g, 0, y + 0.17, o.zb + 0.17);
@@ -357,7 +357,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     pickup: {
       k: 1.12,
       z: [-1.78, 1.9], W: 0.71, base: 0.29, top: [[-0.32, 1.06], [0.9, 1.06], [1.9, 0.96]], cut: -0.32, floor: 0.76,
-      wh: [-1.1, 1.2], r: 0.34, cab: [[-0.3, 1.03], [-0.24, 0.6]], y: [1.02, 1.69], cw: [0.64, 0.55], win: [[0.1, 0.9]],
+      wh: [-1.1, 1.2], r: 0.34, cab: [[-0.3, 1.05], [-0.24, 0.58]], y: [1.02, 1.8], cw: [0.64, 0.55], win: [[0.1, 0.9]],
       doors: [[-0.2, 0.78]], strip: true, extra(o) {
         const t = 0.06, h = 0.31, { zb, c, g } = o, y = c.floor + h / 2 - 0.03, mid = (c.cut + zb) / 2, len = c.cut - zb - 0.02;
         for (const s of [-1, 1]) {
@@ -384,20 +384,20 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     },
     limo: {
       k: 1.12,
-      z: [-2.15, 2.15], W: 0.69, base: 0.21, top: [[-2.15, 0.86], [-1.5, 0.91], [1.2, 0.89], [2.15, 0.79]], wh: [-1.45, 1.45], r: 0.3,
-      cab: [[-1.8, 1.07], [-1.42, 0.62]], y: [0.86, 1.45], cw: [0.6, 0.5], win: [[0.04, 0.23], [0.26, 0.46], [0.49, 0.69], [0.72, 0.95]],
+      z: [-2.15, 2.15], W: 0.69, base: 0.21, top: [[-2.15, 0.89], [-1.5, 0.94], [1.2, 0.92], [2.15, 0.82]], wh: [-1.45, 1.45], r: 0.32,
+      cab: [[-1.82, 1.11], [-1.46, 0.6]], y: [0.89, 1.63], cw: [0.6, 0.5], win: [[0.04, 0.23], [0.26, 0.46], [0.49, 0.69], [0.72, 0.95]],
       doors: [[-1.08, -0.5], [0.42, 1.05]], trimRoof: true, strip: true, extra(o) {
-        mk(new THREE.ConeGeometry(0.014, 0.09, 6), chrome, o.g, 0, 0.87, o.zf - 0.12);
+        mk(new THREE.ConeGeometry(0.014, 0.09, 6), chrome, o.g, 0, 0.9, o.zf - 0.12);
         for (const s of [-1, 1]) {   // a little flag on each wing
-          tube([V(s * 0.6, 0.8, 1.72), V(s * 0.6, 1.07, 1.72)], 0.006, chrome, o.g, 4, 1);
-          mk(box(0.006, 0.08, 0.13), paint(s > 0 ? 0xc8382c : 0xd9a03c), o.g, s * 0.6, 1.03, 1.65);
+          tube([V(s * 0.6, 0.83, 1.72), V(s * 0.6, 1.1, 1.72)], 0.006, chrome, o.g, 4, 1);
+          mk(box(0.006, 0.08, 0.13), paint(s > 0 ? 0xc8382c : 0xd9a03c), o.g, s * 0.6, 1.06, 1.65);
         }
       },
     },
     hatchback: {
       k: 1.2,
-      z: [-1.08, 1.08], W: 0.62, base: 0.2, top: [[-1.08, 0.81], [0.4, 0.81], [1.08, 0.72]], wh: [-0.66, 0.68], r: 0.265,
-      cab: [[-1.03, 0.52], [-0.84, 0.12]], y: [0.78, 1.33], cw: [0.55, 0.45], win: [[0.08, 0.44], [0.5, 0.93]],
+      z: [-1.08, 1.08], W: 0.62, base: 0.2, top: [[-1.08, 0.84], [0.4, 0.84], [1.08, 0.75]], wh: [-0.66, 0.68], r: 0.285,
+      cab: [[-1.03, 0.56], [-0.86, 0.12]], y: [0.81, 1.53], cw: [0.55, 0.45], win: [[0.08, 0.44], [0.5, 0.93]],
       doors: [[-0.32, 0.35]], trimRoof: true, strip: true,
     },
     jeep: {
@@ -423,7 +423,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
       z: [-1, 1], W: 0.4, base: 0.28, top: [[-1, 0.57], [-0.3, 0.62], [0.3, 0.62], [1, 0.49]], wh: [-0.76, 0.78], r: 0.32,
       rc: 0.24, re: 0.1, rs: 0.09, out: true, poke: 0.26, lamp: 0.085, open: true, noGrille: true, noMirrors: true,
       cab: [[-0.6, 0.3], [-0.6, 0.2]], y: [0.61, 0.95], cw: [0.36, 0.34], win: [], doors: [], extra(o) {
-        const g = o.g, h = 1.2;
+        const g = o.g, h = 1.34;
         cockpit(o, 0.32, -0.5, 0.26);
         for (const x of [-0.16, 0.16]) seat(g, x, 0.62, -0.26, 0.72);
         steering(g, 0.16, 0.8, 0.06);
@@ -455,8 +455,8 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     },
     traffic: {
       k: 1.2,
-      z: [-1.1, 1.1], W: 0.51, base: 0.23, top: [[-1.1, 0.82], [0.4, 0.82], [1.1, 0.72]], wh: [-0.67, 0.67], r: 0.25, tyreW: 0.15,
-      cab: [[-1.02, 0.56], [-0.78, 0.18]], y: [0.79, 1.33], cw: [0.44, 0.36], win: [[0.08, 0.47], [0.53, 0.92]],
+      z: [-1.1, 1.1], W: 0.51, base: 0.23, top: [[-1.1, 0.85], [0.4, 0.85], [1.1, 0.75]], wh: [-0.67, 0.67], r: 0.27, tyreW: 0.15,
+      cab: [[-1.02, 0.6], [-0.8, 0.18]], y: [0.82, 1.52], cw: [0.44, 0.36], win: [[0.08, 0.47], [0.53, 0.92]],
       doors: [[-0.32, -0.252], [-0.24, 0.317]], lamp: 0.08, trimRoof: true, strip: true,
     },
     bus: {

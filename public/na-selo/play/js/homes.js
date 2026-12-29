@@ -357,7 +357,9 @@ function scatter(g, n, fn, col) {
   return add(g, geo, leafM);
 }
 function bush(g, x, y, z, r, col = 0x4b7a35, n = 110, sy = 1) {
-  Sp(g, r * .88, C(0x2f5226, 1), x, y, z, 1, sy, 1);
+  const core = Sp(g, r * .88, C(0x2f5226, 1), x, y, z, 1, sy, 1);
+  core.geometry = new THREE.SphereGeometry(r * .88, 8, 5);   // the leaves hide it
+  core.kind = 'near';                             // and it is there before they are
   const v = new THREE.Vector3(), s = r * .27;
   return scatter(g, n, o => {
     v.set(R(-1, 1), R(-1, 1), R(-1, 1)).normalize();
@@ -380,8 +382,10 @@ const byte = v => Math.max(0, Math.min(255, Math.round(v * 255)));
 // room: { hx, hz, y0, h } works out the lamplight and the dim corners of a room.
 // Groups marked `solid` come back as boxes to bump into.
 // Outdoors, `part` picks which shapes: 'far' (only drawn from far off), 'basic' (always),
-// 'near' (all the rest), or 'tiny' (leaves and other small things).
+// 'mid' (always, but it throws no shadow), 'near' (all the rest), or 'tiny' (leaves and other
+// small things). Whatever gives a house its outline or colour has to be in one of the first three.
 const GRAIN = .5;                                // anything shorter than this is tiny
+const CHEAP = 132;                               // corners in a softened box: no more than that is always drawn
 function bake(root, room, part) {
   root.updateMatrixWorld(true);
   const list = [], lamps = [], solids = [], v = new THREE.Vector3(), box = new THREE.Box3();
@@ -393,7 +397,8 @@ function bake(root, room, part) {
     if (o.isMesh && part && !kind) {
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
-      kind = o.material === leafM || Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z) < GRAIN ? 'tiny' : 'near';
+      kind = o.material === leafM || Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z) < GRAIN ? 'tiny'
+        : (o.geometry.index || o.geometry.attributes.position).count <= CHEAP ? 'mid' : 'near';
     }
     if (o.isMesh && (!part || kind === part)) {
       const g = o.geometry;
@@ -518,15 +523,16 @@ function meshOf(lots, shadow = true) {
 const CELL = 60, cells = new Map(), blocks = [], shown = [], trims = [], leaves = [], panes = [];
 // How far off things are drawn, at each graphics level (see GFX_LEVELS in perf.js):
 // the full outside, its small trimmings, and a room seen through the window
-const REACH = [{ full: 45, tiny: 24, room: 10 }, { full: 35, tiny: 18, room: 9 }, { full: 22, tiny: 12, room: 7 }, { full: 14, tiny: 8, room: 5 }];
-// Outsides are shared out into squares of the map, one mesh each. Its triangles are in three runs,
-// far, basic and near: from far off the first two are drawn, close by the last two, and
-// shadows are always cast by the simple house.
+const REACH = [{ full: 70, tiny: 34, room: 10 }, { full: 55, tiny: 26, room: 9 }, { full: 42, tiny: 18, room: 7 }, { full: 34, tiny: 14, room: 5 }];
+const within = (d, r, was) => d < (was ? r * 1.1 : r);   // a little slack, or it would flicker on the line
+// Outsides are shared out into squares of the map, one mesh each. Its triangles are in four runs,
+// far, basic, mid and near: from far off all but the last are drawn, close by all but the first,
+// and shadows are always cast by the first two.
 function outside(root) {
   sharp = false;
   root.updateMatrixWorld(true);
-  const k = Math.floor(root.position.x / CELL) + ',' + Math.floor(root.position.z / CELL), c = cells.get(k) || cells.set(k, { far: [], basic: [], near: [], at: [] }).get(k);
-  for (const part of ['far', 'basic', 'near']) c[part].push(bake(root, null, part));
+  const k = Math.floor(root.position.x / CELL) + ',' + Math.floor(root.position.z / CELL), c = cells.get(k) || cells.set(k, { far: [], basic: [], mid: [], near: [], at: [] }).get(k);
+  for (const part of ['far', 'basic', 'mid', 'near']) c[part].push(bake(root, null, part));
   c.at.push([root.position.x, root.position.z]);
   const m = meshOf([bake(root, null, 'tiny')], false);
   m.visible = false;
@@ -536,8 +542,8 @@ function outside(root) {
 // A door: its boards, and the ironwork only close by
 function leaf(root) {
   sharp = false;
-  const boards = bake(root, null, 'basic'), m = meshOf([boards, bake(root, null, 'near'), bake(root, null, 'tiny')]);
-  leaves.push({ m, boards: boards.ni, all: m.geometry.index.count });
+  const boards = bake(root, null, 'basic'), mid = bake(root, null, 'mid'), m = meshOf([boards, mid, bake(root, null, 'near'), bake(root, null, 'tiny')]);
+  leaves.push({ m, boards: boards.ni + mid.ni, all: m.geometry.index.count });
   return m;
 }
 // A room: lots baked about its own middle. Only drawn when somebody could see in;
@@ -554,9 +560,9 @@ function inside(lots, x, z, rotY, hx, hz, up) {
 }
 function finish() {
   for (const c of cells.values()) {
-    const m = meshOf([...c.far, ...c.basic, ...c.near]), n = lots => lots.reduce((s, l) => s + l.ni, 0), geo = m.geometry;
-    const b = { m, at: c.at, simple: [0, n(c.far) + n(c.basic)], full: [n(c.far), n(c.basic) + n(c.near)], close: false };
-    m.onBeforeShadow = () => geo.setDrawRange(...b.simple);
+    const m = meshOf([...c.far, ...c.basic, ...c.mid, ...c.near]), n = lots => lots.reduce((s, l) => s + l.ni, 0), geo = m.geometry;
+    const b = { m, at: c.at, shade: [0, n(c.far) + n(c.basic)], simple: [0, n(c.far) + n(c.basic) + n(c.mid)], full: [n(c.far), n(c.basic) + n(c.mid) + n(c.near)], close: false };
+    m.onBeforeShadow = () => geo.setDrawRange(...b.shade);
     m.onAfterShadow = () => geo.setDrawRange(...(b.close ? b.full : b.simple));
     geo.setDrawRange(...b.simple);
     blocks.push(b);
@@ -638,13 +644,13 @@ function look(r) {
     const off = Math.hypot(Math.max(0, Math.abs(pos.x - s.x) - s.hx), Math.max(0, Math.abs(pos.z - s.z) - s.hz));
     s.m.visible = s.up ? off < .05 && Math.abs(feet - s.up) < 4.2 : off < reach.room && (off < .05 ? feet < 5.5 : ahead(s));
   }
-  for (const t of trims) t.m.visible = Math.hypot(t.x - pos.x, t.z - pos.z) < reach.tiny;
+  for (const t of trims) t.m.visible = within(Math.hypot(t.x - pos.x, t.z - pos.z), reach.tiny, t.m.visible);
   for (const l of leaves) {
     const e = l.m.matrixWorld.elements;
     l.m.geometry.setDrawRange(0, Math.hypot(e[12] - pos.x, e[14] - pos.z) < reach.tiny ? l.all : l.boards);
   }
   for (const b of blocks) {
-    b.close = b.at.some(([x, z]) => Math.hypot(x - pos.x, z - pos.z) < reach.full);
+    b.close = b.at.some(([x, z]) => within(Math.hypot(x - pos.x, z - pos.z), reach.full, b.close));
     b.m.geometry.setDrawRange(...(b.close ? b.full : b.simple));
   }
   glassU.clear.value = reach.room;

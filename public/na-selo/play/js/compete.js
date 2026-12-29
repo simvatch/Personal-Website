@@ -324,8 +324,67 @@ function makeAIRacer(i, ev, team, diff) {
   } else {
     c.av = makeAvatar(ap);
     scene.add(c.av.group);
+    if (ev) giveKit(c, ev.id);
   }
   return c;
+}
+// An archer carries a bow and a thrower a javelin, in the same hand as a golfer's club
+function giveKit(c, id) {
+  if (id !== 'archery' && id !== 'javelin') return;
+  let g;
+  if (id === 'javelin') g = makeJavelinMesh();
+  else {
+    // the player's bow is built of a dozen pieces; from the side of the range two will do
+    g = new THREE.Group();
+    const stave = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.018, 5, 10, 2.3), mat.woodD);
+    stave.rotation.z = Math.PI - 1.15;           // the middle of the bend at -x...
+    stave.scale.y = 0.95;
+    const bend = new THREE.Group();
+    bend.rotation.y = -Math.PI / 2;              // ...which is away from the archer
+    bend.scale.x = 0.42;
+    bend.add(stave);
+    const string = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.73, 4), sp.white);
+    string.position.z = -0.07;
+    g.add(bend, string);
+    newLook(g, 'bow');
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 5), mat.woodL);
+    stick.rotation.x = Math.PI / 2;
+    c.nocked = newLook(new THREE.Group().add(stick), 'nocked');
+    g.add(c.nocked);
+    g.scale.setScalar(1.45);
+  }
+  g.position.set(0, c.nocked ? -0.4 : -0.62, 0.02);   // gripped at the fist
+  c.kit = g;
+  c.av.arms[0].add(g);
+  holdKit(c, true);
+}
+// Turned to suit wherever the arm is. ready: there is a javelin, or an arrow, still to go
+function holdKit(c, ready, draw = 0) {
+  if (!c.kit) return;
+  if (c.nocked) {
+    c.kit.rotation.set(1.5, Math.PI, 0);         // upright once the arm is raised, level while it hangs
+    c.nocked.visible = ready;
+    c.nocked.position.z = -0.2 + draw * 0.16;
+  } else {
+    c.kit.rotation.x = -c.av.arms[0].rotation.x - 0.3;   // always point first
+    c.kit.visible = ready;
+  }
+}
+// Getting ready to shoot or throw, and coming back to rest after it
+function kitPose(f, ev, now) {
+  const due = f.attempt < ev.attempts ? f.nextAt - now : 99, ramp = (from, to) => Math.max(0, Math.min(1, (from - due) / (from - to)));
+  const after = f.arm > 0 ? f.arm / 0.45 : 0, up = after || ramp(1.3, 0.7);
+  if (ev.id === 'archery') {
+    const draw = after ? 0 : ramp(0.8, 0.15);
+    f.av.arms[0].rotation.x = -1.5 * up;
+    f.av.arms[1].rotation.x = -1.4 * up + draw * 0.45;
+    clearHead(f.av);
+    holdKit(f, !after && due < 2.4, draw);
+  } else {
+    f.av.arms[0].rotation.x = -2.6 * up;         // back over the shoulder, then through
+    clearHead(f.av);
+    holdKit(f, !after && due < 2.4);
+  }
 }
 function clearField() {
   if (!COMP.on) return;
@@ -701,11 +760,19 @@ function lineUpField(ev) {
   const [dx, dz] = ev.throwDir || [0, 1];
   const facing = Math.atan2(dx, dz);
   const nx = -dz, nz = dx;                     // across the throw, so the line is square to it
+  let waiting = 0;
   c.field.forEach((f, i) => {
     const off = (i - (c.field.length - 1) / 2) * 2.6;
     f.lineX = ev.spot[0] + nx * off;
     f.lineZ = ev.spot[1] + nz * off;
     f.facing = facing;
+    // The javelin line runs across the road. The others wait and throw from the
+    // pavement and the grass beside it, clear of the cars, one behind another.
+    if (ev.id === 'javelin' && f.isAI) {
+      f.lineX = ev.spot[0] - waiting * 2.2;
+      f.lineZ = ev.spot[1] + 6.8 + (waiting % 2) * 1.8;
+      waiting++;
+    }
     if (f.isMe) {
       pos.set(f.lineX, PLAYER.height, f.lineZ);
       vel.y = 0;
@@ -1234,21 +1301,9 @@ function updateScoreEvent(dt) {
       else if (ev.id === 'longjump') aiJump(f, roll);
       else if (ev.id === 'archery') aiShootArrow(f, roll);
     }
-    // the throwing arm comes over after the release; an archer draws the
-    // string back instead of a full overarm swing
-    if (f.av && f.arm > 0) {
-      f.arm = Math.max(0, f.arm - dt);
-      if (ev.id === 'archery') {
-        const p = 1 - f.arm / 0.45;
-        const draw = p < 0.7 ? p / 0.7 : 1 - (p - 0.7) / 0.3;
-        f.av.arms[0].rotation.x = -0.15 - draw * 0.9;
-        f.av.arms[1].rotation.x = -0.15 - draw * 0.5;
-      } else {
-        const sw = Math.sin((1 - f.arm / 0.45) * Math.PI);
-        f.av.arms[0].rotation.x = -0.2 - sw * 2.6;
-        clearHead(f.av);
-      }
-    }
+    // the arm goes back before a throw and comes over after it; an archer draws the string
+    if (f.arm > 0) f.arm = Math.max(0, f.arm - dt);
+    if (f.kit) kitPose(f, ev, c.elapsed);
     if (f.jump) updateAIJump(f, dt);
   }
   updateAiArrows(dt);

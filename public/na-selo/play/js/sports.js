@@ -18,6 +18,8 @@ const sp = {
   netM:    new THREE.MeshLambertMaterial({ color: 0xf0f0f0, transparent: true, opacity: 0.55 }),
   white:   new THREE.MeshLambertMaterial({ color: 0xf2f2f0 }),
   green:   new THREE.MeshLambertMaterial({ color: 0x3f7d34 }),
+  poleRed: new THREE.MeshLambertMaterial({ color: 0xb81e28 }),   // the jumps in the riding school
+  poleBlue: new THREE.MeshLambertMaterial({ color: 0x2458a4 }),
   stableW: new THREE.MeshLambertMaterial({ color: 0xc9a97a }),
   stableR: new THREE.MeshLambertMaterial({ color: 0x8a4a32 }),
 };
@@ -307,9 +309,9 @@ const SCHOOL = { x: 120, z: -46, hw: 18, hd: 11.5 };
   for (const [jx, jz, ry] of [[-13, -5, 0], [-4, -1, 0], [5, -5, 0], [13, 4, 0],
                               [-8, -8.6, Math.PI / 2], [9, -8, Math.PI / 2]]) {
     const j = new THREE.Group();
-    for (const sx of [-1.6, 1.6]) fbox(j, 0.16, 1.3, 0.16, mat.woodD, sx, 0.65, 0);
+    for (const sx of [-1.6, 1.6]) fbox(j, 0.16, 1.3, 0.16, sp.white, sx, 0.65, 0);
     for (let b = 0; b < 3; b++)
-      fbox(j, 3.2, 0.14, 0.14, b % 2 ? sp.white : sp.clay, 0, 0.45 + b * 0.28, 0);
+      fbox(j, 3.2, 0.14, 0.14, b % 2 ? sp.poleBlue : sp.poleRed, 0, 0.45 + b * 0.28, 0);
     newLook(j, 'jump', [], { far: 70 });
     j.position.set(SCHOOL.x + jx, 0, SCHOOL.z + jz);
     j.rotation.y = ry;
@@ -776,14 +778,16 @@ function makeFlagFace(n) {
   const cv = document.createElement('canvas');
   cv.width = 128; cv.height = 72;
   const cx = cv.getContext('2d');
-  cx.fillStyle = '#d94848';
+  cx.fillStyle = '#c01f2e';                      // as on the detailed flag
   cx.fillRect(0, 0, 128, 72);
   cx.font = 'bold 54px Georgia, serif';
   cx.textAlign = 'center';
   cx.textBaseline = 'middle';
   cx.fillStyle = '#ffffff';
   cx.fillText(String(n), 64, 38);
-  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide });
+  const map = new THREE.CanvasTexture(cv);
+  map.colorSpace = THREE.SRGBColorSpace;         // or the red comes out pink
+  return new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide });
 }
 const GOLF = [];
 {
@@ -909,9 +913,10 @@ function makeClubMesh() {
   return newLook(g, 'club');
 }
 const clubHand = makeClubMesh();
+const CLUB_REST = 0.6;                       // held out over the ball, so that its head is in view
 {
-  clubHand.position.set(0.40, -0.32, -0.7);   // high enough that the swing stays in frame
-  clubHand.rotation.set(0.2, 0, 0.35);
+  clubHand.position.set(0.46, -0.3, -0.95);   // high enough that the swing stays in frame
+  clubHand.rotation.set(CLUB_REST, 0, 0.35);
   clubHand.visible = false;
   camera.add(clubHand);
 }
@@ -987,10 +992,10 @@ function swingTick(dt) {
       clubHand.rotation.z = 0.35 - q * 0.45;
     } else {
       const q = (p - 0.62) / 0.38;                     // settle back to address
-      clubHand.rotation.x = 1.9 + (0.2 - 1.9) * q;
+      clubHand.rotation.x = 1.9 + (CLUB_REST - 1.9) * q;
       clubHand.rotation.z = -0.1 + 0.45 * q;
     }
-  } else { clubHand.rotation.set(0.2, 0, 0.35); }
+  } else { clubHand.rotation.set(CLUB_REST, 0, 0.35); }
   if (drawT > 0) {
     drawT = Math.max(0, drawT - dt);
     const p = 1 - drawT / 0.4;

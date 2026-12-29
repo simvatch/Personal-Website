@@ -1168,11 +1168,11 @@ function makeGolfBallProp() {
 }
 function makeOarProp() {
   const g = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), mat.woodL);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), mat.dark);
   shaft.rotation.z = Math.PI / 2;
   shaft.position.y = 0.12;
   g.add(shaft);
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.05, 0.24), mat.woodD);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.05, 0.24), lambert(0x1f5fae));
   blade.position.set(1.4, 0.12, 0);
   g.add(blade);
   return newLook(g, 'oar');
@@ -1215,7 +1215,8 @@ for (const [px, pz] of [[118, 20.5], [118, 57.5], [96, 39], [140, 39]])
   addPoint('blocks', px, pz, 2.5, 'Press E to set the starting blocks', 'Blocks set', makeGhost(makeBlockProp())).reveal = standAt(makeBlockProp(), px, pz);
 // goggles round the pool deck
 for (const [px, pz] of [[168, -37], [192, -37], [192, -23]])
-  addPoint('goggles', px, pz, 2, 'Press E to pick up the goggles', 'Goggles', makeGogglesProp());
+  addPoint('goggles', px, pz, 2, 'Press E to pick up the goggles', 'Goggles', makeGogglesProp())
+    .mesh.position.x += px === 168 ? 0.55 : 0;        // beside the bridge's iron, which lies on the same spot
 // stray arrows down the archery field
 for (const [px, pz] of [[172, -44], [180, -55], [188, -46], [196, -53], [166, -54]])
   addPoint('strays', px, pz, 2, 'Press E to pick up the arrow', 'Stray arrow', makeArrowProp());
@@ -1760,30 +1761,26 @@ addPoint('shards', -44.5, -30, 2, 'Press E to open the dusty box', shardNames[3]
 
 // -- Quest: raise the founder (assembly on the market plinth) --
 const statuePieces = [];
+const STATUE_AT = [[0, 0], [0, 0.225], [0, 0.765], [0, 1.2], [0.52, 1.04]];   // where each one goes, in statueOrder
 let statuePlaced = 0;
 {
   const plinthG = new THREE.Group();
   const stoneMat = new THREE.MeshLambertMaterial({ color: 0x8d8d85 });
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.7, 1.35), stoneMat);
   plinth.position.y = 0.35; plinth.castShadow = true; plinthG.add(plinth);
-  const mk = (geo, x, y, z) => {
-    const m = new THREE.Mesh(geo, stoneMat);
-    m.position.set(x, y, z); m.castShadow = true; m.visible = false;
-    plinthG.add(m);
-    return m;
-  };
-  statuePieces.push(mk(new THREE.BoxGeometry(1.0, 0.35, 1.0), 0, 0.875, 0));          // base
-  statuePieces.push(mk(new THREE.BoxGeometry(0.5, 0.7, 0.38), 0, 1.4, 0));            // legs
-  statuePieces.push(mk(new THREE.BoxGeometry(0.68, 0.75, 0.45), 0, 2.13, 0));         // torso
-  statuePieces.push(mk(new THREE.SphereGeometry(0.23, 10, 8), 0, 2.72, 0));           // head
-  const arm = new THREE.Group();
-  const armBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.16), stoneMat);
-  armBox.position.set(0.55, 2.38, 0); armBox.castShadow = true; arm.add(armBox);
-  const armLamp = makeLanternMesh(0.8);
-  armLamp.position.set(0.82, 2.0, 0); arm.add(armLamp);
-  arm.visible = false;
-  plinthG.add(arm);
-  statuePieces.push(arm);
+  // the very pieces that were gathered, each broken face set into the one before it
+  const founder = new THREE.Group();
+  founder.position.y = 0.7;
+  founder.scale.setScalar(1.35);
+  plinthG.add(founder);
+  for (const [i, [x, y]] of STATUE_AT.entries()) {
+    const piece = makeShardMesh(i);
+    piece.position.set(x, y, 0);
+    piece.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    piece.visible = false;
+    founder.add(piece);
+    statuePieces.push(piece);
+  }
   plinthG.position.set(52, 0, -4);
   scene.add(plinthG);
   addObstacle(52, -4, 0.75, 0.75, 0, 3);
@@ -1878,23 +1875,31 @@ function drawStatueBuild() {
   c.clearRect(0, 0, 150, 230);
   c.fillStyle = '#1e1610';
   c.fillRect(0, 0, 150, 230);
-  const box = (x, y, w, h) => c.fillRect(75 - w / 2 + x, 210 - y - h, w, h);
-  const outline = (x, y, w, h) => c.strokeRect(75 - w / 2 + x, 210 - y - h, w, h);
   c.fillStyle = '#8d8d85';
-  box(0, 0, 54, 28); // the plinth is always there
-  const parts = [
-    [0, 28, 40, 14], [0, 42, 20, 28], [0, 70, 27, 30], [0, 100, 18, 18], [22, 88, 22, 7],
+  c.fillRect(27, 186, 70, 32); // the plinth is always there
+  const K = 70, X = 62, Y = 186;
+  // outlines of the five pieces, in the same measure as the pieces themselves
+  const poly = (...p) => { p.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](x, y)); c.closePath(); };
+  const rect = (x0, y0, x1, y1) => poly([x0, y0], [x1, y0], [x1, y1], [x0, y1]);
+  const shapes = [
+    () => { rect(-0.31, 0, 0.31, 0.12); rect(-0.24, 0.12, 0.24, 0.23); },
+    () => { for (const s of [-1, 1]) poly([s * 0.03, 0], [s * 0.19, 0], [s * 0.18, 0.08], [s * 0.17, 0.27], [s * 0.19, 0.5], [s * 0.18, 0.57], [0, 0.57], [0, 0.46], [s * 0.03, 0.44]); },
+    () => { poly([-0.17, 0.02], [0.17, 0.02], [0.18, 0.15], [0.22, 0.36], [0.12, 0.45], [-0.12, 0.45], [-0.22, 0.4], [-0.32, 0.34], [-0.32, 0.1], [-0.21, 0.1], [-0.18, 0.2]); },
+    () => { poly([-0.1, 0], [0.1, 0], [0.15, 0.16], [0.15, 0.34], [0.28, 0.34], [0.28, 0.36], [0.16, 0.37], [0.13, 0.5], [-0.13, 0.5], [-0.16, 0.37], [-0.28, 0.36], [-0.28, 0.34], [-0.15, 0.34], [-0.15, 0.16]); },
+    () => { rect(-0.35, 0.02, 0.2, 0.16); poly([0.24, 0], [0.44, 0], [0.44, 0.26], [0.36, 0.35], [0.32, 0.35], [0.24, 0.26]); },
   ];
-  for (let i = 0; i < parts.length; i++) {
-    const [x, y, w, h] = parts[i];
-    if (statuePieces[i].visible) { c.fillStyle = '#c8c8bc'; box(x, y, w, h); }
-    else if (i === sbSel()) {
-      c.strokeStyle = '#ffd98a';
-      c.setLineDash([3, 3]);
-      outline(x, y, w, h);
-      c.setLineDash([]);
-    }
-  }
+  shapes.forEach((shape, i) => {
+    const on = statuePieces[i].visible;
+    if (!on && i !== sbSel()) return;
+    c.save();
+    c.translate(X + STATUE_AT[i][0] * K, Y - STATUE_AT[i][1] * K);
+    c.scale(K, -K);
+    c.beginPath();
+    shape();
+    c.restore();
+    if (on) { c.fillStyle = '#c8c8bc'; c.fill(); }
+    else { c.strokeStyle = '#ffd98a'; c.setLineDash([3, 3]); c.stroke(); c.setLineDash([]); }
+  });
 }
 
 addEventListener('keydown', e => {

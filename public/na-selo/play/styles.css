@@ -566,6 +566,18 @@ body.touch #townHud { top: calc(8px + env(safe-area-inset-top)); font-size: 0.85
 }
 /* the start screen has "Reset progress" in the corner where a phone keeps the map */
 body.touch #overlay:not([style*="none"]) ~ #mapWrap { visibility: hidden; }
+/* and the lobby code is shown there large, so the small copy in the corner waits for the game */
+#overlay:not([style*="none"]) ~ #mpHud { visibility: hidden; }
+/* a low window: closer lines, so that the lobby code still fits under the buttons */
+@media (max-height: 520px) and (min-width: 621px) {
+  #overlay { padding: 12px 12px 8px; }
+  #overlay h1 { font-size: 1.7rem; margin: 0; }
+  #overlay p { line-height: 1.34; margin: 3px 0; }
+  #mpBox #mpName { margin-bottom: 4px; }
+  #mpBox input { padding: 6px 8px; }
+  #mpCodeShow { font-size: 1.6rem; padding: 2px 8px 2px 18px; margin: 4px auto 0; }
+  #mpStatus { margin-top: 2px; }
+}
 /* Fixtures in a window too short for the whole list: each place goes on one line
    where there is width for it, and the way in and out never scrolls away */
 @media (max-height: 1000px) {

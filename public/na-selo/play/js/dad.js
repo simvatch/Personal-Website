@@ -1488,6 +1488,7 @@ function kitHeld() {
                 : what === 'A rowing vest' ? makeVestProp(col)
                 : makeKitProp(col);
     const p = addPoint('kitbag', x, z, 2.2, `Press E to pick up the ${what.toLowerCase().replace(/^a /, '')}`, what, mesh, undefined, y);
+    if (what === 'Riding boots') mesh.position.x += 0.6;      // beside the stableman, not through his leg
     p.stage = 0;
     // the latest piece found stays in hand until the bag turns up
     dadHand('kit' + kitPoints.length, 'kitbag', mesh.clone(true), 0.45, LEFT, [0.3, 0.3, 0],

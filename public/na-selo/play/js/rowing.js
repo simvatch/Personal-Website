@@ -207,14 +207,25 @@ const rowMirror = {
   R.glass.visible = false;
   camera.add(R.glass);
 }
+// How far down the screen the mirror hangs and how wide it may be, in pixels: clear of
+// the map and of the lobby code, wherever this screen has them
+function mirrorPlace(R) {
+  const W = innerWidth, H = innerHeight, box = id => document.getElementById(id).getBoundingClientRect();
+  const upright = W < H, w = Math.min(W * (upright ? 0.9 : 0.42), H * 0.26 * 3.4), l = (W - w) / 2, r = l + w;
+  let top = H * 0.02;
+  for (const b of [box('mpHud'), box('mapWrap')])
+    if (b.width && b.left < r + 6 && b.right > l - 6 && b.top < top + w / 3.4 + 6 && b.top < H * 0.3) top = Math.max(top, b.bottom + 6);
+  R.w = w / H; R.top = top / H;
+}
 function mirrorAhead() {
   const R = rowMirror, on = rowing && !(COMP.on && COMP.on.phase === 'intro');
   R.glass.visible = on;
-  if (!on) { R.turn = 0; return; }
+  if (!on) { R.turn = R.placed = 0; return; }
+  if (R.placed++ % 20 === 0) mirrorPlace(R);
   // across the top of the view, whatever shape the screen is
-  const z = 0.5, tall = Math.tan(camera.fov * Math.PI / 360) * z * 2, wide = tall * camera.aspect, w = Math.min(wide * 0.42, tall * 0.26 * 3.4), h = w / 3.4;
+  const z = 0.5, tall = Math.tan(camera.fov * Math.PI / 360) * z * 2, wide = tall * camera.aspect, w = R.w * tall, h = w / 3.4;
   R.glass.scale.set(w, h, 1);
-  R.glass.position.set(0, tall / 2 - h / 2 - tall * 0.02, -z);
+  R.glass.position.set(0, tall / 2 - h / 2 - tall * R.top, -z);
   const px = Math.round(window.innerWidth * w / wide * Math.min(1.5, renderer.getPixelRatio()));
   if (Math.abs(px - R.wide) > 8) { R.wide = px; R.rt.setSize(px, Math.round(px / 3.4)); R.turn = 0; }
   if (R.turn++ % (GFX.level > 1 ? 4 : 2)) return;

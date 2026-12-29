@@ -156,7 +156,8 @@ function sendShow(dt) {
     ai: c.field.filter(f => f.isAI).map(f => {
       const o = f.mesh || f.av.group, w = f.av ? [...f.av.legs, ...f.av.arms].map(m => r2(m.rotation.x)) : [];
       return { i: f.no, tm: f.team, p: [r2(o.position.x), r2(o.position.y), r2(o.position.z), r2(o.rotation.y)], w,
-               b: f.ball ? [r2(f.bx), r2(f.bz)] : undefined };
+               b: f.ball ? [r2(f.bx), r2(f.bz)] : undefined,
+               h: f.kit ? +(f.nocked || f.kit).visible : undefined };   // an arrow or a javelin still in hand
     }) };
   if (SPEC.last) d.end = 1;
   if (c.goals) d.ball = [r2(ball.x), r2(ball.z)];
@@ -275,6 +276,7 @@ function specTick(dt) {
       o.rotation.y = at[3];
       if (a.av) [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x = at[4 + i]; });
       if (a.av) clearHead(a.av);
+      if (a.kit) holdKit(a, a.to.h !== 0);
       if (a.ball && a.to.b) a.ball.position.set(a.ball.position.x + (a.to.b[0] - a.ball.position.x) * j, 0.16, a.ball.position.z + (a.to.b[1] - a.ball.position.z) * j);
     }
     if (s.kick) {

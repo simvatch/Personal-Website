@@ -166,6 +166,8 @@ HOMES.furnish = (g, o) => {
 
 // ==================== outside ====================
 const TH = { pantile: [.25, .05], slate: [.275, .03], shingle: [.25, .04], thatch: [.8, .24] };
+// the simple roof is a little darker, as the rows of tiles are with the shade under each
+const shaded = c => [16, 8, 0].reduce((s, k) => s | Math.round((c >> k & 255) * .87) << k, 0);
 function face(g, A, Bb, Cc, D, mat, k) {
   if (k != 'thatch') {
     const f = new THREE.BufferGeometry(), up = .03, u = A.distanceTo(Bb), v = A.clone().lerp(Bb, .5).distanceTo(Cc.clone().lerp(D, .5)), e = Bb.clone().sub(A).normalize(), at = p => p.clone().sub(A).dot(e);
@@ -173,7 +175,7 @@ function face(g, A, Bb, Cc, D, mat, k) {
     f.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, u, 0, at(D), v, at(Cc), v], 2));
     f.setIndex([0, 1, 2, 0, 2, 3]);
     f.computeVertexNormals();
-    add(g, f, mat).kind = 'far';
+    add(g, f, { ...mat, a: shaded(mat.a), b: shaded(mat.b) }).kind = 'far';
   }
   const [cs, th] = TH[k], L = A.clone().lerp(Bb, .5).distanceTo(Cc.clone().lerp(D, .5)), n = k == 'thatch' ? 1 : Math.max(1, Math.round(L / cs)), ex = Bb.clone().sub(A).normalize(), N = ex.clone().cross(Cc.clone().lerp(D, .5).sub(A.clone().lerp(Bb, .5))).normalize(), ps = [], uv = [];
   const q = (a, b, c, d, va, vb) => {
@@ -194,10 +196,15 @@ function face(g, A, Bb, Cc, D, mat, k) {
 function ridge(g, a, b, m, r = .1) {
   const L = a.distanceTo(b), n = Math.max(1, Math.round(L / .32)), dir = b.clone().sub(a).normalize();
   for (let i = 0; i < n; i++) {
-    const o = add(g, uvw(new THREE.CylinderGeometry(r * .85, r, L / n * 1.08, 8)), m);
+    const o = add(g, uvw(new THREE.CylinderGeometry(r * .85, r, L / n * 1.08, 6)), m);
+    o.kind = 'near';
     o.position.copy(a.clone().lerp(b, (i + .5) / n));
     o.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
   }
+  const o = add(g, new THREE.CylinderGeometry(r, r, L, 5, 1, true), m);   // from far off, one plain rod
+  o.kind = 'far';
+  o.position.copy(a).lerp(b, .5);
+  o.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
 }
 function roof(g, w, d, y, ov, rise, shape, rf, tm, wm) {
   const rr = Math.min(w, d) < 2 ? .5 : 1, [k, a, b] = rf, m = M(k, a, b, {
@@ -238,13 +245,15 @@ function roof(g, w, d, y, ov, rise, shape, rf, tm, wm) {
     for (const s of [-1, 1]) {
       const sh = new THREE.Shape([new THREE.Vector2(-dd / 2, 0), new THREE.Vector2(dd / 2, 0), new THREE.Vector2(0, rise - .02)]);
       const q = new THREE.ExtrudeGeometry(sh, { depth: .16, bevelEnabled: false });
-      add(gg, q, wm, s * (ww / 2 - (s > 0 ? .16 : 0)), y, 0, s * Math.PI / 2).position.x = s * (ww / 2 - .16);
+      const end = add(gg, q, wm, 0, y, 0, s * Math.PI / 2);
+      end.position.x = s * (ww / 2 - .16);
+      end.kind = 'basic';                         // without its end walls the roof is an empty tent
       for (const b of [-1, 1]) {
         const len = Math.hypot(ZZ, T - e), o = B(gg, .06, .2, len, tm, s * (XX - .02), (e + T) / 2 - .07, b * ZZ / 2, 0, b * Math.atan2(T - e, ZZ));
       }
       if (dd > 3) {
-        Cy(gg, .24, .24, .06, tm, s * (ww / 2 + .02), y + rise * .42, 0, 0, 1.57, 28);
-        Cy(gg, .18, .18, .08, dark, s * (ww / 2 + .02), y + rise * .42, 0, 0, 1.57, 28);
+        Cy(gg, .24, .24, .06, tm, s * (ww / 2 + .02), y + rise * .42, 0, 0, 1.57, 28).kind = 'mid';
+        Cy(gg, .18, .18, .08, dark, s * (ww / 2 + .02), y + rise * .42, 0, 0, 1.57, 28).kind = 'mid';
       }
     }
   }
@@ -332,7 +341,12 @@ HOMES.shell = (g, o) => {
     wallAt(side, sheet(L - .02, h, holes.map(q => ({ ...q, x: -q.x })), 50), inner, 0, 0, -t + .03, PI).kind = 'basic';
     for (const q of wins) windowOutside(grp(side, along(q, true), q.y, 0), q, o);
   }
-  if (!o.loft) Bn(g, w - .04, .1, d - .04, inner, 0, h + .055, 0).kind = 'basic';
+  // a lid over the room. Under a gable the slopes start right at the wall top, so there it is
+  // thinner and stops short of them, or its edges would come out through the tiles
+  if (!o.loft) {
+    const [lx, lz, lh] = o.shape == 'gx' ? [.04, .12, .03] : o.shape == 'gz' ? [.12, .04, .03] : [.04, .04, .1];
+    Bn(g, w - lx, lh, d - lz, inner, 0, h + .005 + lh / 2, 0).kind = 'basic';
+  }
   if (o.base) {
     const m = M(...o.base), bh = o.bh || .5, L = (w - dw) / 2 + .06;
     for (const a of [-1, 1]) {
@@ -383,7 +397,7 @@ HOMES.shell = (g, o) => {
     const cy = o.cy ?? h + rise * .55, m = M(...(o.chim || ['brick', 0xa86048, 0xd0c0a8])), x = o.cx ?? w / 3.4, z = o.cz ?? -d / 6, top = cy + .35 + (o.ch || 2.1) / 2;
     Bn(g, .62, o.ch || 2.1, .62, m, x, cy + .35, z).kind = 'basic';
     B(g, .78, .12, .78, M('flag', 0x9a9184), x, top, z);
-    for (const a of [-1, 1]) Cy(g, .1, .12, .34, terra, x + a * .15, top + .2, z);
+    for (const a of [-1, 1]) Cy(g, .1, .12, .34, terra, x + a * .15, top + .2, z).kind = 'mid';
   }
   if (o.shape != 'gz' && o.roof[0] != 'thatch') {  // gutter and drainpipe
     const y = o.shape == 'hip' ? h - .02 : h - ov * rise / fz - .02, z = fz + ov + .05;
@@ -458,14 +472,14 @@ const FEATS = {
     for (const b of [-1, 1]) {
       const q = grp(g, b * 1.2, 0, fz + .42, 0, 1.15);
       q.solid = true;
-      La(q, [[0, 0], [.13, 0], [.17, .26], [.19, .26], [.19, .3], [.15, .3], [0, .27]], terra);
+      La(q, [[0, 0], [.13, 0], [.17, .26], [.19, .26], [.19, .3], [.15, .3], [0, .27]], terra).kind = 'near';
       bush(q, 0, .5, 0, .24, 0x4f8238, 70, 1.1);
       flowers(q, 16, 0, .55, .05, .2, .2, .2, o.box || [0xf0e8d8, 0xe0b050], .05);
     }
   },
   hives(g, o, s, { w, fz }) {
     for (let i = 0; i < 3; i++) {
-      const q = grp(g, s * (w / 2 + .9), 0, fz - .6 - i * 1.0, s * PI / 2), c = [0xf0e6cc, 0xe0b860, 0x9ab8b0][i];
+      const q = grp(g, s * (w / 2 + .9), 0, fz - 1.6 - i * 1.0, s * PI / 2), c = [0xf0e6cc, 0xe0b860, 0x9ab8b0][i];
       q.solid = true;
       for (let k = 0; k < 3; k++) B(q, .55, .26, .5, M('paint', c), 0, .42 + k * .27, 0);
       B(q, .66, .06, .6, metal(0x9a9d9a, .5), 0, 1.13, 0);
@@ -492,6 +506,7 @@ const FEATS = {
   // flowers and shrubs along the front wall, clear of whatever else stands there
   beds(g, o, s, { w, fz }) {
     for (const a of [-1, 1]) {
+      if (o.bare == a) continue;                  // something of the game's own stands there
       if (o.feats.some(f => /^(bench|wood|bike)/.test(f) && (f.includes('-1') ? -1 : 1) == a)) continue;
       const from = o.feats.includes('pots') ? 1.85 : 1.35;
       for (let i = 0; i < 3; i++) {

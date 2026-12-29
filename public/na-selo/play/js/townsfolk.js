@@ -830,8 +830,17 @@ chalkPicture(107.4, 5.7, 0, (pen, fill) => {                    // a horse going
 });
 const tour = { trail: [], photo: 0, next: 14, waiting: false };
 const FINCH_TABLE = [50.6, 53.6];
+// He keeps out of the stone ring round the tree in the restaurant square (world.js)
+function finchOffTree(g) {
+  const dx = g.x - 48, dz = g.z - 50, l = Math.hypot(dx, dz);
+  if (l >= 2.1) return;
+  if (l < 0.01) { g.z += 2.1; return; }
+  g.x = 48 + dx / l * 2.1;
+  g.z = 50 + dz / l * 2.1;
+}
 function settleFinch() {
   const n = TQ.finch;
+  finchOffTree(n.group.position);
   n.walk = null;
   n.near = 5;
   n.home = { x: n.group.position.x, z: n.group.position.z };
@@ -851,6 +860,15 @@ function followStep(n, dt) {
   const step = Math.min(l, (d > 9 ? 7 : d > 5 ? 5 : 2.6) * dt);
   g.x += dx / l * step;
   g.z += dz / l * step;
+  const sx = g.x, sz = g.z;
+  finchOffTree(g);
+  // a step into the ring slides him round it, so he comes out on the far side
+  if (g.x !== sx || g.z !== sz) {
+    const a = Math.atan2(g.z - 50, g.x - 48), side = (g.x - 48) * (tz - g.z) - (g.z - 50) * (tx - g.x) < 0 ? -1 : 1, b = a + side * step / 2.1;
+    g.x = 48 + Math.cos(b) * 2.1;
+    g.z = 50 + Math.sin(b) * 2.1;
+    if (Math.hypot(tx - 48, tz - 50) < 2.1) T.shift();
+  }
   w.yaw = Math.atan2(dx, dz);
   return true;
 }
