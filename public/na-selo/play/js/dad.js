@@ -16,79 +16,13 @@ const brassMat = new THREE.MeshLambertMaterial({ color: 0xb8a44c });
 let dadDoor = null, DOOR_GAP = null, doorBlock = null;
 
 {
-  const { x, z, w, d } = BUNGALOW;
-  const T = houseTransform(x, z, 0);
+  const { x, z, d } = BUNGALOW, t = 0.18, doorW = 1.4, doorH = 2.2, iz = d / 2 - t, fz = d / 2 - t / 2;
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   scene.add(g);
-
-  const t = 0.18, h = 2.9, doorW = 1.4, doorH = 2.2;
-  const ix = w / 2 - t, iz = d / 2 - t, fz = d / 2 - t / 2;
-  addNoHorses(x, z, w / 2, d / 2);
-  addRoom(x, z, w / 2, d / 2);
-  addNoHorses(x, z + fz + 1.25, 2.65, 1.3);     // the veranda
-  const segW = (w - 2 * t - doorW) / 2;
-
-  const wall = (wid, hei, dep, lx, ly, lz, collide = true, m = dadRed) => {
-    const b = fbox(g, wid, hei, dep, m, lx, ly, lz);
-    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
-    return b;
-  };
-  wall(segW, h, t, -(doorW / 2 + segW / 2), h / 2, fz);
-  wall(segW, h, t,  (doorW / 2 + segW / 2), h / 2, fz);
-  wall(doorW, h - doorH, t, 0, doorH + (h - doorH) / 2, fz, false);
-  wall(w - 2 * t, h, t, 0, h / 2, -fz);
-  wall(t, h, d, -(w / 2 - t / 2), h / 2, 0);
-  wall(t, h, d,  (w / 2 - t / 2), h / 2, 0);
-  fbox(g, w + 0.1, 0.16, 0.1, dadTrim, 0, h - 0.1, fz + t / 2);   // white eaves board
-
-  // a low, wide bungalow roof — nothing like the village's steep cottages
-  fbox(g, w, 0.12, d, dadRed, 0, h + 0.06, 0);
-  T.addCeil(0, 0, w / 2, d / 2, h);
-  addRoofSteps(T, (w + 1.6) / 2, (d + 1.6) / 2, h + 0.12, 1.5);
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT1_2 * (w + 1.6), 1.5, 4), dadRoof);
-  roof.position.y = h + 0.12 + 0.75;
-  roof.rotation.y = Math.PI / 4;
-  roof.scale.z = (d + 1.6) / (w + 1.6);
-  roof.castShadow = true;
-  g.add(roof);
-  fbox(g, 0.55, 1.5, 0.55, mat.stoneD, 3.0, h + 0.8, -1.4).castShadow = true;
-
-  const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 2 * t, d - 2 * t), mat.floor);
-  fl.rotation.x = -Math.PI / 2;
-  fl.position.y = 0.035;
-  fl.receiveShadow = true;
-  g.add(fl);
-  for (const wx of [-3.2, 3.2]) fbox(g, 1.1, 1.0, t + 0.08, mat.glass, wx, 1.6, fz);
-  for (const wz of [-1.6, 1.6]) fbox(g, t + 0.08, 1.0, 1.1, mat.glass, -(w / 2 - t / 2), 1.6, wz);
-
-  // veranda: he built it facing the avenue so he could watch the road home
-  fbox(g, 5.0, 0.16, 2.2, mat.woodL, 0, 0.08, fz + 1.2);
-  T.addPlat(0, fz + 1.2, 2.5, 1.1, 0.16);
-  for (const px of [-2.2, 2.2]) {
-    fbox(g, 0.12, 2.2, 0.12, dadTrim, px, 1.19, fz + 2.15);
-    T.addBox(px, fz + 2.15, 0.1, 0.1, 0, 2.3);
-  }
-  fbox(g, 5.3, 0.1, 2.6, dadRoof, 0, 2.35, fz + 1.25);
-  T.addPlat(0, fz + 1.25, 2.65, 1.3, 2.4); // veranda roof is solid from above
-  addPath(x, z + d / 2 + 4.4, 3.2, 6);          // path up from the avenue
-
-  // the water butt on the corner of the veranda — the key lives under it
-  const butt = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.0, 12), mat.wood);
-  butt.position.set(x + 3.1, 0.5, z + fz + 0.6);
-  butt.castShadow = true;
-  scene.add(butt);
-  addObstacle(x + 3.1, z + fz + 0.6, 0.5, 0.5, 0, 1.1);
-
-  const pivot = new THREE.Group();
-  pivot.position.set(-doorW / 2, 0, fz);
-  fbox(pivot, doorW - 0.06, doorH - 0.06, 0.09, mat.woodD, doorW / 2, doorH / 2, 0).castShadow = true;
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat.lamp);
-  knob.position.set(doorW - 0.18, 1.05, 0.08);
-  pivot.add(knob);
-  g.add(pivot);
-  dadDoor = { pivot, x, z: z + d / 2, openAngle: 1.9, locked: bungalowLocked };
-  doors.push(dadDoor);
+  // the house, the veranda and everything he owns are in homes-big.js
+  dadDoor = HOMES.dad(x, z);
+  dadDoor.locked = bungalowLocked;
   // Until the key turns up under the water butt the doorway is a solid wall,
   // so the step that says the door is locked is telling the truth.
   DOOR_GAP = [x, z + fz, doorW / 2, t / 2 + 0.1, doorH];
@@ -98,39 +32,14 @@ let dadDoor = null, DOOR_GAP = null, doorBlock = null;
   fbox(g, 2.4, 0.45, 0.04, mat.woodD, 0, 2.63, fz + 2.5);
   g.add(sign);
 
-  // --- inside: a life lived out of a kit bag ---
-  fbox(g, 1.5, 0.32, 2.0, mat.wood, -(ix - 0.85), 0.16, -(iz - 1.2));      // his bed
-  fbox(g, 1.4, 0.2, 1.9, mat.white, -(ix - 0.85), 0.42, -(iz - 1.2));
-  fbox(g, 1.1, 0.1, 1.1, dadRed, -(ix - 0.85), 0.53, -(iz - 0.9));
-  T.addBox(-(ix - 0.85), -(iz - 1.2), 0.8, 1.05, 0, 1.2);
-  makeTable(g, T, 1.2, 1.5, 0, 0, 1e9, 1.2, 0.9);
-  makeChair(g, T, 1.2, 2.4, Math.PI);
-  makeKitchenRun(g, T, -1.6, -(iz - 0.35), 1.6);
-  makeRug(g, 0.4, 0.6, 1.1, mat.rugB);
-  // the workbench the whole sports park was drawn up on
-  fbox(g, 2.6, 0.85, 0.6, mat.woodD, 2.6, 0.43, -(iz - 0.4));
-  fbox(g, 2.7, 0.07, 0.68, mat.woodL, 2.6, 0.89, -(iz - 0.4));
-  T.addBox(2.6, -(iz - 0.4), 1.35, 0.35);
-  for (let i = 0; i < 4; i++)
-    fbox(g, 0.06, 0.5, 0.06, mat.metal, 1.8 + i * 0.35, 1.45, -(iz - 0.1));  // tools on the wall
-  // a shelf of tarnished cups from the years before he went away
-  fbox(g, 2.2, 0.06, 0.28, mat.woodL, -1.8, 1.75, -(iz - 0.14));
-  for (let i = 0; i < 5; i++) {
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.05, 0.18, 10), brassMat);
-    cup.position.set(-2.6 + i * 0.42, 1.87, -(iz - 0.14));
-    g.add(cup);
-  }
-  // a warm light inside so the place isn't dark once the door is open
-  const innerLight = new THREE.PointLight(0xffcf9a, 2.2, 9, 2);
-  innerLight.position.set(0.4, 2.2, -0.4);
-  g.add(innerLight);
-
   // the photograph hanging inside the door: three people, a long time ago
   const frame = fbox(g, 0.5, 0.4, 0.04, mat.woodD, 2.4, 1.9, iz - 0.02);
   frame.castShadow = false;
   fbox(g, 0.42, 0.32, 0.02,
        new THREE.MeshLambertMaterial({ map: photoTexture() }), 2.4, 1.9, iz - 0.05);
 }
+
+HOMES.finish();
 
 // ---------- the locked front door ----------
 // `reunion` step 2 sends you to the water butt for the key. Before that the
@@ -1047,7 +956,7 @@ function makeToolCrate() {
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.64), mat.steel);
     band.position.y = py; g.add(band);
   }
-  return g;
+  return newLook(g, 'crate');
 }
 function makeKitProp(colour) {
   const g = new THREE.Group();
@@ -1077,7 +986,7 @@ function makeTowelProp(colour) {
     slab.castShadow = true;
     g.add(slab);
   }
-  return g;
+  return newLook(g, 'towel');
 }
 function makeShinPadProp(colour) {
   const g = new THREE.Group();
@@ -1106,7 +1015,7 @@ function makeShinPadProp(colour) {
     pad.position.set(side * 0.14, 0, 0);
     g.add(pad);
   }
-  return g;
+  return newLook(g, 'shinpads');
 }
 function makeBootProp(colour) {
   const g = new THREE.Group();
@@ -1131,7 +1040,7 @@ function makeBootProp(colour) {
     boot.rotation.y = side * 0.4;
     g.add(boot);
   }
-  return g;
+  return newLook(g, 'boots');
 }
 function makeSpikeShoeProp(colour) {
   const g = new THREE.Group();
@@ -1161,7 +1070,7 @@ function makeSpikeShoeProp(colour) {
     shoe.rotation.y = side * 0.35;
     g.add(shoe);
   }
-  return g;
+  return newLook(g, 'spikes');
 }
 function makeVestProp(colour) {
   const g = new THREE.Group();
@@ -1187,7 +1096,7 @@ function makeVestProp(colour) {
     strap.castShadow = true;
     g.add(strap);
   }
-  return g;
+  return newLook(g, 'vest');
 }
 function makeDuffelProp(colour) {
   const g = new THREE.Group();
@@ -1214,7 +1123,7 @@ function makeDuffelProp(colour) {
   strap.rotation.y = Math.PI / 2;
   strap.position.set(0, 0.34, 0);
   g.add(strap);
-  return g;
+  return newLook(g, 'duffel');
 }
 // A bouquet just for the family table, built the same way as the side quest's
 // but kept as its own prop: sharing `hands.flowers` with "A Fresh Bouquet"
@@ -1230,9 +1139,9 @@ function makeTableFlowersPatch() {
     addPart(g, new THREE.SphereGeometry(0.055, 7, 5), mat.leaf2, x + 0.04, h * 0.35, z, 0, 0, 0.6).scale.set(1, 0.18, 0.4);
     addBloom(g, cols[i], eye, x, h, z, 1.05);
   }
-  return g;
+  return newLook(g, 'patch');
 }
-handItem(tableFlowersHand, -0.32, -0.4, -0.68, -0.06);
+handItem(newLook(tableFlowersHand, 'tableflowers'), -0.32, -0.4, -0.68, -0.06);
 hands.tableFlowers = tableFlowersHand;
 // Wolf prints: a pad and four toes each
 function makeTracksProp() {
@@ -1247,7 +1156,7 @@ function makeTracksProp() {
     paw.rotation.y = (i % 2 ? -1 : 1) * 0.12;
     g.add(paw);
   }
-  return g;
+  return newLook(g, 'tracks');
 }
 // Kill site: churned earth, hoofprints, a torn halter and grey mane
 function makeKillSiteProp() {
@@ -1265,9 +1174,10 @@ function makeKillSiteProp() {
   addPart(g, new THREE.TorusGeometry(0.035, 0.009, 5, 12), mat.steel, 0.24, 0.06, 0.4, -Math.PI / 2, 0, 0);
   for (let i = 0; i < 6; i++)
     addPart(g, new THREE.BoxGeometry(0.26, 0.008, 0.012), mane, -0.4, 0.045 + i * 0.004, 0.65 + i * 0.022, 0, i * 0.22 - 0.5, 0);
-  return g;
+  return newLook(g, 'killsite');
 }
-function makeLetterProp() {
+function makeLetterProp() { return newLook(letterShapes(), 'letter'); }
+function letterShapes() {
   const g = new THREE.Group();
   const paper = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.16), mat.white);
   paper.position.y = 0.02;
@@ -1282,9 +1192,9 @@ function makeLetterProp() {
 }
 // The quay letter, pinned down by a beach stone
 function makeWeightedLetterProp() {
-  const g = makeLetterProp();
+  const g = letterShapes();
   addPart(g, new THREE.SphereGeometry(0.075, 9, 7), riverMat.stone, -0.055, 0.06, -0.035, 0, 0.6, 0).scale.set(1.25, 0.65, 0.9);
-  return g;
+  return newLook(g, 'letters');
 }
 // English saddle: dipped seat, curved flaps, girth straps and stirrups
 function makeSaddleProp() {
@@ -1315,7 +1225,7 @@ function makeSaddleProp() {
     addPart(g, new THREE.BoxGeometry(0.026, 0.008, 0.08), mat.steel, side * 0.188, 0.033, -0.03);
     addPart(g, new THREE.SphereGeometry(0.009, 6, 5), lambert(0xe0b63e), side * 0.09, 0.315, -0.17);
   }
-  return g;
+  return newLook(g, 'saddle');
 }
 function makeTimberProp() {
   const g = new THREE.Group();
@@ -1325,7 +1235,7 @@ function makeTimberProp() {
     beam.castShadow = true;
     g.add(beam);
   }
-  return g;
+  return newLook(g, 'timber');
 }
 function makeIronProp() {
   const g = new THREE.Group();
@@ -1335,7 +1245,7 @@ function makeIronProp() {
     bar.castShadow = true;
     g.add(bar);
   }
-  return g;
+  return newLook(g, 'iron');
 }
 // Three broadheads for the hunt, tied with cord
 function makeArrowBundle() {
@@ -1347,7 +1257,7 @@ function makeArrowBundle() {
     g.add(arrow);
   }
   addPart(g, new THREE.CylinderGeometry(0.055, 0.055, 0.05, 9), lambert(0xc8a468), 0, 0.42, 0.018);
-  return g;
+  return newLook(g, 'wolfarrows');
 }
 // Leather quiver of target arrows, feathers up
 function makeQuiverProp() {
@@ -1366,16 +1276,17 @@ function makeQuiverProp() {
     arrow.rotation.set(z * 1.5, x * 20, -x * 1.5);
     g.add(arrow);
   }
-  return g;
+  return newLook(g, 'quiver');
 }
 function makeRockProp() {
   const r = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 0), riverMat.stone);
   r.position.y = 0.22;
-  r.rotation.set(Math.random(), Math.random() * 3, 0);
+  r.rotation.x = 0.5;
   r.castShadow = true;
   const g = new THREE.Group();
   g.add(r);
-  return g;
+  g.rotation.y = Math.random() * 6;
+  return newLook(g, 'rock');
 }
 function makePicksProp() {
   const g = new THREE.Group();
@@ -1387,7 +1298,7 @@ function makePicksProp() {
     pick.position.set(-0.12 + i * 0.06, 0.025, -0.05);
     g.add(pick);
   }
-  return g;
+  return newLook(g, 'picks');
 }
 function makeOilCanProp() {
   const g = new THREE.Group();
@@ -1401,7 +1312,7 @@ function makeOilCanProp() {
   spout.position.set(0.05, 0.32, 0);
   spout.rotation.z = -0.5;
   g.add(spout);
-  return g;
+  return newLook(g, 'oilcan');
 }
 function makeGogglesProp() {
   const g = new THREE.Group();
@@ -1419,7 +1330,7 @@ function makeGogglesProp() {
   strap.rotation.x = -Math.PI / 2;
   strap.position.y = 0.06;
   g.add(strap);
-  return g;
+  return newLook(g, 'goggles');
 }
 function makeCupProp() {
   const g = new THREE.Group();
@@ -1438,7 +1349,7 @@ function makeCupProp() {
     handle.position.set(sx, 0.29, 0);
     g.add(handle);
   }
-  return g;
+  return newLook(g, 'cup');
 }
 function makeLedgerProp() {
   const g = new THREE.Group();
@@ -1453,7 +1364,7 @@ function makeLedgerProp() {
   const spine = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.078, 0.35), cover);
   spine.position.x = -0.135;
   g.add(spine);
-  return g;
+  return newLook(g, 'ledger');
 }
 
 // ==================== Quest items in hand ====================

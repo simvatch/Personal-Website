@@ -685,7 +685,7 @@ function makeCatMesh(x, z) {
     tx += Math.cos(a) * 0.042; ty += Math.sin(a) * 0.042;
   }
   c.position.set(x, 0, z);
-  return c;
+  return newLook(c, 'cat');
 }
 // Add one shape to a prop
 function addPart(g, geo, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
@@ -706,7 +706,7 @@ function makeAppleMesh() {
   addPart(g, new THREE.SphereGeometry(0.07, 10, 8), lambert(0xa8bc3c), 0.026, 0.112, 0.014);
   addPart(g, new THREE.CylinderGeometry(0.009, 0.012, 0.08, 5), mat.woodD, 0, 0.215, 0, 0, 0, -0.25);
   addPart(g, new THREE.SphereGeometry(0.04, 8, 5), mat.leaf2, 0.05, 0.222, 0, 0, 0, 0.35).scale.set(1, 0.2, 0.5);
-  return g;
+  return newLook(g, 'apple');
 }
 function makeMushroomMesh(capColor = 0xc03028, s = 1, spots = false) {
   const g = new THREE.Group();
@@ -724,16 +724,16 @@ function makeMushroomMesh(capColor = 0xc03028, s = 1, spots = false) {
       g.add(dot);
     }
   g.scale.setScalar(s);
-  return g;
+  return newLook(g, spots ? 'toadstool' : 'mushroom');
 }
 function makeLogMesh() {
   const l = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.6, 8), mat.wood);
   l.rotation.z = Math.PI / 2;
-  l.rotation.y = Math.random() * Math.PI;
-  l.position.y = 0.09;
+    l.position.y = 0.09;
   l.castShadow = true;
   const g = new THREE.Group(); g.add(l);
-  return g;
+  g.rotation.y = Math.random() * Math.PI;
+  return newLook(g, 'log');
 }
 // Long trunk for the stage: pale sawn ends and a branch stub
 function makeStageLogMesh() {
@@ -748,9 +748,9 @@ function makeStageLogMesh() {
   addPart(log, new THREE.CylinderGeometry(0.045, 0.06, 0.2, 7), mat.woodD, -0.3, 0.2, 0.05, 0.3, 0, 0.35);
   addPart(log, new THREE.CylinderGeometry(0.04, 0.04, 0.02, 7), sawn, -0.336, 0.296, 0.082, 0.3, 0, 0.35);
   log.position.y = 0.19;
-  log.rotation.y = Math.random() * Math.PI;
+  g.rotation.y = Math.random() * Math.PI;
   g.add(log);
-  return g;
+  return newLook(g, 'stagelog');
 }
 // Toy sailing boat: pointed red hull, wooden deck, mainsail and jib
 function makeBoatMesh() {
@@ -784,7 +784,7 @@ function makeBoatMesh() {
   sail(cloth, [[0.008, 0.135], [-0.145, 0.135], [0.008, 0.4]]);
   sail(blue, [[0.032, 0.125], [0.185, 0.105], [0.032, 0.36]]);
   addPart(g, new THREE.ConeGeometry(0.02, 0.05, 3), red, -0.005, 0.412, 0, 0, 0, Math.PI / 2).scale.z = 0.2;
-  return g;
+  return newLook(g, 'boat');
 }
 
 addPoint('cat', 25.0, 23.1, 2.2, 'Press E to scoop up Whiskers', 'Whiskers', makeCatMesh(0, 0));
@@ -823,7 +823,7 @@ function makeScissorsMesh() {
   }
   addPart(g, new THREE.CylinderGeometry(0.013, 0.013, 0.036, 8), mat.dark, 0, 0.026, 0);
   g.scale.setScalar(1.25);
-  return g;
+  return newLook(g, 'scissors');
 }
 // Clasp purse with a few coins spilled beside it
 function makePurseMesh() {
@@ -840,7 +840,7 @@ function makePurseMesh() {
   for (const side of [-1, 1]) addPart(g, new THREE.SphereGeometry(0.019, 8, 6), brass, side * 0.013, 0.254, side * 0.008);
   for (const [x, z, y, tilt] of [[0.17, 0.05, 0.006, 0], [0.2, 0.0, 0.006, 0], [0.18, 0.035, 0.018, 0.12], [0.1, 0.13, 0.006, 0], [-0.15, 0.1, 0.006, 0]])
     addPart(g, new THREE.CylinderGeometry(0.032, 0.032, 0.01, 14), brass, x, y, z, tilt, 0, tilt);
-  return g;
+  return newLook(g, 'purse');
 }
 // Iron ore: dark rock with rust-red seams and bright metal
 function makeOreMesh() {
@@ -853,9 +853,9 @@ function makeOreMesh() {
     addPart(lump, new THREE.IcosahedronGeometry(s, 0), rust, x, y, z, x * 9, y * 9, z * 9);
   for (const [x, y, z] of [[-0.02, 0.38, 0.05], [-0.07, 0.24, 0.2], [0.17, 0.25, 0.13], [0.2, 0.14, 0.2], [-0.19, 0.31, 0]])
     addPart(lump, new THREE.OctahedronGeometry(0.036, 0), shine, x, y, z, x * 7, y * 5, 0);
-  lump.rotation.y = Math.random() * 6;
+  g.rotation.y = Math.random() * 6;
   g.add(lump);
-  return g;
+  return newLook(g, 'ore');
 }
 // Dandelion: jagged leaves lying flat, two yellow heads and a seed clock
 function makeWeedMesh() {
@@ -877,7 +877,7 @@ function makeWeedMesh() {
   }
   addPart(g, new THREE.CylinderGeometry(0.008, 0.01, 0.34, 5), stalk, 0, 0.17, -0.06);
   addPart(g, new THREE.IcosahedronGeometry(0.06, 1), fluff, 0, 0.37, -0.06);
-  return g;
+  return newLook(g, 'weed');
 }
 const petalMats = [0xe873a8, 0xe8d84a, 0x9a6ae8, 0xf0f0f0].map(c => new THREE.MeshLambertMaterial({ color: c }));
 // One bloom: a ring of petals round a centre
@@ -901,8 +901,8 @@ function makeFlowerMesh() {
   addPart(g, new THREE.CylinderGeometry(0.012, 0.016, 0.32, 5), mat.leaf2, 0, 0.16, 0);
   for (const side of [-1, 1])
     addPart(g, new THREE.SphereGeometry(0.06, 7, 5), mat.leaf2, side * 0.05, 0.12, 0, 0, 0, side * 0.6).scale.set(1, 0.18, 0.4);
-  addBloom(g, petalMats[flowersMade++ % petalMats.length], petalYolk, 0, 0.33, 0, 1.2);
-  return g;
+  addBloom(g, petalMats[flowersMade % petalMats.length], petalYolk, 0, 0.33, 0, 1.2);
+  return newLook(g, 'flower', [flowersMade++ % 4]);
 }
 // Paper-wrapped bouquet in its own colours: a dome of blooms in an open paper
 // cone, tied at the waist with the cut stems splaying out below
@@ -976,7 +976,7 @@ function makeTomatoMesh() {
       .scale.set(1, 0.22, 0.38);
   }
   addPart(g, new THREE.CylinderGeometry(0.009, 0.011, 0.045, 5), mat.leaf2, 0, 0.155, 0);
-  return g;
+  return newLook(g, 'tomato');
 }
 function makeCookieTinMesh() {
   const g = new THREE.Group();
@@ -986,19 +986,19 @@ function makeCookieTinMesh() {
   const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.02, 12),
                              new THREE.MeshLambertMaterial({ color: 0xd9b93c }));
   lid.position.y = 0.15; g.add(lid);
-  return g;
+  return newLook(g, 'tin');
 }
 function makeSpiceJarMesh() {
-  const g = new THREE.Group();
+  const g = new THREE.Group(), which = Math.floor(Math.random() * 4);
   const jarColors = [0xc87a1a, 0xd94a2a, 0xd9b93c, 0x8a6a34];
   const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 10), mat.glassC);
   jar.position.y = 0.08; g.add(jar);
   const spice = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 10),
-                               new THREE.MeshLambertMaterial({ color: jarColors[Math.floor(Math.random() * 4)] }));
+                               new THREE.MeshLambertMaterial({ color: jarColors[which] }));
   spice.position.y = 0.06; g.add(spice);
   const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10), mat.steel);
   lid.position.y = 0.165; g.add(lid);
-  return g;
+  return newLook(g, 'spice', [which]);
 }
 // Printed newspaper with headlines, columns and grease spots
 const newsprint = (() => {
@@ -1043,7 +1043,7 @@ function makeChipWrapMesh() {
   g.add(cone);
   addPart(g, new THREE.BoxGeometry(0.15, 0.026, 0.026), chip, 0.29, 0.015, 0.06, 0, 0.7, 0);
   g.rotation.y = Math.random() * Math.PI * 2;
-  return g;
+  return newLook(g, 'chips');
 }
 addPoint('dough', 44, 58, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
 addPoint('dough', 52, 46, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
@@ -1072,7 +1072,7 @@ function makeBucketProp() {
   g.add(feed);
   for (const y of [0.06, 0.29]) addPart(g, new THREE.TorusGeometry(y < 0.1 ? 0.166 : 0.2, 0.01, 5, 18), mat.steel, 0, y, 0, Math.PI / 2, 0, 0);
   addPart(g, new THREE.TorusGeometry(0.2, 0.009, 5, 16, Math.PI), mat.metal, 0, 0.29, 0, 0.75, 0, 0);
-  return g;
+  return newLook(g, 'feed');
 }
 function makeFlagProp() {
   const g = new THREE.Group();
@@ -1083,7 +1083,7 @@ function makeFlagProp() {
                                new THREE.MeshLambertMaterial({ color: 0xf0c030, side: THREE.DoubleSide }));
   cloth.position.set(0.2, 1.15, 0);
   g.add(cloth);
-  return g;
+  return newLook(g, 'cornerflag');
 }
 // Racecourse furlong post: red and white bands with a numbered disc
 function makeFurlongProp(n) {
@@ -1102,7 +1102,7 @@ function makeFurlongProp(n) {
   const face = new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(cv) });
   for (const side of [0, 1])
     addPart(g, new THREE.CircleGeometry(0.25, 24), face, 0, 1.7, side ? -0.032 : 0.032, 0, side * Math.PI, 0);
-  return g;
+  return newLook(g, 'furlong', [n], { far: 60 });
 }
 function makeBlockProp() {
   const g = new THREE.Group();
@@ -1116,7 +1116,7 @@ function makeBlockProp() {
     pad.rotation.z = -0.5;
     g.add(pad);
   }
-  return g;
+  return newLook(g, 'blocks');
 }
 function makeGogglesProp() {
   const g = new THREE.Group();
@@ -1130,7 +1130,7 @@ function makeGogglesProp() {
                                new THREE.MeshLambertMaterial({ color: 0x2a2a3a }));
   strap.position.y = 0.1;
   g.add(strap);
-  return g;
+  return newLook(g, 'goggles');
 }
 // One arrow, point down: steel head, shaft and three feathers
 function makeArrowStick(feather, cock, broad = false) {
@@ -1156,7 +1156,7 @@ function makeArrowProp(feather = 0xd94848, cock = 0xf4f0e4, broad = false) {
   arrow.rotation.z = 0.95;
   arrow.position.y = 0.02;
   g.add(arrow);
-  return g;
+  return newLook(g, 'arrow', [feather, cock, broad]);
 }
 function makeGolfBallProp() {
   const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8),
@@ -1164,7 +1164,7 @@ function makeGolfBallProp() {
   b.position.y = 0.14;
   const g = new THREE.Group();
   g.add(b);
-  return g;
+  return newLook(g, 'golfball');
 }
 function makeOarProp() {
   const g = new THREE.Group();
@@ -1175,12 +1175,13 @@ function makeOarProp() {
   const blade = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.05, 0.24), mat.woodD);
   blade.position.set(1.4, 0.12, 0);
   g.add(blade);
-  return g;
+  return newLook(g, 'oar');
 }
 // See-through outline of something to be put in place, shown during its quest
 const ghosts = [];
 function makeGhost(g) {
   const m = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
+  ITEMS.plain(g);                    // just the shape of it
   g.traverse(o => { if (o.isMesh) { o.material = m; o.castShadow = false; } });
   g.visible = false;
   ghosts.push(g);
@@ -1226,38 +1227,202 @@ for (const [px, pz] of [[206, -78], [206, -98], [178, -112]])
   addPoint('oars', px, pz, 2.5, 'Press E to pick up the oar', 'Oar', makeOarProp());
 
 // The watchfire on the summit of the boulder hill: an unlit pyre until you climb
-// up and light it, then a beacon you can see across the valley.
+// up and light it, then a beacon you can see across the valley. A ring of stone
+// from the hill, an iron basket and stacked logs are one mesh. The flames are
+// another, and the smoke, sparks and halo a third: both move in their shaders.
 const watchfire = new THREE.Group();
 {
-  for (let i = 0; i < 7; i++) {          // stacked logs
-    const a = (i / 7) * Math.PI;
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.5, 6), mat.woodD);
-    log.position.set(Math.cos(a) * 0.28, 0.5 + (i % 2) * 0.22, Math.sin(a) * 0.28);
-    log.rotation.set(Math.cos(a) * 0.5, a, 0.35 + Math.sin(a) * 0.3);
-    log.castShadow = true;
-    watchfire.add(log);
+  const P = [], C = [], c = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  // adds one part, in flat colour, to the list
+  const part = (geo, color, x, y, z, rx = 0, ry = 0, rz = 0, to = [P, C]) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    g.applyMatrix4(m.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(rx, ry, rz, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+    c.set(color);
+    to[0].push(...g.attributes.position.array);
+    for (let i = 0; i < g.attributes.position.count; i++) to[1].push(c.r, c.g, c.b);
+  };
+  const mesh = ([p, col], material) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    const o = new THREE.Mesh(g, material);
+    watchfire.add(o);
+    return o;
+  };
+  const TAU = Math.PI * 2, pick = (list, i) => list[(i * 7 + (i >> 1)) % list.length];
+
+  // the founder's ring: three courses of stone, sunk into the crown of the hill
+  const greys = [0xaaa392, 0x978f80, 0xb8b09d, 0xa19a8a, 0x8d8678];
+  for (const [y, h, r, n, off] of [[-0.3, 0.5, 0.86, 9, 0], [0.2, 0.26, 0.8, 9, 0.5], [0.46, 0.22, 0.75, 8, 0.2]])
+    for (let i = 0; i < n; i++) {
+      const a = (i + off) / n * TAU, w = TAU * r / n - 0.01, out = (i * 5 % 3) * 0.018, g = new THREE.BoxGeometry(w, h - 0.025, 0.36, 1, 1, 1);
+      const v = g.attributes.position;                   // no two quite alike, and the outer edges worn
+      for (let k = 0; k < v.count; k++) {
+        const outer = v.getZ(k) > 0;
+        v.setXYZ(k, v.getX(k) * (outer ? 1.12 : 0.66), v.getY(k) - (outer && v.getY(k) > 0 ? 0.03 : 0), v.getZ(k));
+      }
+      part(g, pick(greys, i + n), Math.sin(a) * (r + out), y + h / 2 + (i % 3) * 0.008, Math.cos(a) * (r + out), 0, a, 0);
+    }
+  part(new THREE.CylinderGeometry(0.66, 0.66, 0.3, 14), 0x3a342e, 0, 0.42, 0);           // ash and earth inside
+  // the fire basket: flared bars held by two hoops
+  const iron = 0x2c2d31;
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * TAU;
+    part(new THREE.CylinderGeometry(0.022, 0.026, 0.86, 5), iron, Math.sin(a) * 0.63, 0.98, Math.cos(a) * 0.63, 0.24, a, 0);
+    part(new THREE.ConeGeometry(0.045, 0.12, 5), iron, Math.sin(a) * 0.745, 1.45, Math.cos(a) * 0.745, 0.24, a, 0);
+  }
+  for (const [y, r] of [[0.8, 0.6], [1.22, 0.7]]) part(new THREE.TorusGeometry(r, 0.028, 5, 24), iron, 0, y, 0, Math.PI / 2);
+  // the wood: laid crosswise in the basket, with more leant together on top
+  const bark = [0x6e4a2e, 0x5f3f27, 0x7b5535, 0x68452b], cut = 0xc79a62;
+  const log = (r, l, i, ...at) => {
+    part(new THREE.CylinderGeometry(r * 0.94, r, l, 7), pick(bark, i), ...at);
+    part(new THREE.CylinderGeometry(r * 0.76, r * 0.8, l + 0.016, 7), cut, ...at);        // pale sawn ends
+  };
+  for (let k = 0; k < 4; k++) for (let i = -1; i <= 1; i++) {
+    const u = i * 0.27, l = (i ? 0.86 : 1.06) + k * 0.05, y = 0.66 + k * 0.17;
+    if (k % 2) log(0.088, l, k * 3 + i + 1, u, y, 0, Math.PI / 2, 0.06 * i, 0);
+    else log(0.088, l, k * 3 + i + 1, 0, y, u, Math.PI / 2, Math.PI / 2 + 0.05 * i, 0);
+  }
+  for (let i = 0; i < 7; i++) {
+    const a = i / 7 * TAU + 0.2;
+    log(0.07, 1.02 + (i % 3) * 0.09, i, Math.sin(a) * 0.29, 1.66, Math.cos(a) * 0.29, -0.5, a, 0);
+  }
+  for (let i = 0; i < 9; i++) {                            // kindling
+    const a = i * 2.4;
+    part(new THREE.CylinderGeometry(0.014, 0.018, 0.5, 4), 0xb08a55, Math.sin(a) * 0.36, 1.32, Math.cos(a) * 0.36, -0.9, a, 0);
+  }
+  const u = { uT: NATURE.time, uUp: { value: 0 }, uNight: { value: 0 } };   // uUp: 0 unlit to 1 well alight
+  // the lamp in the flames shines down from the middle, so the outside of the ring would
+  // stay black after dark: it takes a warm, wavering colour of its own instead
+  const warm = new THREE.MeshLambertMaterial({ vertexColors: true });
+  warm.onBeforeCompile = s => {
+    Object.assign(s.uniforms, u);
+    s.fragmentShader = 'uniform float uT, uUp, uNight;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>',
+      'totalEmissiveRadiance += diffuseColor.rgb * vec3(1., .42, .13) * uUp * (.1 + .3 * uNight) * (1. + .14 * sin(uT * 7.) + .1 * sin(uT * 12.7));');
+  };
+  const pyre = mesh([P, C], warm);
+  pyre.castShadow = pyre.receiveShadow = true;
+
+  // ---- everything that burns ----
+  // glowing coals between the logs
+  const coal = [[], []];
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4, r = 0.12 + (i * 7 % 10) / 10 * 0.44;
+    part(new THREE.IcosahedronGeometry(0.07 + (i % 3) * 0.02, 0), [0xff7a1c, 0xffb040, 0xe8501a][i % 3], Math.sin(a) * r, 0.6 + (i % 5) * 0.14, Math.cos(a) * r, i, i, 0, coal);
   }
   const flame = new THREE.Group();
-  for (const [fy, fr, fc] of [[0.95, 0.5, 0xff9a2a], [1.35, 0.34, 0xffd452], [1.7, 0.2, 0xfff0a8]]) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(fr, fr * 2.4, 8),
-                             new THREE.MeshBasicMaterial({ color: fc }));
-    f.position.y = fy;
-    flame.add(f);
-  }
-  flame.visible = false;
-  watchfire.userData.flame = flame;
   watchfire.add(flame);
-  const glow = new THREE.PointLight(0xffb040, 0, 26, 2);
-  glow.position.y = 1.4;
-  watchfire.userData.glow = glow;
+  flame.add(mesh(coal, new THREE.MeshBasicMaterial({ vertexColors: true })));
+  // squares that turn to face you. at = where, how = half its width, height, its own number, kind
+  const squares = list => {
+    const g = new THREE.BufferGeometry(), at = [], how = [], uv = [], I = [];
+    list.forEach(([x, y, z, w, h, seed, kind], i) => {
+      for (const [a, b] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { at.push(x, y, z); how.push(w, h, seed, kind); uv.push(a, b); }
+      I.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    });
+    g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+    g.setAttribute('how', new THREE.Float32BufferAttribute(how, 4));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(I);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 4, 0), 20);
+    return g;
+  };
+  const HEAD = 'attribute vec4 how; uniform float uT, uUp, uNight; varying vec2 vUv; varying vec4 vHow;\n';
+  const NOISE = `
+    float fH(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float fN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+      return mix(mix(fH(i),fH(i+vec2(1,0)),f.x),mix(fH(i+vec2(0,1)),fH(i+vec2(1,1)),f.x),f.y);}`;
+  const tongues = [[0, 0.72, 0, 0.92, 3.1, 1.7, 0]];
+  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.4; tongues.push([Math.sin(a) * 0.42, 0.78 + (i % 2) * 0.12, Math.cos(a) * 0.42, 0.42, 1.35 + (i * 5 % 4) * 0.2, 5 + i * 3.3, 0]); }
+  const fire = new THREE.Mesh(squares(tongues), new THREE.ShaderMaterial({
+    uniforms: u, side: THREE.DoubleSide,
+    vertexShader: HEAD + `void main(){ vUv = uv; vHow = how;
+      vec4 at = modelMatrix * vec4(position, 1.);
+      at.xz += normalize(vec2(viewMatrix[0][0], viewMatrix[2][0])) * uv.x * how.x * mix(.5, 1., uUp);
+      at.y += uv.y * how.y * uUp * (1. + .1 * sin(uT * 5.3 + how.z * 4.) + .06 * sin(uT * 11. + how.z));
+      gl_Position = projectionMatrix * viewMatrix * at; }`,
+    // four flat colours, one inside the other, with ragged edges that run upwards
+    fragmentShader: 'uniform float uT; varying vec2 vUv; varying vec4 vHow;' + NOISE + `
+      void main(){
+        float y = vUv.y, s = vHow.z, tall = vHow.y;
+        float n = fN(vec2(vUv.x * 1.5 + s, y * tall * 1.3 - uT * 2.3)), k = fN(vec2(vUv.x * 3.4 - s, y * tall * 2.6 - uT * 3.6));
+        float x = vUv.x + (n - .5) * 1.1 * y + sin(uT * 2.1 + s + y * 3.) * .13 * y;
+        float wide = .92 * pow(max(1. - y, 0.), .8) * smoothstep(-.16, .2, y);
+        float in_ = 1. - abs(x) / max(wide, .001) - (k - .3) * (.35 + y * .75);
+        if (in_ < 0.) discard;
+        vec3 c = in_ < .2 ? vec3(.83, .125, .012) : in_ < .44 ? vec3(1., .32, .022) : in_ < .7 ? vec3(1., .64, .08) : vec3(1., .87, .39);
+        gl_FragColor = vec4(c, 1.);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  flame.add(fire);
+  // halo (0), smoke (1) and sparks (2), laid over one another in one go
+  const airs = [[0, 2.2, 0, 7.5, 15, 0, 0], [0, 1.9, 0, 2.6, 5.2, 0, 0]];
+  for (let i = 0; i < 9; i++) airs.push([0, 0, 0, 0.5, 1, i / 9, 1]);
+  for (let i = 0; i < 18; i++) airs.push([0, 0, 0, 0.035, 0.07, (i * 0.618) % 1, 2]);
+  const air = new THREE.Mesh(squares(airs), new THREE.ShaderMaterial({
+    uniforms: u, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    vertexShader: HEAD + `varying float vAge; void main(){ vUv = uv; vHow = how; vAge = 0.;
+      vec3 p = position; float w = how.x, s = how.z;
+      if (how.w > 1.5) { vAge = fract(uT * (.2 + s * .12) + s * 7.); float a = s * 40. + vAge * 3.;
+        p = vec3(sin(a) * (.25 + vAge * 1.1) + vAge * .7, 1.5 + vAge * 5.2, cos(a) * (.25 + vAge * 1.1)); w *= 1. - vAge * .6; }
+      else if (how.w > .5) { vAge = fract(uT * .085 + s);
+        p = vec3(vAge * vAge * 3.2 + sin(s * 30. + vAge * 4.) * .3, 2.7 + vAge * 6., cos(s * 50. + vAge * 3.) * .3); w *= .7 + vAge * 2.6; }
+      vec4 at = viewMatrix * modelMatrix * vec4(p, 1.);
+      float far = clamp((length(at.xyz) - 15.) / 45., 0., 1.4);
+      if (how.x > 5.) w *= 1. + far;               // the beacon the valley sees
+      at.xy += vec2(uv.x, uv.y * 2. - 1.) * w;
+      if (how.w < .5) {
+        at.xyz *= 1. - min(1.6 / max(length(at.xyz), 2.), .8);     // in front of the stones, not cut by them,
+        vAge = cameraPosition.y + dot(viewMatrix[1].xyz, at.xyz) - modelMatrix[3].y;   // and gone before it meets the ground
+        vAge = (vAge - .2 + far * 5.) / (2. + far * 9.);
+      }
+      gl_Position = projectionMatrix * at; }`,
+    fragmentShader: `uniform float uT, uUp, uNight; varying vec2 vUv; varying vec4 vHow; varying float vAge;
+      void main(){
+        float r = length(vec2(vUv.x, vUv.y * 2. - 1.)), soft = max(0., 1. - r); vec4 c;
+        float beat = 1. + .07 * sin(uT * 7.) + .05 * sin(uT * 12.7);
+        if (vHow.w > 1.5) { float a = smoothstep(0., .4, soft) * smoothstep(1., .6, vAge); c = vec4(vec3(1., .62 - vAge * .3, .16) * a, a); }
+        else if (vHow.w > .5) { float a = smoothstep(0., .8, soft) * sin(vAge * 3.1416) * mix(.34, .4, uNight);
+          c = vec4(mix(vec3(.72, .71, .7), mix(vec3(.42, .27, .2), vec3(.17, .19, .3), min(1., vAge * 1.8)), uNight) * a, a); }
+        else c = vec4(vec3(1., .5, .16) * soft * soft * beat * smoothstep(0., 1., vAge) * (vHow.x > 5. ? mix(.04, .5, uNight) : mix(.1, .3, uNight)), 0.);
+        gl_FragColor = c * uUp;          // these are screen colours already: they are added to the picture as they are
+      }`,
+  }));
+  air.renderOrder = 5;
+  flame.add(air);
+  flame.visible = false;
+  const glow = new THREE.PointLight(0xffa040, 0, 26, 2);
+  glow.position.y = 2.1;
   watchfire.add(glow);
+  Object.assign(watchfire.userData, { flame, glow, up: u.uUp, night: u.uNight, lit: false });
   watchfire.position.set(HILL.x, HILL.height, HILL.z);
   scene.add(watchfire);
-  addObstacle(HILL.x, HILL.z, 0.5, 0.5, HILL.height, HILL.height + 1.2);
+  addObstacle(HILL.x, HILL.z, 0.8, 0.8, HILL.height - 0.5, HILL.height + 3);   // nobody hops into the flames
 }
-function lightWatchfire() {
-  watchfire.userData.flame.visible = true;
-  watchfire.userData.glow.intensity = 5;
+// quietly: it was already burning when the village was last left
+function lightWatchfire(quietly) {
+  watchfire.userData.lit = true;
+  if (quietly) watchfire.userData.up.value = 1;
+}
+// Mine to light or see lit; and once somebody else in the lobby has theirs burning
+// I see that too, unless lighting it is what I still have to do (`wf` in their pose).
+function watchfireBurns() {
+  if (watchfire.userData.lit) return true;
+  if (!net.mode || questById('watchfire').state === 'active') return false;
+  for (const rp of remotePlayers.values()) if (rp.tgt && rp.tgt.wf) return true;
+  return false;
+}
+function watchfireTick(dt) {
+  const w = watchfire.userData, on = watchfireBurns(), up = w.up.value, t = NATURE.time.value;
+  if (!on && !up) return;
+  w.up.value = Math.max(0, Math.min(1, up + (on ? dt : -dt) / 1.6));      // catches, rather than being there all at once
+  w.flame.visible = w.up.value > 0;
+  w.night.value = DAY.night;
+  // the light on the stones and the grass wavers with the flames
+  w.glow.intensity = w.up.value * (5 + 15 * DAY.night) * (1 + 0.1 * Math.sin(t * 7) + 0.07 * Math.sin(t * 12.7) + 0.05 * Math.sin(t * 19.1));
 }
 addPoint('watchfire', HILL.x, HILL.z, 3.2, 'Press E to light the founder\'s watchfire', null, null,
   q => { lightWatchfire(); setReady(q); }).minY = HILL.height - 0.6;
@@ -1326,7 +1491,7 @@ function makeCrateMesh() {
     addPart(g, new THREE.ConeGeometry(0.055, 0.14, 3), cols[(i + 2) % 5], 0.31, drop, t, Math.PI, Math.PI / 2, 0).scale.z = 0.25;
   }
   addPart(g, new THREE.TorusGeometry(0.07, 0.014, 5, 14), cols[0], -0.16, 0.46, 0.15, 1.2, 0.4, 0);
-  return g;
+  return newLook(g, 'fcrate');
 }
 // Ribbon chest: lid thrown back, ribbons spilling over the front
 function makeChestMesh() {
@@ -1346,7 +1511,7 @@ function makeChestMesh() {
     addPart(g, new THREE.BoxGeometry(0.045, 0.012, 0.13), cols[i], x, 0.325, 0.155);
     addPart(g, new THREE.BoxGeometry(0.045, len, 0.012), cols[i], x, 0.33 - len / 2, 0.218, 0, 0, x * 0.3);
   }
-  return g;
+  return newLook(g, 'chest');
 }
 // The five broken pieces of the founder, in statueOrder
 const shardStone = lambert(0xa4a498), shardBreak = lambert(0xc6c4b6);
@@ -1398,7 +1563,7 @@ function makeShardMesh(piece) {
     addPart(g, new THREE.SphereGeometry(0.06, 8, 6), shardBreak, 0.34, 0.13, 0);
     add(new THREE.ConeGeometry(0.13, 0.09, 4), 0.34, 0.335, 0, 0, Math.PI / 4, 0);
   }
-  return g;
+  return newLook(g, 'shard' + piece);
 }
 
 // -- Quest: invitations (tour of the village) --
@@ -1447,8 +1612,9 @@ function pinPosterAt(x, z) {
   // reverse of a pinned-up poster looks through a bus shelter window.
   const g = new THREE.Group();
   const printed = makePoster('FESTIVAL', 'AT THE WELL', '#8a3ca8');
-  printed.rotation.y = Math.PI;       // facing the pavement the player pins it from
-  g.add(printed);
+  const print = newLook(new THREE.Group().add(printed), 'poster');
+  print.rotation.y = Math.PI;         // facing the pavement the player pins it from
+  g.add(print);
   const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.05),
                                new THREE.MeshBasicMaterial({ color: 0x7a3596 }));
   paper.position.z = 0.006;           // just inside the print, facing the bench
@@ -1781,10 +1947,12 @@ const bucket = new THREE.Group();
   bucket.add(inner);
   const waterTop = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.02, 12), mat.water);
   waterTop.position.y = 0.08;
-  waterTop.visible = false;
-  waterTop.name = 'water'; // named so remote copies of the bucket can be filled too
-  bucket.add(waterTop);
-  bucket.userData.water = waterTop;
+  newLook(bucket, 'bucket');
+  const water = newLook(new THREE.Group().add(waterTop), 'water');
+  water.visible = false;
+  water.name = 'water'; // named so remote copies of the bucket can be filled too
+  bucket.add(water);
+  hideInCopies(bucket.userData, 'water', water);
 }
 bucket.position.set(0.38, -0.42, -0.7);
 bucket.rotation.z = 0.08;
@@ -1831,9 +1999,9 @@ const breadHand = new THREE.Group();
   loaf.rotation.set(0.12, 0.62, 0);
   breadHand.add(loaf);
 }
-handItem(breadHand, -0.33, -0.31, -0.74, -0.04);
+handItem(newLook(breadHand, 'bread'), -0.33, -0.31, -0.74, -0.04);
 const flowersHand = makeBouquetMesh(0xe8dcc0, 0xc83a4a, [0xe873a8, 0xf0c838, 0x9a6ae8, 0xf08038, 0xe04848], 0x6a4022);
-handItem(flowersHand, -0.32, -0.4, -0.68, -0.06);
+handItem(newLook(flowersHand, 'bouquet'), -0.32, -0.4, -0.68, -0.06);
 const letterHand = new THREE.Group();
 {
   const paper = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.13), mat.white);
@@ -1842,7 +2010,7 @@ const letterHand = new THREE.Group();
   seal.position.y = 0.012;
   letterHand.add(seal);
 }
-handItem(letterHand, -0.2, -0.36, -0.6, 0.1);
+handItem(newLook(letterHand, 'letter'), -0.2, -0.36, -0.6, 0.1);
 const boatHand = makeBoatMesh();
 handItem(boatHand, 0.2, -0.46, -0.66, 0.05);
 const basketHand = new THREE.Group();
@@ -1858,7 +2026,7 @@ const basketHand = new THREE.Group();
     basketHand.add(item);
   }
 }
-handItem(basketHand, -0.3, -0.46, -0.72);
+handItem(newLook(basketHand, 'basket'), -0.3, -0.46, -0.72);
 // Wooden tankard: staves, iron bands, a handle and a head of foam
 const mugHand = new THREE.Group();
 {
@@ -1874,7 +2042,7 @@ const mugHand = new THREE.Group();
     addPart(mugHand, new THREE.SphereGeometry(r, 9, 7), foam, x, 0.07, z).scale.y = 0.75;
   addPart(mugHand, new THREE.SphereGeometry(0.014, 7, 6), foam, -0.02, 0.045, 0.06).scale.y = 2;
 }
-handItem(mugHand, 0.18, -0.38, -0.62);
+handItem(newLook(mugHand, 'mug'), 0.18, -0.38, -0.62);
 const cakeHand = new THREE.Group();
 {
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.07, 12), new THREE.MeshLambertMaterial({ color: 0xe89ab0 }));
@@ -1886,7 +2054,7 @@ const cakeHand = new THREE.Group();
   cherry.position.y = 0.07;
   cakeHand.add(cherry);
 }
-handItem(cakeHand, 0.02, -0.44, -0.78);
+handItem(newLook(cakeHand, 'cake'), 0.02, -0.44, -0.78);
 function makeLanternMesh(s = 1) {
   const g = new THREE.Group();
   const glow = new THREE.Mesh(new THREE.SphereGeometry(0.07 * s, 8, 6),
@@ -1902,7 +2070,7 @@ function makeLanternMesh(s = 1) {
   }
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04 * s, 0.01 * s, 5, 8), mat.metal);
   ring.position.y = 0.24 * s; g.add(ring);
-  return g;
+  return newLook(g, 'lantern', [s]);
 }
 const lanternHand = makeLanternMesh();
 handItem(lanternHand, 0.3, -0.46, -0.68);
@@ -1917,7 +2085,7 @@ const scrollHand = new THREE.Group();
   band.rotation.y = Math.PI / 2;
   scrollHand.add(band);
 }
-handItem(scrollHand, -0.24, -0.38, -0.6);
+handItem(newLook(scrollHand, 'scroll'), -0.24, -0.38, -0.6);
 // A café tray — the park's refreshments run, kept distinct from the cake the
 // pastry chef sends to the plaza.
 const trayHand = new THREE.Group();
@@ -1945,7 +2113,7 @@ const trayHand = new THREE.Group();
   roll.position.set(0, 0.05, 0.08);
   trayHand.add(roll);
 }
-handItem(trayHand, 0.04, -0.5, -0.72);
+handItem(newLook(trayHand, 'tray'), 0.04, -0.5, -0.72);
 // A sushi platter: maki on a pale wooden board, with ginger and wasabi
 const sushiHand = new THREE.Group();
 {
@@ -1963,7 +2131,7 @@ const sushiHand = new THREE.Group();
     addPart(sushiHand, new THREE.SphereGeometry(0.032, 8, 5), ginger, x, 0.02 + turn * 0.004, z, 0.2, turn, 0).scale.set(1, 0.25, 0.65);
   addPart(sushiHand, new THREE.ConeGeometry(0.03, 0.032, 8), lambert(0x9cb854), -0.17, 0.028, 0.09);
 }
-handItem(sushiHand, 0.02, -0.48, -0.74);
+handItem(newLook(sushiHand, 'sushi'), 0.02, -0.48, -0.74);
 // And a tennis racket, so the coach's errand is not another grocery basket.
 // Built by a function because the tennis opponent needs one in their hand too
 // (see updateOpponent in compete.js) — same racket, held by an avatar instead
@@ -1990,7 +2158,7 @@ function makeRacketMesh() {
   strings.position.y = 0.14;
   strings.scale.set(0.82, 1, 1);
   racketHand.add(strings);
-  return racketHand;
+  return newLook(racketHand, 'racket');
 }
 const racketHand = makeRacketMesh();
 handItem(racketHand, 0.26, -0.44, -0.7, -0.4);
@@ -2013,7 +2181,7 @@ function makeJavelinMesh(len = 2.4) {
   grip.rotation.x = Math.PI / 2;
   grip.position.z = -0.05;
   g.add(grip);
-  return g;
+  return newLook(g, 'javelin', [], { far: 60 });
 }
 const javelinHand = makeJavelinMesh();
 handItem(javelinHand, 0.42, -0.42, -0.35);
@@ -2349,7 +2517,7 @@ function nearestInteract() {
       // must stand inside the garage or on the apron in front of the opening
       const carInGarage = c.x > -41.6 && c.x < -36.9 && c.z > -33.2 && c.z < -27;
       if (carInGarage && !inGarageBay(pos.x, pos.z)) return;
-      cand(c.x, c.z, 2.8, `Press E to drive the ${CAR_TYPES[c.type].name}`, () => claimCar(i));
+      cand(c.x, c.z, Math.max(2.8, carSize(c.type).front + 0.8), `Press E to drive the ${CAR_TYPES[c.type].name}`, () => claimCar(i));
     });
   // small talk or a rest on a bench, only when there is nothing else here to press E for
   if (grounded && !inFixture && !best) {
@@ -2429,7 +2597,8 @@ function findMovers(dt) {
     if (c.away || (!c.driver && c !== playerCar)) { c.wasX = undefined; continue; }
     const v = c.wasX === undefined ? 0 : ((c.x - c.wasX) * Math.sin(c.yaw) + (c.z - c.wasZ) * Math.cos(c.yaw)) / Math.max(dt, 1e-3);
     c.wasX = c.x; c.wasZ = c.z;
-    add(c, c === playerCar ? c.speed : v, 1.9, 1.9, 1.35);
+    const k = carSize(c.type);
+    add(c, c === playerCar ? c.speed : v, k.front + 0.1, k.back + 0.1, k.hw + 0.5);
   }
   movers.length = k;
 }
@@ -2647,7 +2816,7 @@ function spSave() {
       statue: statuePieces.map(m => m.visible),
       flags: {
         water: bucket.userData.water.visible,
-        watchfire: watchfire.userData.flame.visible,
+        watchfire: watchfire.userData.lit,
         wellLantern: wellLantern.visible,
       },
     }));
@@ -2706,7 +2875,7 @@ function spRestore() {
 
   const f = s.flags || {};
   if (f.water) bucket.userData.water.visible = true;
-  if (f.watchfire) lightWatchfire();
+  if (f.watchfire) lightWatchfire(true);
   if (f.wellLantern) wellLantern.visible = true;
 
   // what you are carrying, and what the villagers have to say, both follow from

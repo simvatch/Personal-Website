@@ -129,15 +129,16 @@ const DAY = (() => {
     beams.visible = day.night > 0.05;
     if (!beams.visible) return;
     let n = 0;
-    const put = (x, z, fx, fz, yaw) => {
+    const put = (x, z, fx, fz, yaw, size) => {
       if (n >= BEAMS || Math.hypot(x - pos.x, z - pos.z) > 130) return;
-      spot.position.set(x + fx * 5.6, 0.16, z + fz * 5.6);
+      const on = size.front + 4.1;                       // from the lamps at its nose
+      spot.position.set(x + fx * on, 0.16, z + fz * on);
       spot.rotation.y = yaw;
       spot.updateMatrix();
       beams.setMatrixAt(n++, spot.matrix);
     };
-    for (const v of vehicles) if (!v.hidden) put(v.mesh.position.x, v.mesh.position.z, Math.cos(v.yaw), -Math.sin(v.yaw), v.yaw);
-    for (const c of worldCars) if (c.driver && !c.away) put(c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw), c.yaw - Math.PI / 2);
+    for (const v of vehicles) if (!v.hidden) put(v.mesh.position.x, v.mesh.position.z, Math.cos(v.yaw), -Math.sin(v.yaw), v.yaw, v.size);
+    for (const c of worldCars) if (c.driver && !c.away) put(c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw), c.yaw - Math.PI / 2, carSize(c.type));
     beams.count = n;
     beams.instanceMatrix.needsUpdate = true;
     beamM.opacity = day.night * 0.42;

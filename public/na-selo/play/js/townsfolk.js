@@ -239,8 +239,8 @@ function setCourse(w, e) {
 }
 // Something on wheels in the way?
 function wheelsAhead(x, z) {
-  return vehicles.some(v => !v.hidden && Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) < (v.isBus ? 3.4 : 2.1))
-      || worldCars.some(c => !c.away && Math.hypot(c.x - x, c.z - z) < 1.9);
+  return vehicles.some(v => !v.hidden && Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) < (v.isBus ? 3.5 : 2.4))
+      || worldCars.some(c => !c.away && Math.hypot(c.x - x, c.z - z) < 2.3);
 }
 function turnBack(w) {                            // give up and go back the way they came
   w.stuck = 0;
@@ -631,14 +631,14 @@ hands.stew = (() => {
   addPart(g, new THREE.CylinderGeometry(0.138, 0.138, 0.01, 16), lambert(0xb0502a), 0, 0.06, 0);
   for (let i = 0; i < 6; i++) addPart(g, new THREE.SphereGeometry(0.024, 7, 5), lambert([0xd94838, 0xf0e2b8, 0x4f8f3c][i % 3]), Math.cos(i * 1.9) * 0.08, 0.068, Math.sin(i * 1.9) * 0.08).scale.y = 0.5;
   for (const s of [-1, 1]) addPart(g, new THREE.TorusGeometry(0.035, 0.012, 6, 10), lambert(0x5a6a7a), s * 0.17, 0.03, 0, Math.PI / 2);
-  return handItem(g, 0.05, -0.48, -0.72);
+  return handItem(newLook(g, 'stew'), 0.05, -0.48, -0.72);
 })();
 hands.supper = (() => {                          // a paper bag, folded over at the top
   const g = new THREE.Group(), paper = lambert(0xc49a68);
   addPart(g, new THREE.BoxGeometry(0.22, 0.26, 0.14), paper);
   addPart(g, new THREE.BoxGeometry(0.225, 0.05, 0.08), lambert(0xa87f50), 0, 0.14, 0);
   addPart(g, new THREE.BoxGeometry(0.12, 0.1, 0.004), lambert(0xc23a34), 0, 0, 0.072);
-  return handItem(g, 0.3, -0.4, -0.7, 0.06);
+  return handItem(newLook(g, 'supper'), 0.3, -0.4, -0.7, 0.06);
 })();
 hands.oilcan = (() => {
   const g = new THREE.Group(), tin = lambert(0x9a3a2a);
@@ -646,7 +646,7 @@ hands.oilcan = (() => {
   addPart(g, new THREE.ConeGeometry(0.09, 0.07, 14), tin, 0, 0.115, 0);
   addPart(g, new THREE.CylinderGeometry(0.01, 0.022, 0.2, 8), mat.steel, 0.1, 0.12, 0, 0, 0, -0.8);
   addPart(g, new THREE.TorusGeometry(0.06, 0.01, 6, 12, Math.PI), mat.steel, -0.02, 0.14, 0);
-  return handItem(g, 0.34, -0.4, -0.7);
+  return handItem(newLook(g, 'lampoil'), 0.34, -0.4, -0.7);
 })();
 // what each step puts in your hands: follows the quests, so a refresh gets it right too
 const townHeld = {};
@@ -666,6 +666,7 @@ const rosette = () => {
   for (let i = 0; i < 12; i++) addPart(g, new THREE.SphereGeometry(0.06, 7, 6), i % 2 ? gold : deep, Math.cos(i * TAU / 12) * 0.16, Math.sin(i * TAU / 12) * 0.16, 0).scale.z = 0.35;
   addPart(g, new THREE.CylinderGeometry(0.13, 0.13, 0.05, 18), lambert(0xfaf3dc), 0, 0, 0.01, Math.PI / 2);
   for (const s of [-1, 1]) addPart(g, new THREE.BoxGeometry(0.08, 0.36, 0.015), gold, s * 0.07, -0.3, -0.01, 0, 0, s * 0.22);
+  newLook(g, 'critic');
   g.visible = false;
   scene.add(g);
   return g;
@@ -699,6 +700,7 @@ for (const [k, x, z, ry, no] of [
   for (let i = 0; i < 3; i++) addPart(pot, new THREE.CylinderGeometry(0.035, 0.045, 0.5, 6), ironM, Math.cos(i * TAU / 3) * 0.36, 0.3, Math.sin(i * TAU / 3) * 0.36);
   for (let i = 0; i < 4; i++) addPart(pot, new THREE.CylinderGeometry(0.05, 0.05, 0.5, 7), mat.woodD, 0, 0.2, 0, Math.PI / 2 - 0.15, 0, i * Math.PI / 4);
   addPart(pot, new THREE.CylinderGeometry(0.018, 0.018, 0.9, 6), mat.woodL, 0.2, 1.2, 0, 0, 0, -0.35);
+  newLook(pot, 'stewpot', [], { far: 60 });
   pot.position.set(at[0], 0, at[1]);
   scene.add(pot);
   addObstacle(...at, 0.5, 0.5, 0, 1);
@@ -712,6 +714,7 @@ for (const [k, x, z, ry, no] of [
       const o = addPart(b, new THREE.SphereGeometry(0.07, 8, 6), lambert(goods[k]), Math.cos(i * TAU / 5) * 0.09, 0.65, Math.sin(i * TAU / 5) * 0.09);
       if (k === 'fish') o.scale.set(1.8, 0.5, 0.7); else if (k === 'noodle') o.scale.set(1.3, 0.4, 1.3);
     }
+    newLook(b, 'stewgoods', [['noodle', 'fish', 'tomato', 'spice'].indexOf(k)]);
     addObstacle(x, z, 0.27, 0.27, 0, 0.7);
     const p = addPoint('stew', x, z, 1.45, `Press E to add ${names[k]}`, '', b, q => {
       if (STEW[q.progress][0] === k) townHit(q, `You stir in ${names[k]}`);
@@ -746,6 +749,7 @@ const chalks = [0xf4f0e6, 0xf0a0b8, 0x90c8e8, 0xf4d870];
   // a good fat stick, and the same white by night, or nobody would ever find it
   addPart(g, new THREE.CylinderGeometry(0.1, 0.11, 0.7, 12), glowing(chalks[i]), 0, 0.12, 0, Math.PI / 2, 0, 0.6);
   addPart(g, new THREE.CylinderGeometry(0.116, 0.116, 0.26, 12), lambert(0x4a6a9c), 0.06, 0.12, 0.08, Math.PI / 2, 0, 0.6);
+  newLook(g, 'chalk', [chalks[i]]);
   addPoint('chalk', x, z, 1.9, 'Press E to pick up the chalk', 'Chalk found', g, undefined, STREET.lift(x, z)).stage = 0;
 });
 function chalkPicture(x, z, turn, draw) {
@@ -873,6 +877,7 @@ function runTour() {
   const g = new THREE.Group();
   fbox(g, 0.7, 0.4, 0.5, mat.woodL, 0, 0.2, 0);
   for (let i = 0; i < 6; i++) fbox(g, 0.34, 0.012, 0.46, lambert([0xf6eedc, 0xc23a34, 0x2a5ca8, 0xe0a63a, 0x2f7a4a, 0xf6eedc][i]), (i % 2 - 0.5) * 0.12, 0.41 + i * 0.013, 0, i * 0.35);
+  newLook(g, 'menus');
   const p = addPoint('menus', -63.6, 8.4, 2, 'Press E to search the crate', 'Menus found', g, q => { townHit(q); }, STREET.lift(-63.6, 8.4));
   p.stage = 2;
 }

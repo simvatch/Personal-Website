@@ -606,7 +606,7 @@ function setRemoteAp(id, ap) {
     rp.held = []; rp.heldTag = ''; // new arms — the next pose re-attaches the item
     scene.add(rp.av.group);
   }
-  if (rp.ballMesh && typeof ap.ball === 'number') rp.ballMesh.material.color.setHex(ap.ball);
+  if (rp.ballMesh && typeof ap.ball === 'number') rp.ballMesh.skin.color.setHex(ap.ball);
   claimBallColour();
 }
 
@@ -718,6 +718,7 @@ function myPose() {
   if (typeof drawT !== 'undefined' && drawT > 0) msg.dr = +(1 - drawT / 0.4).toFixed(2);
   if (riding) msg.bi = vehicles.indexOf(riding);
   if (showsBridge()) msg.br = 1;       // so nobody without a footbridge sees me walk on air
+  if (watchfire.userData.lit) msg.wf = 1;   // and the fire on the hill burns for them as well
   if (horse) {   // carry the horse with the rider, so it is not left in its stall
     msg.hi = horses.indexOf(horse);
     msg.hx = +horse.x.toFixed(3); msg.hz = +horse.z.toFixed(3);
@@ -788,7 +789,7 @@ function hostOnData(conn, d) {
     }
     case 'boatOn':
       if (boat.crew.includes(conn.peer)) conn.send({ t: 'crew', c: boat.crew });
-      else if (boat.crew.length >= BOAT_SEATS.length) conn.send({ t: 'crew', c: boat.crew, full: 1 });
+      else if (boat.crew.length >= SHELLS.four.seats.length) conn.send({ t: 'crew', c: boat.crew, full: 1 });
       else hostCrew([...boat.crew, conn.peer]);
       break;
     case 'boatOff': hostCrew(boat.crew.filter(id => id !== conn.peer)); break;
@@ -1216,7 +1217,8 @@ function makeLitterMesh(kind) {
     default:
       put(new THREE.SphereGeometry(0.12, 8, 6), litterMats.card, 0, 0.12, 0);
   }
-  return g;
+  const look = { 'apple core': 'core', 'banana peel': 'banana', 'fish skeleton': 'fishbone', bottle: 'bottle', 'plastic fork': 'fork', knife: 'knife', 'pizza box': 'pizza', can: 'can' }[kind];
+  return look ? newLook(g, look) : g;
 }
 // ---- distinct pickup props for the other team-quest collectibles, so nothing
 // on the ground is left as a plain floating orb ----
@@ -1239,7 +1241,7 @@ function makeStreamerMesh(color) {
   };
   coil(5, 0.55, 0.065, color, 0, 0, 0.2);
   coil(3, 0.3, 0.045, new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.55), 0.04, 0.14, -0.6);
-  return g;
+  return newLook(g, 'streamer', [color]);
 }
 function makeConfettiBagMesh() {
   // a cinched cloth pouch with a knotted neck, spilling a few flecks of confetti
@@ -1263,7 +1265,7 @@ function makeConfettiBagMesh() {
     fleck.rotation.y = i;
     g.add(fleck);
   }
-  return g;
+  return newLook(g, 'confetti');
 }
 function makeBuntingRollMesh() {
   // a partly-unrolled string of triangular pennants
@@ -1281,7 +1283,7 @@ function makeBuntingRollMesh() {
     flag.position.set(0.1 + i * 0.1, 0.02, 0);
     g.add(flag);
   }
-  return g;
+  return newLook(g, 'bunting');
 }
 function makeRosetteMesh(color = 0xd93030) {
   // a pleated prize rosette with two ribbon tails
@@ -1302,7 +1304,7 @@ function makeRosetteMesh(color = 0xd93030) {
   }
   g.rotation.x = Math.PI / 2;
   g.position.y = 0.1;
-  return g;
+  return newLook(g, 'rosette', [color], { turn: [-Math.PI / 2, 0, 0] });
 }
 function makeFestivalFlagMesh(color = 0xd93030) {
   // a small pennant planted on a stick
@@ -1316,7 +1318,7 @@ function makeFestivalFlagMesh(color = 0xd93030) {
   flag.rotation.x = Math.PI / 2;
   flag.position.set(0.11, 0.46, 0);
   g.add(flag);
-  return g;
+  return newLook(g, 'festflag', [color]);
 }
 function makeOilJarMesh() {
   // a squat corked jar, amber oil visible through the neck
@@ -1334,7 +1336,7 @@ function makeOilJarMesh() {
   const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.05, 8), new THREE.MeshLambertMaterial({ color: 0xc9a271 }));
   cork.position.y = 0.31;
   g.add(cork);
-  return g;
+  return newLook(g, 'oiljar');
 }
 function makeFestivalBannerMesh() {
   // a banner strung between two short poles, planted on the ground
@@ -1352,7 +1354,7 @@ function makeFestivalBannerMesh() {
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.017), new THREE.MeshLambertMaterial({ color: 0xffd435 }));
   stripe.position.set(0, 0.46, 0);
   g.add(stripe);
-  return g;
+  return newLook(g, 'banner');
 }
 // Round paper lantern, blown over on its side
 function makePaperLanternMesh(color) {
@@ -1367,7 +1369,7 @@ function makePaperLanternMesh(color) {
   lamp.position.y = 0.23;
   lamp.rotation.z = 1.15;
   g.add(lamp);
-  return g;
+  return newLook(g, 'paperlantern', [color]);
 }
 // the name shown on the prompt and in the "collected by" message
 function mpItemName(q, i) { return (q.items && q.items[i]) || q.item; }
@@ -1759,7 +1761,7 @@ function roadTick() {
   }
   // nobody is left inside a car that has come back
   if (!shut && !driving && !riding && !horse && pos.y < 2.8)
-    for (const c of worldCars) if (carBoxHit(pos.x, pos.z, c.x, c.z, c.yaw) && ownBoxes(pos.x, pos.z).includes(c.obstacle)) { stepOff(c.x, c.z, c.yaw); break; }
+    for (const c of worldCars) if (!c.away && ownBoxes(pos.x, pos.z).includes(c.obstacle)) { stepOff(c.x, c.z, c.yaw); break; }
 }
 // Car races put a brand-new sports car on the grid for every racer, rather than
 // borrowing the village's cars: nobody can be left on foot because someone else
@@ -1847,6 +1849,7 @@ function mgBuildCourse(c) {
       seg.castShadow = true;
       g.add(seg);
     }
+    newLook(g, 'hurdle', [h, hw * 2], { turn: [0, Math.PI / 2, 0], far: 60 });
     g.position.set(p.x, 0, p.z);
     g.rotation.y = Math.atan2(p.dx, p.dz) + Math.PI / 2;   // bar square across the leg
     scene.add(g);
@@ -1882,7 +1885,7 @@ function mgMakeTargets() {
     const gold = new THREE.MeshLambertMaterial({ color: 0xf0c030 });
     for (let i = 0; i < mg.def.count; i++) {
       const [cx2, cz2] = coinSpot(rng);
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.07, 12), gold);
+      const mesh = newLook(new THREE.Group().add(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.07, 12), gold)), 'coin');
       mesh.rotation.x = Math.PI / 2;
       mesh.position.set(cx2, 0.55, cz2);
       scene.add(mesh);
@@ -2347,6 +2350,38 @@ function sendMpHit(i) {
 }
 
 // ---- per-frame update ----
+// Somebody else at the wheel. Only the open cars show who is in them: hips (across, up,
+// along, in metres from the middle of the car) and how much smaller they sit. The rest
+// have a solid cabin behind the glass, so there the name over the roof has to do.
+const OPEN_SEATS = { jeep: { x: 0.3, y: 1.34, z: -0.1, s: 0.86 }, buggy: { x: 0.14, y: 0.88, z: -0.28, s: 0.72 } };
+function seatDriver(rp, car) {
+  const av = rp.av, g = av.group, tag = av.tag;
+  if (!car) {
+    if (!av.inCar) return;
+    av.inCar = null;                   // out again: all of them, at their usual size
+    for (const part of g.children) part.visible = true;
+    g.scale.setScalar(1);
+    tag.scale.set(tag.material.map.image.width * 0.006, tag.material.map.image.height * 0.006, 1);
+    return;
+  }
+  const at = OPEN_SEATS[car.type], size = at ? at.s : 1, y = at ? at.y - 0.72 * size : 0;
+  const m = car.mesh, a = m.rotation.y, x = at ? at.x : 0, z = at ? at.z : 0;
+  if (av.inCar !== car.type) {
+    av.inCar = car.type;
+    for (const part of g.children) part.visible = part === tag || !!at;
+    g.scale.setScalar(size);
+    tag.scale.set(tag.material.map.image.width * 0.006 / size, tag.material.map.image.height * 0.006 / size, 1);
+  }
+  g.visible = m.visible;
+  g.position.set(m.position.x + Math.sin(a) * z + Math.cos(a) * x, m.position.y + y, m.position.z + Math.cos(a) * z - Math.sin(a) * x);
+  g.rotation.y = a;
+  tag.position.y = at ? av.top + 0.2 / size : carEyeY(car.type) + 0.25;
+  if (!at) { if (av.skirt) av.skirt.visible = false; return; }
+  for (const leg of av.legs) leg.rotation.x = -1.05;
+  for (const arm of av.arms) arm.rotation.x = -0.85;
+  clearHead(av);
+  fitSkirt(av);
+}
 let lastPose = '', lastPoseAt = 0, poseSame = 0;
 let poseT = 0, gatherT = 0, vehT = 0, vehNo = 0, sportT = 0, lastSport = '', sportSame = 0;
 // where passengers stand on a launch, across and along, and how many are aboard each
@@ -2358,7 +2393,6 @@ function mpUpdate(dt) {
   mirrorUpdate(dt); // the bedroom mirror renders before the main view does
   carPrevTick(dt); // live car toolbox preview
   roadTick();
-  shiftRower(dt);
   easeTick(horses, syncHorse, dt);
   easeTick(worldCars, syncCar, dt);
   deckTaken.fill(0);
@@ -2392,6 +2426,7 @@ function mpUpdate(dt) {
         rp.ballMesh.position.x + (t.gx - rp.ballMesh.position.x) * k, 0.16,
         rp.ballMesh.position.z + (t.gz - rp.ballMesh.position.z) * k);
     }
+    if (t.m !== 4) unseatRower(rp.av);
     const drv = t.m === 1;
     const bus = t.m === 2 && vehicles[t.bi] ? vehicles[t.bi] : null;
     // a remote rider's horse follows them: without this they appear to float
@@ -2411,7 +2446,7 @@ function mpUpdate(dt) {
     }
     const racingBoat = t.m === 4 && t.b === 'lake' && !(COMP.on && COMP.on.ev.mode === 'boat');
     if (racingBoat) {
-      if (!rp.rig) rp.rig = riggedBoat(rp.ap);
+      if (!rp.rig) rp.rig = riggedBoat(rp.ap);   // a single scull of their own
       rp.rig.mesh.position.set(at[4], BOAT_Y, at[6]);
       rp.rig.mesh.rotation.y = at[7];
     } else dropRig(rp);
@@ -2419,7 +2454,6 @@ function mpUpdate(dt) {
     if (t.m === 4 && boat.crew[0] === rp.id && (!rowing || boat.aboard) && !racingBoat) {
       const db = turnBy(at[7] - boat.yaw);
       boat.x = at[4]; boat.z = at[6]; boat.yaw += db;
-      boat.stroke += dt * 2;
       syncBoat();
       if (rowing) { yaw += db; sitInBoat(); }             // a passenger turns with the boat
     }
@@ -2430,11 +2464,11 @@ function mpUpdate(dt) {
       rival.mesh.rotation.y = at[7];
     }
     rp.av.group.visible = !drv && !racingBoat && !rival && !(bus && bus.hidden);
-    rp.av.tag.position.y = rp.av.top + (bus ? 0.4 : 0.2);    // clear of the bus roof
+    rp.av.tag.position.y = rp.av.top + (bus ? 0.55 : 0.2);    // clear of the bus roof
     if (bus) {
       // seat the avatar inside the bus, facing the way it drives
       // the bus is solid, so keep everything up to the hair under its roof
-      rp.av.group.position.set(bus.mesh.position.x, bus.mesh.position.y + 2.02 - rp.av.top, bus.mesh.position.z);
+      rp.av.group.position.set(bus.mesh.position.x, bus.mesh.position.y + 3.1 - rp.av.top, bus.mesh.position.z);
       rp.av.group.rotation.y = bus.yaw + Math.PI / 2;
       for (const part of rp.av.legs) part.rotation.x = -1.45;
       for (const part of rp.av.arms) part.rotation.x = 0;
@@ -2445,12 +2479,8 @@ function mpUpdate(dt) {
       rp.swimT = (rp.swimT || 0) + dt;
       swimPose(rp.av, rp.swimT, POOL.surface);
     } else if (t.m === 4 && boat.crew.includes(rp.id) && (!rowing || boat.aboard)) {
-      // in their seat, facing the bow, one behind the other
-      const seat = boat.crew.indexOf(rp.id), [sx, sz] = boatSeat(seat);
-      rp.av.group.position.set(sx, BOAT_Y + 0.66 - 0.72, sz);
-      rp.av.group.rotation.y = boat.yaw;
-      for (const part of rp.av.legs) part.rotation.x = -1.45;
-      for (const part of rp.av.arms) part.rotation.x = seat ? -0.5 : -1.1;   // only the rower reaches for the oars
+      // in their seat, facing the stern, everyone pulling together
+      seatRower(rp.av, boat.four, boat.crew.indexOf(rp.id), true);
     } else if (t.m === 4) {
       // sitting in the boat, not standing on the water
       rp.av.group.position.set(rp.cur.x, BOAT_Y + 0.57, rp.cur.z);
@@ -2491,6 +2521,7 @@ function mpUpdate(dt) {
       car.x = at[4]; car.z = at[6]; car.yaw = at[7];
       syncCar(car);
     }
+    seatDriver(rp, car);
   }
   if (!net.mode) return;
   poseT -= dt;
@@ -2765,7 +2796,9 @@ function refreshCarPreview() {
   if (!cpScene || !cpTarget) return;
   if (cpCar && cpCar.userData.kind === cpTarget.type) { paintCar(cpCar, draftCarCols()); return; }
   if (cpCar) cpScene.remove(cpCar);
-  cpCam.position.z = cpTarget.type === 'limo' ? 6 : 4.6;   // step back to fit the long one in
+  const k = carSize(cpTarget.type);
+  cpCam.position.set(0, 2.5, 3 + (k.front + k.back) * 0.72);   // far enough back to fit it in
+  cpCam.lookAt(0, carEyeY(cpTarget.type) * 0.42, 0);
   cpCar = makeCarMesh(cpTarget.type, draftCarCols());
   cpCar.rotation.y = cpSpin;
   cpScene.add(cpCar);
@@ -2799,8 +2832,7 @@ function openCarbox() {
     dl.position.set(2, 3, 2.5);
     cpScene.add(dl);
     cpCam = new THREE.PerspectiveCamera(40, 300 / 220, 0.1, 20);
-    cpCam.position.set(0, 2.1, 4.6);
-    cpCam.lookAt(0, 0.7, 0);
+
     for (const id of ['cBody', 'cTrim', 'cWheel'])
       document.getElementById(id).addEventListener('input', refreshCarPreview);
   }

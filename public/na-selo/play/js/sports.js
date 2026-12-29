@@ -88,10 +88,10 @@ addRoad(204, -35.5, 8, 45, 0.02);        // east link: runs behind the archery b
   const lineZs = [-9, -15, -21, -27, -33, -39];
   for (const lz of lineZs) line(213, lz, 3.6, 0.16);
   const fleet2 = [['taxi', -12], ['limo', -18], ['jeep', -24],
-                  ['hatchback', -30], ['buggy', -36]];
+                  ['hatchback', -30], ['buggy', -35.7]];
   for (const [type, z] of fleet2) addWorldCar(type, 213, z, Math.PI);
-  buildToolbox(213, -37, 0);
-  toolboxSpots.push([213, -37, false]);
+  buildToolbox(213, -38.65, 0);         // clear of the last car's nose
+  toolboxSpots.push([213, -38.65, false]);
   const bg2 = new THREE.Group();
   fbox(bg2, 0.12, 2.6, 0.12, mat.woodD, 0, 1.3, 0);
   const sign2 = bothSides(makeSign('CAR PARK'), 0.02);
@@ -161,7 +161,7 @@ for (const [px, pz] of [[118, 6.6], [118, 67.5]])
 const parkLoopRoute = makeRoute({ x0: 74, x1: 150, z0: -62, z1: 62 }, [], []);
 for (let i = 0; i < 4; i++)
   addVehicle(makeCar(carColors[(i + 1) % carColors.length]),
-             parkLoopRoute, i * parkLoopRoute.PERIM / 4, 1, -0.9, 6.5, false);
+             parkLoopRoute, i * parkLoopRoute.PERIM / 4, 1, CAR_LANE, 6.5, false);
 for (let i = 0; i < 3; i++)
   addVehicle(makeCar(carColors[(i + 6) % carColors.length]),
              parkLoopRoute, i * parkLoopRoute.PERIM / 3 + 20, -1, 2.2, 7, false);
@@ -310,6 +310,7 @@ const SCHOOL = { x: 120, z: -46, hw: 18, hd: 11.5 };
     for (const sx of [-1.6, 1.6]) fbox(j, 0.16, 1.3, 0.16, mat.woodD, sx, 0.65, 0);
     for (let b = 0; b < 3; b++)
       fbox(j, 3.2, 0.14, 0.14, b % 2 ? sp.white : sp.clay, 0, 0.45 + b * 0.28, 0);
+    newLook(j, 'jump', [], { far: 70 });
     j.position.set(SCHOOL.x + jx, 0, SCHOOL.z + jz);
     j.rotation.y = ry;
     scene.add(j);
@@ -389,6 +390,7 @@ const PITCH = { x: 192, z: 36, hw: 25, hd: 16 };  // pulled east off the spine r
     g.add(net);
     fbox(g, 2.0, 0.1, 0.16, sp.white, s * 1.0, 0.05, -3.7);
     fbox(g, 2.0, 0.1, 0.16, sp.white, s * 1.0, 0.05, 3.7);
+    newLook(g, 'goal', [], { far: 110, turn: [0, -s * Math.PI / 2, 0] });
     g.position.set(gx, 0, PITCH.z);
     scene.add(g);
     addObstacle(gx, PITCH.z - 3.7, 0.12, 0.12, 0, 2.5);
@@ -401,14 +403,15 @@ const PITCH = { x: 192, z: 36, hw: 25, hd: 16 };  // pulled east off the spine r
 }
 // the ball itself — kickable, and it never leaves the pitch
 const ball = { x: PITCH.x, z: PITCH.z, vx: 0, vz: 0, r: 0.34,
-               mesh: new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), sp.white) };
-ball.mesh.castShadow = true;
+               mesh: new THREE.Group().add(new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), sp.white)) };
+ball.mesh.children[0].castShadow = true;
 ball.mesh.position.set(ball.x, ball.r, ball.z);
 scene.add(ball.mesh);
 {
   const patch = new THREE.Mesh(new THREE.IcosahedronGeometry(0.345, 1),
                                new THREE.MeshLambertMaterial({ color: 0x2a2a2a, wireframe: true }));
   ball.mesh.add(patch);
+  newLook(ball.mesh, 'football', [], { far: 70 });
 }
 function kickBall(power = 13) {
   const dx = ball.x - pos.x, dz = ball.z - pos.z;
@@ -479,6 +482,7 @@ for (const [cx, cz] of TENNIS) {
   mesh.position.y = 0.5;
   netG.add(mesh);
   fbox(netG, 11.6, 0.09, 0.09, sp.white, 0, 1.0, 0);
+  newLook(netG, 'tennisnet', [], { far: 80 });
   netG.position.set(cx, 0, cz);
   scene.add(netG);
   addObstacle(cx, cz, 5.9, 0.1, 0, 1.0);
@@ -633,6 +637,7 @@ const ARCHERY = { x: 162, z: -49.5, len: 34 };
       ring.position.set(0, 1.5, 0);
       t.add(ring);
     }
+    newLook(t, 'target', [], { far: 30, turn: [0, Math.PI / 2, 0] });
     t.position.set(ARCHERY.x + ARCHERY.len, 0, tz);
     t.rotation.y = Math.PI;
     scene.add(t);
@@ -653,7 +658,7 @@ function makeArrowMesh() {
   head.rotation.x = Math.PI / 2;
   head.position.z = 0.5;
   g.add(head);
-  return g;
+  return newLook(g, 'shaft', [], { far: 60 });
 }
 function shootArrow() {
   drawBow();
@@ -745,78 +750,20 @@ function boatCanGo(x, z) {
   if (!inLake(x, z) || x < LAKE.x - 22.05 || x > LAKE.x + 24.1) return false;   // short of the lane numbers at each end
   return !(x > QUAY.x0 && x < QUAY.x1 && z > QUAY.z0 && z < QUAY.z1);
 }
-// A proper rowing boat, built at full size — the village's toy boat mesh is a
-// sailing dinghy and looked wrong blown up to five times.
-const BOAT_Y = -0.38;   // hull rides with the waterline part way up its side
-const BOAT_EYE = BOAT_Y + 1.62;   // sat on the thwart
-function makeRowBoat() {
-  const g = new THREE.Group();
-  const hullM = new THREE.MeshLambertMaterial({ color: 0x8a5a30 });
-  const inM = new THREE.MeshLambertMaterial({ color: 0xc9a97a });
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 3.8), hullM);
-  hull.position.y = 0.32;
-  hull.castShadow = true;
-  g.add(hull);
-  const bow = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.5, 4), hullM);
-  bow.rotation.set(Math.PI / 2, 0, Math.PI / 4);
-  bow.position.set(0, 0.32, 2.5);
-  bow.scale.set(1, 1, 0.72);
-  g.add(bow);
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.06, 3.5), inM);
-  floor.position.y = 0.5;
-  g.add(floor);
-  for (const tz of [-1.1, 0.2, 1.4]) {                 // thwarts
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.3), inM);
-    seat.position.set(0, 0.62, tz);
-    g.add(seat);
-  }
-  const transom = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 0.12), hullM);
-  transom.position.set(0, 0.32, -1.95);
-  g.add(transom);
-  return g;
-}
-const BOAT_SEATS = [1.4, 0.2, -1.1];   // the thwarts, front to back
+// The shell on the lake seats four; in a regatta the same boat is drawn as a single
+// scull. Both are built in rowing.js, which also moves the sculls.
 const boat = { x: LAKE.x + 4, z: LAKE.z + LAKE.hd - 5, yaw: Math.PI / 2, speed: 0,
-               stroke: 0, mesh: makeRowBoat(), crew: [], aboard: false, shift: 0 };
-boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
+               mesh: new THREE.Group(), four: makeShell('four'), one: makeShell('one'), crew: [], aboard: false, race: false };
+boat.one.visible = false;
+boat.mesh.add(boat.four, boat.one);
 scene.add(boat.mesh);
-// A pair of oars, in their own unscaled rig: parenting them to the hull would
-// multiply them by the boat's scale and give it thirteen-metre blades.
-boat.rig = new THREE.Group();
-scene.add(boat.rig);
-boat.oars = [-1, 1].map(side => {
-  const pivot = new THREE.Group();
-  // The loom runs inboard of the rowlock and the blade outboard, so the oar
-  // pivots at the gunwale — pivoting at the centreline buried the whole shaft
-  // inside the hull.
-  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 6), mat.woodL);
-  loom.rotation.z = Math.PI / 2;
-  loom.position.x = -side * 0.25;
-  pivot.add(loom);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.9, 6), mat.woodL);
-  shaft.rotation.z = Math.PI / 2;
-  shaft.position.x = side * 0.95;
-  pivot.add(shaft);
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.26), mat.woodD);
-  blade.position.x = side * 2.05;
-  pivot.add(blade);
-  pivot.position.set(side * 0.78, 0.42, 0);   // at the gunwale, where a rowlock sits
-  boat.rig.add(pivot);
-  return { pivot, side };
-});
+shells.push(boat.four, boat.one);
 function syncBoat() {
-  boat.mesh.position.set(boat.x, BOAT_Y, boat.z);
-  boat.mesh.rotation.y = boat.yaw;
-  // the oars go with the rower, who moves up to the front seat when there is company
-  const fwd = boat.shift * (BOAT_SEATS[0] - BOAT_SEATS[1]);
-  boat.rig.position.set(boat.x + Math.sin(boat.yaw) * fwd, BOAT_Y + 0.12, boat.z + Math.cos(boat.yaw) * fwd);
-  boat.rig.rotation.y = boat.yaw;
-  // oars sweep back and dip as the stroke comes round
-  for (const o of boat.oars) {
-    o.pivot.rotation.y = Math.sin(boat.stroke) * 0.45;
-    // negative tilt drops the blade below the surface: it stays buried through
-    // the pull and lifts clear on the recovery
-    o.pivot.rotation.z = -o.side * (0.32 + Math.cos(boat.stroke) * 0.22);
+  boat.four.visible = !boat.race;
+  boat.one.visible = boat.race;
+  for (const m of [boat.four, boat.one]) {
+    m.position.set(boat.x, BOAT_Y, boat.z);
+    m.rotation.y = boat.yaw;
   }
 }
 syncBoat();
@@ -849,19 +796,23 @@ const GOLF = [];
     slab(tx, tz, 4, 4, sp.turfDk);                                  // tee box
     slab((tx + hx) / 2, (tz + hz) / 2, Math.abs(hx - tx) + 6, 7, sp.turf, 0.019);  // fairway
     slab(hx, hz, 6.5, 6.5, sp.green, 0.021);                        // green
+    const hole = new THREE.Group();
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.08, 12), mat.dark);
-    cup.position.set(hx, 0.03, hz);
-    scene.add(cup);
+    cup.position.set(0, 0.03, 0);
+    hole.add(cup);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), sp.white);
-    pole.position.set(hx, 1.1, hz);
-    scene.add(pole);
+    pole.position.set(0, 1.1, 0);
+    hole.add(pole);
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), makeFlagFace(i + 1));
-    flag.position.set(hx + 0.45, 1.95, hz);
-    scene.add(flag);
+    flag.position.set(0.45, 1.95, 0);
+    hole.add(flag);
     const flagBack = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), makeFlagFace(i + 1));
-    flagBack.position.set(hx + 0.45, 1.95, hz - 0.01);
+    flagBack.position.set(0.45, 1.95, -0.01);
     flagBack.rotation.y = Math.PI;                 // readable from either side of the green
-    scene.add(flagBack);
+    hole.add(flagBack);
+    newLook(hole, 'golfflag', [i + 1], { far: 80, lift: 0.045 });
+    hole.position.set(hx, 0, hz);
+    scene.add(hole);
     if (i % 3 === 1) slab(hx - 4, hz + 2.6, 3.5, 2.5, sp.sand, 0.02); // a bunker
   }
   signPost('GOLF LINKS', start.x - 6, start.z - 6);
@@ -877,7 +828,9 @@ function golfBallMesh(colour) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
                            new THREE.MeshLambertMaterial({ color: colour }));
   m.castShadow = true;
-  return m;
+  const g = newLook(new THREE.Group().add(m), 'golfplay', [], { tint: m.material, far: 50 });
+  g.skin = m.material;                           // recolour this and both versions follow
+  return g;
 }
 const golf = { hole: 0, strokes: 0, x: GOLF[0].tee[0], z: GOLF[0].tee[1], vx: 0, vz: 0,
                colour: GOLF_BALL_COLOURS[0] };
@@ -885,7 +838,7 @@ golf.mesh = golfBallMesh(golf.colour);
 scene.add(golf.mesh);
 function setMyGolfColour(colour) {
   golf.colour = colour;
-  golf.mesh.material.color.setHex(colour);
+  golf.mesh.skin.color.setHex(colour);
 }
 function placeGolfBall(i) {
   golf.hole = i;
@@ -953,7 +906,7 @@ function makeClubMesh() {
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.06), mat.metal);
   head.position.set(0.05, -0.64, 0);
   g.add(head);
-  return g;
+  return newLook(g, 'club');
 }
 const clubHand = makeClubMesh();
 {
@@ -986,10 +939,12 @@ const bowHand = new THREE.Group();
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), mat.dark);
   grip.position.copy(pt(0));
   bowHand.add(grip);
-  const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 5), mat.woodL);
-  arrow.rotation.x = Math.PI / 2;
+  newLook(bowHand, 'bow');
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 5), mat.woodL);
+  stick.rotation.x = Math.PI / 2;
+  const arrow = newLook(new THREE.Group().add(stick), 'nocked');   // apart from the bow: it is let go
   arrow.position.set(0, 0, -0.2);
-  bowHand.userData.arrow = arrow;
+  hideInCopies(bowHand.userData, 'arrow', arrow);
   bowHand.add(arrow);
   bowHand.position.set(0.32, -0.34, -0.62);
   bowHand.visible = false;
@@ -1272,8 +1227,7 @@ function solidsNear(h, x, z) {
   for (const o of horseSolids) if (!(o.prop && COMP.on)) if (stillThere(o.mesh)) consider(o);
   for (const v of vehicles) {
     if (v.hidden || Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) > 8) continue;
-    near.push({ o: { minX: v.isBus ? -2.6 : -1.1, maxX: v.isBus ? 2.6 : 1.1,
-                     minZ: v.isBus ? -0.9 : -0.55, maxZ: v.isBus ? 0.9 : 0.55 }, v });
+    near.push({ o: { minX: -v.size.back, maxX: v.size.front, minZ: -v.size.hw, maxZ: v.size.hw }, v });
   }
   return near;
 }
@@ -1413,8 +1367,9 @@ function updateSwim() {
 }
 
 // ---- sharing the boat: boat.crew lists who is aboard in the order they got in ----
-// The first of them has the oars. In a regatta everyone rows a boat of their
-// own, so nobody racing is on the list.
+// The first of them has the bow seat, the mirror and the steering; the rest row in
+// time behind. In a regatta everyone has a single scull of their own, so nobody
+// racing is on the list.
 function boatRacing() { return !!COMP.on && COMP.on.ev.mode === 'boat'; }
 function haveOars() { return !boat.aboard || boat.crew[0] === myId(); }
 function joinCrew() {
@@ -1445,35 +1400,31 @@ function setCrew(list, full) {
     boat.crew.push(me);                // the host has not heard I got in yet
   }
   const seat = boat.crew.indexOf(me);
-  if (was > 0 && seat === 0) { boat.speed = 0; toast('You have the oars now — W / S to pull, A / D to steer'); }
-  else if (was === 0 && seat > 0) toast(`${nameOf(boat.crew[0])} has the oars — sit back and enjoy the lake`);
+  if (was > 0 && seat === 0) { boat.speed = 0; toast('You set the stroke now — W / S to pull, A / D to steer, and watch the mirror'); }
+  else if (was === 0 && seat > 0) toast(`${nameOf(boat.crew[0])} sets the stroke and steers — you row along`);
 }
-// Where a seat is in the world. A rower alone sits in the middle.
+// Where a seat is in the world: 0 is the bow
 function boatSeat(i) {
-  const d = i ? BOAT_SEATS[i] || 0 : BOAT_SEATS[1] + (BOAT_SEATS[0] - BOAT_SEATS[1]) * boat.shift;
+  const d = SHELLS[boat.race ? 'one' : 'four'].seats[Math.max(0, i)] || 0;
   return [boat.x + Math.sin(boat.yaw) * d, boat.z + Math.cos(boat.yaw) * d];
 }
 function sitInBoat() {
-  const [x, z] = boat.aboard ? boatSeat(boat.crew.indexOf(myId())) : [boat.x, boat.z];
+  const [x, z] = boatSeat(boat.aboard ? boat.crew.indexOf(myId()) : 0);
   pos.set(x, BOAT_EYE, z);
   vel.y = 0;
 }
-// The rower slides forward to make room, and back again when alone
-function shiftRower(dt) {
-  const to = boat.crew.length > 1 && (boat.aboard || !rowing) ? 1 : 0;
-  if (boat.shift === to) return;
-  boat.shift = to > boat.shift ? Math.min(to, boat.shift + dt * 2) : Math.max(to, boat.shift - dt * 2);
-  syncBoat();
-}
 
 function boardBoat() {
-  if (!boatRacing() && boat.crew.length >= BOAT_SEATS.length) { toast('The boat is full!'); return; }
+  if (!boatRacing() && boat.crew.length >= SHELLS.four.seats.length) { toast('The boat is full!'); return; }
   rowing = true;
+  boat.race = boatRacing();
   boat.speed = 0;
-  yaw = boat.yaw + Math.PI;
+  syncBoat();
+  yaw = boat.yaw;                      // facing the stern, as rowers do: the mirror shows the way
+  pitch = -0.27;
   joinCrew();
-  toast(haveOars() ? 'Rowing — W / S to pull, A / D to steer, E at the bank to step out'
-                   : `${nameOf(boat.crew[0])} has the oars — E at the bank to step out`);
+  toast(haveOars() ? 'Rowing — W / S to pull, A / D to steer, and look in the mirror to see ahead. E at the bank to step out'
+                   : `${nameOf(boat.crew[0])} is steering — you row along. E at the bank to step out`);
 }
 // Several people often come ashore at the same moment, before anyone has heard where
 // the others landed. So the places along the bank are dealt out in the order of the
@@ -1493,6 +1444,8 @@ function ashoreSpot(x, z, alongX) {
 function leaveBoat() {
   rowing = false;
   leaveCrew();
+  boat.race = false;
+  syncBoat();
   // step onto whichever straight bank is nearest
   const dx = boat.x - LAKE.x, dz = boat.z - LAKE.z;
   if (Math.abs(dx) / LAKE.hw > Math.abs(dz) / LAKE.hd)
@@ -1515,12 +1468,13 @@ function updateBoat(dt) {
   if (typeof competitionCountdown === 'function' && competitionCountdown()) {
     boat.speed = 0;                    // held on the start line
     syncBoat();
-    pos.set(boat.x, BOAT_EYE, boat.z);
+    sitInBoat();
     return;
   }
+  const hull = SHELLS[boat.race ? 'one' : 'four'];
   // check bow, waist and stern rather than one point, so a long hull cannot
   // poke through the quay or overhang the bank, nor swing into them as it turns
-  const fits = (x, z, a) => [3.2, 0, -2.0].every(d => boatCanGo(x + Math.sin(a) * d, z + Math.cos(a) * d));
+  const fits = (x, z, a) => hull.clear.every(d => boatCanGo(x + Math.sin(a) * d, z + Math.cos(a) * d));
   const pulling = inPlay();            // nobody rows from the menu
   const throttle = pulling ? moveForward() : 0;
   const steer = pulling ? moveSide() : 0;
@@ -1528,7 +1482,7 @@ function updateBoat(dt) {
   else boat.speed -= Math.sign(boat.speed) * Math.min(Math.abs(boat.speed), 1.6 * dt);
   boat.speed = Math.max(-2, Math.min(5.5, boat.speed));
   if (steer && Math.abs(boat.speed) > 0.05) {
-    const dy = -steer * 1.5 * dt;
+    const dy = -steer * hull.turn * dt;
     if (fits(boat.x, boat.z, boat.yaw + dy) || !fits(boat.x, boat.z, boat.yaw)) { boat.yaw += dy; yaw += dy; }
   }
   const nx = boat.x + Math.sin(boat.yaw) * boat.speed * dt;
@@ -1538,7 +1492,6 @@ function updateBoat(dt) {
   else if (clear(nx, boat.z)) boat.x = nx;
   else if (clear(boat.x, nz)) boat.z = nz;
   else boat.speed *= 0.3;
-  boat.stroke += dt * (1.2 + Math.abs(boat.speed) * 0.9);  // oars keep time with the pull
   syncBoat();
   sitInBoat();
 }

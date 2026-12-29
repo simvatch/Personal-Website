@@ -104,15 +104,10 @@ function collide() {
   }
   // ... or through cars and buses
   for (const v of vehicles) {
-    if (v.hidden || pos.y - PLAYER.height > 2.2) continue;
-    const dx = pos.x - v.mesh.position.x;
-    const dz = pos.z - v.mesh.position.z;
-    const rr = v.isBus ? 2.7 : 1.6;
-    const d = Math.hypot(dx, dz);
-    if (d < rr && d > 1e-4) {
-      pos.x += (dx / d) * (rr - d);
-      pos.z += (dz / d) * (rr - d);
-    }
+    if (v.hidden || pos.y - PLAYER.height > (v.isBus ? 3.3 : 2.2)) continue;
+    if (Math.abs(pos.x - v.mesh.position.x) > 5 || Math.abs(pos.z - v.mesh.position.z) > 5) continue;
+    const push = PLAYER.radius + 0.05 - vehicleGap(v, pos.x, pos.z);
+    if (push > 0) { pos.x += vehicleWay.x * push; pos.z += vehicleWay.z * push; }
   }
 }
 
@@ -129,7 +124,7 @@ function spotBlocked(x, z, feet = 0) {
   }
   if (feet > 1.8) return false;                // up above everybody and everything on wheels
   for (const v of vehicles)
-    if (!v.hidden && Math.hypot(x - v.mesh.position.x, z - v.mesh.position.z) < (v.isBus ? 2.7 : 1.6)) return true;
+    if (!v.hidden && vehicleGap(v, x, z) < PLAYER.radius) return true;
   for (const n of npcs)
     if (!n.raceHidden && Math.hypot(x - n.group.position.x, z - n.group.position.z) < 0.75) return true;
   return false;

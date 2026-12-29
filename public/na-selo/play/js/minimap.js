@@ -163,7 +163,8 @@ function drawMinimap() {
   // the player, as a heading arrow
   mmCtx.save();
   mmCtx.translate(px, py);
-  mmCtx.rotate(Math.atan2(Math.cos(yaw), -Math.sin(yaw)));
+  const heading = rowing ? boat.yaw + Math.PI : yaw;   // a rower looks back, but the boat goes ahead
+  mmCtx.rotate(Math.atan2(Math.cos(heading), -Math.sin(heading)));
   mmCtx.fillStyle = '#ffffff';
   mmCtx.beginPath();
   mmCtx.moveTo(6, 0); mmCtx.lineTo(-4, 4); mmCtx.lineTo(-2.5, 0); mmCtx.lineTo(-4, -4);

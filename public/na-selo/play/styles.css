@@ -528,6 +528,11 @@ body.touch #fixList button, body.touch #salonStyles button, body.touch #outfitLi
   body.touch #javMeter { right: 12px; bottom: 274px; }
   body.touch #matchBoard { top: 132px; padding: 4px 8px; gap: 5px; }
   body.touch #matchBoard .team { font-size: 0.85rem; }
+  /* the lobby code goes below the buttons, left of the map, and the results below that */
+  body.touch #mpHud { left: calc(12px + env(safe-area-inset-left)); right: auto; top: calc(62px + env(safe-area-inset-top)); max-width: calc(100vw - 144px); box-sizing: border-box; }
+  body.touch #mpHud[style*="block"] ~ #compBoard { top: calc(96px + env(safe-area-inset-top)); }
+  body.touch #healthHud { top: calc(92px + env(safe-area-inset-top)); }
+  body.touch #quests { top: calc(150px + env(safe-area-inset-top)); max-height: calc(100vh - 188px); }   /* clear of the map */
 }
 @media (max-height: 520px) {
   #springGate, #lockPick, #photoView, #lettersView, #statueBuild { padding: 10px 18px; }
@@ -585,6 +590,9 @@ body.touch #overlay:not([style*="none"]) ~ #mapWrap { visibility: hidden; }
   #fixtures #fixSetRow { float: left; width: 42%; margin-top: 0; }
   #fixtures #fixGoalRow, #fixtures #fixDiffRow { margin-left: 50%; }
   #fixAI { margin-bottom: 6px; }
+  /* below the floated rows, or the taller one pushes Enter aside (buttons only clear when floated) */
+  #fixGo { float: left; clear: both; }
+  #fixCancel { float: right; }
 }
 @media (max-height: 420px) and (min-width: 760px) {
   #fixtures { padding: 8px 16px; }

@@ -74,7 +74,7 @@ function animate() {
     // stood on the ferry deck; updateFerries is steering, the river is the road
     } else if (riding) {
     // carried along by the bus, seeing the village from up top
-    pos.set(riding.mesh.position.x, 2.45, riding.mesh.position.z);
+    pos.set(riding.mesh.position.x, BUS_EYE, riding.mesh.position.z);
     spNote(pos.x, pos.y, pos.z, yaw); // the road under the bus is real ground — safe to reload into
     } else if (driving) {
     // no rolling starts either: the car is held on the line through the 3-2-1
@@ -144,11 +144,15 @@ function animate() {
   aimSun();
 
   camera.position.copy(pos);
+  if (rowing) rowerEye();
   camera.rotation.set(0, 0, 0);
   camera.rotateY(yaw);
   camera.rotateX(pitch);
 
   natureTick(dt);
+  watchfireTick(dt);
+  ITEMS.tick();
+  rowingTick(paused && !net.mode ? 0 : dt);
   gfxTick(performance.now());
   renderer.render(scene, camera);
 }

@@ -284,7 +284,7 @@ function specTick(dt) {
     }
     if (s.rally) {
       if (!s.ball) {
-        s.ball = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshLambertMaterial({ color: 0xdcf24a }));
+        s.ball = tennisBallMesh();
         scene.add(s.ball);
       }
       const r = s.rally;

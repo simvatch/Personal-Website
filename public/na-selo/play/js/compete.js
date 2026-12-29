@@ -113,7 +113,7 @@ function holdInsideBounds(ev) {
     boat.x = clamp(boat.x, b.x0, b.x1);
     boat.z = clamp(boat.z, b.z0, b.z1);
     syncBoat();
-    pos.set(boat.x, pos.y, boat.z);
+    sitInBoat();
   } else {
     pos.x = clamp(pos.x, b.x0, b.x1);
     pos.z = clamp(pos.z, b.z0, b.z1);
@@ -267,19 +267,13 @@ function compSkill() { return diffOf(COMP.on).skill; }
 // the one boat you can actually sit in and steer, so anyone else racing needs
 // their own hull to be seen in at all.
 function riggedBoat(ap) {
-  const mesh = makeRowBoat();
+  const mesh = launchShell(makeShell('one'));
   const rider = makeAvatar(ap);
-  // The avatar's hips sit 0.72 above its origin and the thwart's top face is at
-  // 0.66, so the origin belongs just below the gunwale — at 0.28 the rower was
-  // perched a third of a metre above the seat, rowing thin air.
-  rider.group.position.set(0, 0.66 - 0.72, 0.2);   // sat on the middle thwart
-  rider.legs[0].rotation.x = -1.45;                // knees up, feet on the floor
-  rider.legs[1].rotation.x = -1.45;
-  rider.arms[0].rotation.x = -1.1;                 // hands out on the oars
-  rider.arms[1].rotation.x = -1.1;
+  mesh.shell.riders.push(rider);                   // rowing.js sits them down and rows
+  poseShell(mesh);
+  seatRower(rider, mesh, 0);
   fitSkirt(rider);
   mesh.add(rider.group);
-  scene.add(mesh);
   return { mesh, rider };
 }
 // ---- AI competitors ----
@@ -375,6 +369,7 @@ function buildEventProps(ev, c = COMP.on) {
       seg.castShadow = true;
       g.add(seg);
     }
+    newLook(g, 'hurdle', [h, half * 2], { turn: [0, Math.PI / 2, 0], far: 60 });
     g.position.set(p.x, 0, p.z);
     // the bar is built along local Z, so turn it a quarter turn off the running
     // direction — square across the lanes rather than pointing down them
@@ -512,6 +507,14 @@ function compPlayerGone(d) {
     const msg = 'Fixture over — not enough players left.';
     sesSend(c, { t: 'compEnd', msg });
     endCompetition(msg);
+    return;
+  }
+  // whoever could still have caught the leader may be the one who has just gone
+  const still = inSeries(c);
+  if (c.setNo > 1 && c.phase !== 'intro' && seriesDecided(c, c.setNo - 1, still)) {
+    const last = { t: 'compSet', s: c.setNo, order: still, cut: 1, end: 1, in: still, w: { ...c.wins }, st: { ...c.standings } };
+    sesSend(c, last);
+    applySet(last);
   }
 }
 // ---- my own card, sent to everyone else in the fixture ----
@@ -639,6 +642,7 @@ function placeOnStartLine() {
   }
   if (ev.mode === 'boat') leaveCrew();          // a boat each for the race
   if (ev.mode === 'boat' && !rowing) boardBoat();
+  if (ev.mode === 'boat') { boat.race = true; syncBoat(); }   // and a single scull at that
   if (ev.mode !== 'horse' && horse) dismountHorse();
   if (ev.mode !== 'boat' && rowing) leaveBoat();
   if (ev.mode !== 'swim' && swimming) swimming = false;
@@ -669,11 +673,12 @@ function placeOnStartLine() {
       } else if (ev.mode === 'boat' && rowing) {
         boat.x = f.startX; boat.z = f.startZ; boat.yaw = facing; boat.speed = 0;
         syncBoat();
-        pos.set(f.startX, BOAT_EYE, f.startZ);
+        sitInBoat();
       } else {
         pos.set(f.startX, PLAYER.height, f.startZ);
       }
       yaw = Math.atan2(-start.dx, -start.dz);
+      if (ev.mode === 'boat') { yaw = facing; pitch = -0.27; }   // rowers face the way they came
       vel.y = 0;
     } else if (f.mesh) {
       const facing = Math.atan2(start.dx, start.dz);
@@ -1063,22 +1068,42 @@ function finishSet() {
   order.forEach((f, i) => pl.push(i && level(f, order[i - 1]) ? pl[i - 1] : i));
   const d = { t: 'compSet', s: c.setNo, order: order.map(f => c.field.indexOf(f)), pl,
               goals: c.goals ? [c.goals.us, c.goals.them] : null, w: { ...c.wins }, st: { ...c.standings } };
+  scoreSet(c, d);                      // (applySet starts again from w and st, here as everywhere)
+  d.in = inSeries(c);
+  d.end = seriesDecided(c, c.setNo, d.in) ? 1 : 0;
   sesSend(c, d);
-  if (net.mode && c.setNo >= c.sets) showLast(c);
   applySet(d);
 }
-function applySet(d) {
-  const c = COMP.on;
-  if (!c || c.phase === 'intro' || d.s < c.setNo || !d.order.length) return;
-  c.setNo = d.s;                       // one went missing while the host was changing: catch up
-  if (d.w) { c.wins = { ...d.w }; c.standings = { ...d.st }; }
-  const teamGame = !!d.goals;
-  const nameFor = k => teamGame ? 'the ' + TEAM_KIT[k].name : c.field[k].name;
-  const me = c.field.find(f => f.isMe);
-  const mine = teamGame ? me.team : c.field.indexOf(me);
+// Everyone who can still win the series: the two teams, or whoever has not left.
+// In tennis that includes the ones sitting this set out.
+function inSeries(c) {
+  return c.ev.kind === 'goals' ? [0, 1] : c.field.map((f, i) => i).filter(i => !c.field[i].gone);
+}
+// Is there somebody whom nobody can catch in the rounds that are left? It is reckoned
+// as the series is scored below: a rival wins every round still to come, shared ones
+// included, while the leader comes last in all of theirs. If even that only makes them
+// level on rounds, the places decide, except in football, where level is a draw.
+function seriesDecided(c, done, ids) {
+  if (done >= c.sets) return true;
+  const won = k => c.wins[k] || 0, pts = k => c.standings[k] || 0;
+  const tennis = c.ev.kind === 'rally', best = tennis ? 2 : ids.length;
+  const toPlay = k => {
+    if (!tennis) return c.sets - done;
+    let n = 0;
+    for (let s = done + 1; s <= c.sets; s++) if (tennisPair(c, s).includes(k)) n++;
+    return n;
+  };
+  return ids.some(a => ids.every(b => {
+    if (a === b) return true;
+    const gap = won(a) - won(b) - toPlay(b);
+    return gap > 0 || (gap === 0 && c.ev.kind !== 'goals' && pts(a) + toPlay(a) > pts(b) + toPlay(b) * best);
+  }));
+}
+// Add one round to the running totals; gives back whoever won it
+function scoreSet(c, d) {
+  const teamGame = !!d.goals, drawn = teamGame && d.goals[0] === d.goals[1];
   const add = (k, n) => { c.standings[k] = (c.standings[k] || 0) + n; };
   const place = i => d.pl ? d.pl[i] : i;
-  const drawn = teamGame && d.goals[0] === d.goals[1];
   if (teamGame) {
     add(0, d.goals[0] > d.goals[1] ? 2 : drawn ? 1 : 0);
     add(1, d.goals[1] > d.goals[0] ? 2 : drawn ? 1 : 0);
@@ -1086,17 +1111,32 @@ function applySet(d) {
   } else d.order.forEach((k, i) => add(k, d.order.length - place(i)));
   const top = drawn ? [] : teamGame ? [d.order[0]] : d.order.filter((k, i) => place(i) === 0);
   for (const k of top) c.wins[k] = (c.wins[k] || 0) + 1;
+  return top;
+}
+function applySet(d) {
+  const c = COMP.on;
+  if (!c || c.phase === 'intro' || d.s < c.setNo || !d.order.length) return;
+  c.setNo = d.s;                       // one went missing while the host was changing: catch up
+  if (d.w) { c.wins = { ...d.w }; c.standings = { ...d.st }; }
+  const teamGame = c.ev.kind === 'goals';
+  if (d.goals && c.goals) [c.goals.us, c.goals.them] = d.goals;     // the last goal may not have got here yet
+  const nameFor = k => teamGame ? 'the ' + TEAM_KIT[k].name : c.field[k].name;
+  const me = c.field.find(f => f.isMe);
+  const mine = teamGame ? me.team : c.field.indexOf(me);
+  const drawn = teamGame && !d.cut && d.goals[0] === d.goals[1];
+  const top = d.cut ? [] : scoreSet(c, d);     // cut: somebody left, and that settled it
   // football: the score, the winners' goals first, and whether it was the clock that ended it
-  const hi = teamGame && Math.max(...d.goals), score = teamGame ? ` ${hi}–${Math.min(...d.goals)}` : '';
-  const onTime = teamGame && hi < c.target ? ' on time' : '';
+  const hi = teamGame && !d.cut && Math.max(...d.goals), score = teamGame && !d.cut ? ` ${hi}–${Math.min(...d.goals)}` : '';
+  const onTime = teamGame && !d.cut && hi < c.target ? ' on time' : '';
   c.said = `${roundTag(c).replace(/ of .*/, '')}: ` + (drawn ? `time is up, a${score} draw.`
     : `${joinNames(top.map(nameFor))} ${top.length > 1 ? 'share' : teamGame ? 'take' : 'takes'} it${score}${onTime}.`);
-  if (c.setNo >= c.sets) {
+  if (d.end === undefined ? c.setNo >= c.sets : d.end) {
     // Most rounds won takes it. Level on those, the better places over all the
     // rounds decide; level on both, they share it. Football is left as a draw.
     const won = k => c.wins[k] || 0, pts = k => c.standings[k] || 0, series = c.sets > 1;
-    const most = Math.max(...d.order.map(won)), level = d.order.filter(k => won(k) === most);
+    const ids = d.in || d.order, most = Math.max(...ids.map(won)), level = ids.filter(k => won(k) === most);
     if (teamGame && level.length > 1) {
+      lastBoard(c, ids, `series drawn, ${most}–${most}`);
       endCompetition(`${c.ev.name}: honours even — ${series ? 'the series ends in a draw' : `time is up, and it ends${score}`}${series && most ? `, ${roundCount(c, most)} each` : ''}.`);
       return;
     }
@@ -1107,10 +1147,18 @@ function applySet(d) {
       if (typeof questSportResult === 'function' && c.field.some(f => f.isAI)) questSportResult(c.ev.id, 'winhard', c.diff);
     }
     const who = joinNames(champs.map(nameFor)), what = series ? 'series' : 'fixture';
+    // the leader's rounds against the next best, and what there was no need to play
+    const tally = `${most}–${Math.max(0, ...ids.filter(k => !champs.includes(k)).map(won))}`;
+    const spare = [];
+    for (let s = c.setNo + (d.cut ? 0 : 1); s <= c.sets; s++) spare.push(s);
+    const rest = spare.length ? `${roundWord(c)}${spare.length > 1 ? 's' : ''} ${joinNames(spare)}` : '';
+    const verb = champs.length > 1 ? 'share' : teamGame ? 'win' : 'wins';
+    lastBoard(c, ids, `${who} ${verb}${champs.length > 1 ? ' it' : ' ' + tally}${rest && ` · ${rest} not needed`}`);
     const how = !series ? (score && `,${score}${onTime}`) : champs.length > 1 ? `, level on ${roundCount(c, most)} each`
       : level.length > 1 ? ` on better places — ${joinNames(level.map(nameFor))} won ${roundCount(c, most)} each`
-      : ` with ${most} of ${c.sets} ${roundWord(c)}s`;
-    endCompetition(`🏆 ${c.ev.name}: ${who} ${champs.length > 1 ? 'share' : teamGame ? 'win' : 'wins'} the ${what}${how}!`);
+      : ' ' + tally;
+    endCompetition(`🏆 ${c.ev.name}: ${who} ${verb} the ${what}${how}!` +
+      (rest && ` Nobody can catch up now, so ${rest} ${spare.length > 1 ? 'are' : 'is'} not needed.`));
     return;
   }
   c.setNo++;
@@ -1120,7 +1168,7 @@ function applySet(d) {
   c.goAt = null;   // a later round counts down locally — see compBegin for the shared-clock start
   c.fb = null;                         // the last round's ball and score are done with
   for (const f of c.field) {
-    f.done = null; f.progress = 0; f.score = 0; f.attempt = 0; f.nextAt = undefined;
+    f.done = null; f.progress = 0; f.score = undefined; f.attempt = 0; f.nextAt = undefined;
     f.holesDone = 0; f.roundOver = false; f.arm = 0;
     // fresh legs, or the same racer would win every round by the same distance
     if (f.isAI && c.ev.kind === 'race') f.racePace = racerSpread(f.no, f.rng) * diffOf(c).race;
@@ -1134,6 +1182,21 @@ function applySet(d) {
   if (c.ev.id === 'longjump') { clearJump(); gaugeReset(); }
   if (c.ev.id === 'archery') clearAiArrows();
   toast(`${c.said} Now for ${roundTag(c).toLowerCase()}...`);
+}
+// The board as it stands at the very end: who won the series, and by how much. It stays
+// up a while after the fixture has closed, and onlookers are sent it too.
+const BOARD_STAYS = 9000;
+let boardUntil = 0;
+function lastBoard(c, ids, line) {
+  if (c.sets > 1) {
+    const won = k => c.wins[k] || 0, pts = k => c.standings[k] || 0;
+    c.over = `Final: ${line}`;
+    c.table = ids.slice().sort((a, b) => won(b) - won(a) || pts(b) - pts(a));
+    renderStandings(c);
+    boardUntil = performance.now() + BOARD_STAYS;
+    setTimeout(() => { if (!COMP.on) renderStandings(null); }, BOARD_STAYS + 50);
+  }
+  if (net.mode && isLead(c)) showLast(c);
 }
 // Those who are home by their times, then the rest by how far they have got
 function rankRace(c) {
@@ -1404,6 +1467,7 @@ function tennisCall([a, b]) {
   return [TENNIS_CALLS[Math.min(3, a)], TENNIS_CALLS[Math.min(3, b)]];
 }
 function renderStandings(c) {
+  if (!c && performance.now() < boardUntil) return;     // the final board of a series
   if (!c) { compEl.style.display = 'none'; matchEl.style.display = 'none'; return; }
   const ev = c.ev;
   // Football gets a scoreboard over the pitch instead of the corner table: in a
@@ -1419,13 +1483,22 @@ function renderStandings(c) {
     mbScoreB.textContent = g.them;
     const left = Math.max(0, footTime(c) - c.elapsed);
     const tag = roundTag(c);
-    mbClock.textContent = (tag && tag + ' · ') + `first to ${c.target} · ` + (c.phase === 'count' ? 'kick-off'
+    mbClock.textContent = c.over || (tag && tag + ' · ') + `first to ${c.target} · ` + (c.phase === 'count' ? 'kick-off'
       : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
     matchEl.style.display = 'flex';
     return;
   }
   matchEl.style.display = 'none';
   let rows;
+  if (c.over) {                        // places in the series, not in its last round
+    const won = k => c.wins[k] || 0, same = (a, b) => won(a) === won(b) && c.standings[a] === c.standings[b];
+    compEl.innerHTML = `<h3>${ev.name}</h3><p class="sub">${esc(c.over)}</p>` + c.table.map((k, i) => {
+      const f = c.field[k], n = c.table.findIndex(o => same(o, k)) + 1;
+      return `<div class="row${f.isMe ? ' me' : ''}"><span>${n}. ${esc(f.name)}${roundStars(c, k)}</span><span>${won(k)} won</span></div>`;
+    }).join('');
+    compEl.style.display = 'block';
+    return;
+  }
   const tag = roundTag(c), sub = (tag && tag + ' · ') + diffOf(c).name;
   const name = (f, i) => `${i + 1}. ${esc(f.name)}${roundStars(c, c.field.indexOf(f))}`;
   if (ev.kind === 'rally') {
@@ -1450,10 +1523,11 @@ function renderStandings(c) {
       return `<div class="row${f.isMe ? ' me' : ''}"><span>${name(f, i)}</span><span>${state}</span></div>`;
     });
   } else {
-    rows = rankByScore().map((f, i) =>
-      `<div class="row${f.isMe ? ' me' : ''}"><span>${name(f, i)}</span>` +
-      `<span>${f.score === undefined ? '—' : (f.score.toFixed ? f.score.toFixed(ev.unit === 'm' ? 2 : 0) : f.score)}` +
-      `${ev.unit === 'pts' ? ' pts' : ev.unit === 'm' ? 'm' : ev.unit === 'strokes' ? '' : ''}</span></div>`);
+    // equal scores share a place here too, just as they do when the round is settled
+    const list = rankByScore(), at = f => list.findIndex(o => (o.score || 0) === (f.score || 0));
+    rows = list.map(f =>
+      `<div class="row${f.isMe ? ' me' : ''}"><span>${name(f, at(f))}</span>` +
+      `<span>${f.score === undefined ? '—' : f.score.toFixed(ev.unit === 'm' ? 2 : 0) + (ev.unit === 'pts' ? ' pts' : ev.unit === 'm' ? 'm' : '')}</span></div>`);
   }
   compEl.innerHTML = `<h3>${ev.name}</h3>` +
     `<p class="sub">${sub}` +
@@ -2522,9 +2596,9 @@ function mySide() {
   return k < 0 ? 0 : k ? -1 : 1;
 }
 function tennisPvP(c) { return c.ev.kind === 'rally' && !!c.shared && !!c.game; }
-function tennisPair(c) {
+function tennisPair(c, setNo = c.setNo) {
   const h = c.field.map((f, i) => i).filter(i => !c.field[i].gone);
-  const a = (2 * (c.setNo - 1)) % h.length;
+  const a = (2 * (setNo - 1)) % h.length;
   return [h[a], h[(a + 1) % h.length]];
 }
 // Both players on their baselines, facing each other over the net.
@@ -2579,12 +2653,15 @@ function startRally(to, from) {
   sesSend(c, { t: 'tn', s: c.setNo, r: [x, z, c.rally.tx, c.rally.tz, to],
                     pts: c.game.pts, games: c.game.games });
 }
+function tennisBallMesh() {
+  return newLook(new THREE.Group().add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
+    new THREE.MeshLambertMaterial({ color: 0xdcf24a }))), 'tennisball', [], { far: 60 });
+}
 function setRally([x, z, tx, tz, to]) {
   const c = COMP.on;
   c.rally = { x, z, tx, tz, to, t: 0, flight: 1.1, swung: false };
   if (!c.ballMesh) {
-    c.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
-                                new THREE.MeshLambertMaterial({ color: 0xdcf24a }));
+    c.ballMesh = tennisBallMesh();
     scene.add(c.ballMesh);
   }
 }

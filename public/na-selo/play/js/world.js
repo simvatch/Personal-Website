@@ -3,22 +3,23 @@
 'use strict';
 
 // ---------- Player car types (garage sports car + the car-park fleet) ----------
-// All types share the same footprint physics; forward is +z (matches driving math).
-// What they look like is in cars.js.
+// They all drive alike; forward is +z (matches driving math).
+// What they look like, and how big they are (carSize), is in cars.js.
 // eyeY sits just ABOVE each car's tallest roof piece (like the sports car's
-// 1.22 over its 1.07 roof) so the view is never inside glass or roof panels
+// 1.56 over its 1.42 roof) so the view is never inside glass or roof panels
 const CAR_TYPES = {
-  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.22 },
-  family:    { name: 'family car',   body: '#3c78c8', eyeY: 1.4 },
-  suv:       { name: 'SUV',          body: '#3c8a50', eyeY: 2.0 },
-  van:       { name: 'van',          body: '#d9a03c', eyeY: 1.85 },
-  pickup:    { name: 'pickup truck', body: '#8a5ca8', eyeY: 1.7 },
-  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 1.55 },
-  limo:      { name: 'limousine',    body: '#1a1a20', eyeY: 1.4 },
-  jeep:      { name: 'jeep',         body: '#5a6a34', eyeY: 1.65 },
-  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 1.32 },
-  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.25 },
+  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.56 },
+  family:    { name: 'family car',   body: '#3c78c8', eyeY: 1.92 },
+  suv:       { name: 'SUV',          body: '#3c8a50', eyeY: 2.3 },
+  van:       { name: 'van',          body: '#d9a03c', eyeY: 2.45 },
+  pickup:    { name: 'pickup truck', body: '#8a5ca8', eyeY: 2.08 },
+  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 2.03 },
+  limo:      { name: 'limousine',    body: '#1a1a20', eyeY: 1.81 },
+  jeep:      { name: 'jeep',         body: '#5a6a34', eyeY: 2.15 },
+  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 1.78 },
+  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.8 },
 };
+const BUS_EYE = 3.55;                    // a passenger's, up on the roof
 function carEyeY(type) { return (CAR_TYPES[type] || CAR_TYPES.sports).eyeY; }
 
 // ---------- Drivable cars (shared world objects) ----------
@@ -36,10 +37,12 @@ function syncCar(c) {
   rollWheels(c.mesh);
   // keep the walk-blocking obstacle under the car (AABB of the rotated body)
   const s = Math.abs(Math.sin(c.yaw)), co = Math.abs(Math.cos(c.yaw));
-  const hx = 0.78 * co + 1.75 * s, hz = 0.78 * s + 1.75 * co;
+  const z = carSize(c.type), half = (z.front + z.back) / 2, on = (z.front - z.back) / 2;
+  const hx = z.hw * co + half * s, hz = z.hw * s + half * co;
+  const mx = c.x + Math.sin(c.yaw) * on, mz = c.z + Math.cos(c.yaw) * on;   // the middle of the bodywork
   const o = c.obstacle;
-  o.minX = c.x - hx; o.maxX = c.x + hx;
-  o.minZ = c.z - hz; o.maxZ = c.z + hz;
+  o.minX = mx - hx; o.maxX = mx + hx;
+  o.minZ = mz - hz; o.maxZ = mz + hz;
   if (c.away) o.minX = o.maxX = o.minZ = o.maxZ = 1e6;   // nothing there to walk into
 }
 // Off the road for a race (see roadTick in multiplayer.js): not to be seen, met or
@@ -50,10 +53,12 @@ function setCarAway(c, on) {
   syncCar(c);
 }
 
+// Nobody jumps over a car, not even a low one, or comes down on top of it
+const CAR_WALL = 2.35;
 function addWorldCar(type, x, z, yaw) {
   const c = { type, x, z, yaw, speed: 0, cols: {}, driver: null,
               mesh: makeCarMesh(type),
-              obstacle: { minX: 0, maxX: 0, minZ: 0, maxZ: 0, minY: 0, maxY: 1.1 } };
+              obstacle: { minX: 0, maxX: 0, minZ: 0, maxZ: 0, minY: 0, maxY: CAR_WALL } };
   scene.add(c.mesh);
   obstacles.push(c.obstacle);
   worldCars.push(c);
@@ -76,9 +81,11 @@ function rebuildCarMesh(c) {
 
 // The car may only move where all four corners sit on asphalt
 // (union of the road rectangles, so junction overlaps stay drivable).
-function carOnRoad(x, z, yaw) {
-  const s = Math.sin(yaw), c = Math.cos(yaw);
-  for (const [f, l] of [[1.5, 0.65], [1.5, -0.65], [-1.5, 0.65], [-1.5, -0.65]]) {
+// The ends of a long one may hang over: it still has to turn round on a drive 4 m wide.
+function carOnRoad(x, z, yaw, type) {
+  const s = Math.sin(yaw), c = Math.cos(yaw), k = carSize(type);
+  const w = k.hw - 0.08, a = Math.min(1.7, k.front - 0.15), b = -Math.min(1.7, k.back - 0.15);
+  for (const [f, l] of [[a, w], [a, -w], [b, w], [b, -w]]) {
     const px = x + s * f + c * l;
     const pz = z + c * f - s * l;
     let on = false;
@@ -89,37 +96,48 @@ function carOnRoad(x, z, yaw) {
   return true;
 }
 
-// AI traffic is solid: true when the car at (x,z) would overlap a vehicle body.
-// Uses each vehicle's oriented box (long axis +x, rotated by its yaw) so you can
-// pass close alongside stopped traffic without phantom collisions.
-function hitsTraffic(x, z) {
+// Do two vehicles touch? Each is a box the size of its bodywork, turned the way it
+// faces (sin and cos of its yaw; a and b their carSize), with a hand's width between.
+function boxesTouch(ax, az, as, ac, a, bx, bz, bs, bc, b) {
+  const ha = (a.front + a.back) / 2, hb = (b.front + b.back) / 2;
+  const ma = (a.front - a.back) / 2, mb = (b.front - b.back) / 2;
+  const dx = bx + bs * mb - ax - as * ma, dz = bz + bc * mb - az - ac * ma;
+  const c = Math.abs(as * bs + ac * bc), s = Math.abs(as * bc - ac * bs), gap = 0.1;
+  return Math.abs(dx * as + dz * ac) < ha + hb * c + b.hw * s + gap && Math.abs(dx * ac - dz * as) < a.hw + hb * s + b.hw * c + gap &&
+         Math.abs(dx * bs + dz * bc) < hb + ha * c + a.hw * s + gap && Math.abs(dx * bc - dz * bs) < b.hw + ha * s + a.hw * c + gap;
+}
+// AI traffic is solid: true when car c, put at (x, z) facing yaw, would overlap a
+// vehicle. (Traffic faces +x at yaw 0, player cars +z.)
+function hitsTraffic(c, x, z, yaw) {
+  const s = Math.sin(yaw), co = Math.cos(yaw), k = carSize(c.type);
   for (const v of vehicles) {
-    if (v.hidden) continue;
-    const dx = x - v.mesh.position.x, dz = z - v.mesh.position.z;
-    const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw);
-    const lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
-    const qx = Math.max(0, Math.abs(lx) - (v.isBus ? 2.35 : 1.0));
-    const qz = Math.max(0, Math.abs(lz) - (v.isBus ? 0.65 : 0.55));
-    if (qx * qx + qz * qz < 1.1 * 1.1) return true;
+    const p = v.mesh.position;
+    if (v.hidden || Math.abs(p.x - x) > 7 || Math.abs(p.z - z) > 7) continue;
+    if (boxesTouch(x, z, s, co, k, p.x, p.z, Math.cos(v.yaw), -Math.sin(v.yaw), v.size)) return true;
   }
   return false;
 }
-
-// The other world cars are solid too — point-vs-oriented-box like hitsTraffic.
-// Player cars face +z at yaw 0 (unlike AI traffic, which faces +x).
-function carBoxHit(x, z, cx, cz, cyaw) {
-  const dx = x - cx, dz = z - cz;
-  const s = Math.sin(cyaw), co = Math.cos(cyaw);
-  const lz = s * dx + co * dz, lx = co * dx - s * dz; // local forward / lateral
-  const qx = Math.max(0, Math.abs(lx) - 0.9), qz = Math.max(0, Math.abs(lz) - 1.9);
-  return qx * qx + qz * qz < 1.0;
-}
-function hitsWorldCars(x, z, except) {
-  for (const c of worldCars) {
-    if (c === except || c.away) continue;
-    if (carBoxHit(x, z, c.x, c.z, c.yaw)) return true;
+// The other world cars are solid too
+function hitsWorldCars(c, x, z, yaw) {
+  const s = Math.sin(yaw), co = Math.cos(yaw), k = carSize(c.type);
+  for (const o of worldCars) {
+    if (o === c || o.away || Math.abs(o.x - x) > 7 || Math.abs(o.z - z) > 7) continue;
+    if (boxesTouch(x, z, s, co, k, o.x, o.z, Math.sin(o.yaw), Math.cos(o.yaw), carSize(o.type))) return true;
   }
   return false;
+}
+// The way from the nearest point of a vehicle's bodywork to (x, z), as wayX, wayZ,
+// and how far that is: 0 for somebody inside it, who is shown the quickest way out.
+const vehicleWay = { x: 0, z: 0 };
+function vehicleGap(v, x, z) {
+  const p = v.mesh.position, fx = Math.cos(v.yaw), fz = -Math.sin(v.yaw), k = v.size, half = (k.front + k.back) / 2;
+  const dx = x - p.x, dz = z - p.z, along = dx * fx + dz * fz, side = dx * fz - dz * fx;
+  let a = along - Math.max(-half, Math.min(half, along)), b = side - Math.max(-k.hw, Math.min(k.hw, side));
+  const d = Math.hypot(a, b);
+  if (d < 1e-4) { if (half - Math.abs(along) < k.hw - Math.abs(side)) { a = Math.sign(along) || 1; b = 0; } else { a = 0; b = Math.sign(side) || 1; } }
+  else { a /= d; b /= d; }
+  vehicleWay.x = fx * a + fz * b; vehicleWay.z = fz * a - fx * b;
+  return d < 1e-4 ? -Math.min(half - Math.abs(along), k.hw - Math.abs(side)) : d;
 }
 
 // Nor over people: they step out of the way, but it takes them a moment. Moving
@@ -127,9 +145,10 @@ function hitsWorldCars(x, z, except) {
 function carHitsPerson(c, x, z) {
   if (mg || COMP.on) return false;
   const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+  const k = carSize(c.type), half = (k.front + k.back) / 2, on = (k.front - k.back) / 2;
   const gap = (g, px, pz) => {
     const dx = g.x - px, dz = g.z - pz;
-    return Math.hypot(Math.max(0, Math.abs(dx * co - dz * s) - 0.8), Math.max(0, Math.abs(dx * s + dz * co) - 1.8));
+    return Math.hypot(Math.max(0, Math.abs(dx * co - dz * s) - k.hw), Math.max(0, Math.abs(dx * s + dz * co - on) - half));
   };
   for (const n of npcs) {
     const g = n.group.position;
@@ -148,10 +167,10 @@ function updateDriving(dt) {
   c.speed = Math.max(-5, Math.min(14, c.speed));
 
   // safety valves: if already off-road or overlapping something, allow moving out of it
-  const offRoad = !carOnRoad(c.x, c.z, c.yaw);
-  const inTraffic = hitsTraffic(c.x, c.z) || hitsWorldCars(c.x, c.z, c);
-  const blocked = (px, pz) => hitsTraffic(px, pz) || hitsWorldCars(px, pz, c);
-  const ok = (px, pz, py) => (offRoad || carOnRoad(px, pz, py)) && (inTraffic || !blocked(px, pz)) && !carHitsPerson(c, px, pz);
+  const offRoad = !carOnRoad(c.x, c.z, c.yaw, c.type);
+  const blocked = (px, pz, py) => hitsTraffic(c, px, pz, py) || hitsWorldCars(c, px, pz, py);
+  const inTraffic = blocked(c.x, c.z, c.yaw);
+  const ok = (px, pz, py) => (offRoad || carOnRoad(px, pz, py, c.type)) && (inTraffic || !blocked(px, pz, py)) && !carHitsPerson(c, px, pz);
 
   let dy = 0;
   if (steer && Math.abs(c.speed) > 0.1)
@@ -206,7 +225,7 @@ function buildGarage(x, z) {
   // front wall with a wide garage opening
   wallBox(0.65, h, t, -1.925, h / 2, fz2);
   wallBox(0.65, h, t,  1.925, h / 2, fz2);
-  wallBox(3.2, h - 2.2, t, 0, 2.2 + (h - 2.2) / 2, fz2, false);
+  wallBox(3.2, h - 2.5, t, 0, 2.5 + (h - 2.5) / 2, fz2, false);   // high enough for the van
   // east + back walls (west side adjoins the house)
   wallBox(t, h, d, w / 2 - t / 2, h / 2, 0);
   wallBox(w, h, t, 0, h / 2, -fz2);
@@ -224,12 +243,14 @@ function buildGarage(x, z) {
   // rolled-up door drum above the opening
   const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 3.2, 10), mat.metal);
   drum.rotation.z = Math.PI / 2;
-  drum.position.set(0, 2.32, fz2 - 0.18);
+  drum.position.set(0, 2.6, fz2 - 0.18);
   g.add(drum);
   // the sports car, parked nose-out — press E to drive it (first come, first served!)
-  addWorldCar('sports', x + 0.1, z - 0.4, 0);
+  // (far enough forward that the limousine, which an old save may put here, fits too)
+  addWorldCar('sports', x + 0.1, z - 0.1, 0);
   // the garage floor counts as drivable so the car can pull out onto the driveway
-  roadRects.push({ minX: x - 1.9, maxX: x + 1.9, minZ: z - 2.7, maxZ: z + 3.5 });
+  // (as wide as the doorway, so that nothing scrapes through its sides)
+  roadRects.push({ minX: x - 1.55, maxX: x + 1.55, minZ: z - 2.7, maxZ: z + 3.5 });
 }
 buildGarage(-39.25, -30);
 // driveway from the garage to the west road + walkway from the porch to the driveway
@@ -405,17 +426,19 @@ const JAV_ROAD_HOLD = { x: 150, z: 60, hw: 12, hd: 18 };
 function addVehicle(mesh, route, s, dir, lane, speed, isBus) {
   scene.add(mesh);
   const p = ringPos(route, s);
-  vehicles.push({ mesh, route, s, dir, lane, speed, isBus,
+  vehicles.push({ mesh, route, s, dir, lane, speed, isBus, size: carSize(isBus ? 'bus' : 'traffic'),
                   yaw: Math.atan2(-p.dz * dir, p.dx * dir), waitT: 0 });
 }
 
+// Cars going round with the buses keep left of the centre line and clear of a bus
+const CAR_LANE = -0.66;
 const carColors = [0xd94848, 0x4878c8, 0x48a848, 0xd9a03c, 0xe8e8e8, 0x555560, 0x8a5ca8, 0x3c8a8a, 0xc06818, 0x86304a];
 for (let i = 0; i < 8; i++)
-  addVehicle(makeCar(carColors[i % 10]), outerRoute, i * outerRoute.PERIM / 8 + 6, 1, -0.9, 7, false);
+  addVehicle(makeCar(carColors[i % 10]), outerRoute, i * outerRoute.PERIM / 8 + 6, 1, CAR_LANE, 7, false);
 for (let i = 0; i < 8; i++)
   addVehicle(makeCar(carColors[(i + 5) % 10]), outerRoute, i * outerRoute.PERIM / 8 + 32, -1, 2.2, 8, false);
 for (let i = 0; i < 2; i++)
-  addVehicle(makeCar(carColors[(i + 3) % 10]), innerRoute, i * innerRoute.PERIM / 2 + 10, 1, -0.9, 6, false);
+  addVehicle(makeCar(carColors[(i + 3) % 10]), innerRoute, i * innerRoute.PERIM / 2 + 10, 1, CAR_LANE, 6, false);
 for (let i = 0; i < 2; i++)
   addVehicle(makeCar(carColors[(i + 8) % 10]), innerRoute, i * innerRoute.PERIM / 2 + 60, -1, 2.2, 6.5, false);
 // red buses ride the outer ring; blue buses loop the inner village ring
@@ -453,28 +476,46 @@ function updateVehicles(dt, t) {
   const phase = cyc < 9 ? 'green' : (cyc < 10.5 ? 'yellow' : 'red');
   setLightVisuals(phase);
   for (const v of vehicles) {
+    const p = ringPos(v.route, v.s);
+    v.hx = p.dx * v.dir; v.hz = p.dz * v.dir;                // the way it is going
+  }
+  for (const v of vehicles) {
 
     if (v.waitT > 0) {
       v.waitT -= dt;
     } else {
       const P = v.route.PERIM;
-      const step = v.speed * dt;
+      let step = v.speed * dt;
       const fwd = sT => (((sT - v.s) * v.dir) % P + P) % P;
       let hold = false;
-      // stop at the line when the light isn't green
+      // stop at the line when the light isn't green, nose short of the stripes (1.3 m of them)
       if (phase !== 'green') {
+        const line = v.size.front + 1.6;
         for (const cs of v.route.crossings) {
           const dd = fwd(cs);
-          if (dd > 2.0 && dd <= 2.0 + step + 0.6) { hold = true; break; }
+          if (dd > line && dd <= line + step + 0.6) { hold = true; break; }
         }
       }
-      // don't rear-end the vehicle ahead in the same lane
+      // don't rear-end the vehicle ahead in the same lane, nor one that has come
+      // onto this stretch of road by another route
       if (!hold) {
+        const at = v.mesh.position;
+        let room = Infinity;
         for (const o of vehicles) {
-          if (o === v || o.route !== v.route || o.lane !== v.lane) continue;
-          const dd = fwd(o.s);
-          if (dd > 0.001 && dd < (v.isBus || o.isBus ? 6 : 3.5)) { hold = true; break; }
+          if (o === v) continue;
+          let ahead;
+          if (o.route === v.route) {
+            if (o.lane !== v.lane) continue;
+            ahead = fwd(o.s);
+          } else {
+            if (o.hidden || v.hidden || o.hx * v.hx + o.hz * v.hz < 0.5) continue;
+            const rx = o.mesh.position.x - at.x, rz = o.mesh.position.z - at.z;
+            if (Math.abs(rx * v.hz - rz * v.hx) > o.size.hw + v.size.hw) continue;
+            ahead = rx * v.hx + rz * v.hz;
+          }
+          if (ahead > 0.001) room = Math.min(room, ahead - v.size.front - o.size.back - 1.2);
         }
+        if (room <= 0) hold = true; else step = Math.min(step, room);
       }
       // hold clear of the spine crossing while javelins are landing near it
       if (!hold && typeof javelinBlocksTraffic === 'function' && javelinBlocksTraffic()) {

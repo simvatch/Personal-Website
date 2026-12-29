@@ -8,6 +8,8 @@
 //   carColours(type, cols)   the [body, trim, wheels] it ends up wearing
 //   makeCar(color)           a small traffic car, front toward +x
 //   makeBus(color)           a bus, front toward +x
+//   carSize(kind)            the room one takes up: hw (half its width), front and back
+//                            (from its middle). kind: a type, 'traffic' or 'bus'
 //   rollWheels(mesh)         turns the wheels by however far it has moved
 //   carDetail(reach)         swaps those further off than this for a simple version
 // Each vehicle is one mesh for the bodywork, one for each wheel and a soft patch
@@ -16,7 +18,7 @@
 // and shared by every vehicle of that type; only the paint is their own.
 const CAR_CREAM = '#f3ead6';   // the trim and wheels before anyone paints them
 
-const { makeCarMesh, paintCar, carColours, makeCar, makeBus, rollWheels, carDetail } = (() => {
+const { makeCarMesh, paintCar, carColours, makeCar, makeBus, carSize, rollWheels, carDetail } = (() => {
   const PI = Math.PI, { sin, cos, sqrt, abs, min, max } = Math;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const mix = (a, b, t) => a + (b - a) * t, clamp = (x, a, b) => min(b, max(a, x));
@@ -295,28 +297,32 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
   };
 
   // ---------- the models ----------
-  // In metres, front toward +z. z = back and front, W = half the width, base = bottom
-  // of the bodywork, top = [z, height] along it, wh = axles, r = wheel size,
-  // cab = [back, front] of the cabin at its bottom and its roof, y and cw = its
-  // heights and half widths, win = side windows as fractions of its length.
+  // Front toward +z. k = metres to one unit of the rest: z = back and front, W = half
+  // the width, base = bottom of the bodywork, top = [z, height] along it, wh = axles,
+  // r = wheel size, cab = [back, front] of the cabin at its bottom and its roof, y and
+  // cw = its heights and half widths, win = side windows as fractions of its length.
+  // Sized against the villagers, who are 1.9 m tall: a family car comes up to their
+  // eyes, a van stands over them, and a bus is getting on for twice their height.
   const family = {
-    z: [-1.46, 1.46], W: 0.68, base: 0.2, top: [[-1.46, 0.76], [-0.9, 0.79], [0.6, 0.77], [1.46, 0.68]],
-    wh: [-0.9, 0.92], r: 0.27, cab: [[-1.2, 0.74], [-0.8, 0.3]], y: [0.74, 1.22], cw: [0.6, 0.5],
+    k: 1.16,
+    z: [-1.46, 1.46], W: 0.68, base: 0.22, top: [[-1.46, 0.85], [-0.9, 0.9], [0.6, 0.88], [1.46, 0.78]],
+    wh: [-0.9, 0.92], r: 0.3, cab: [[-1.24, 0.76], [-0.84, 0.3]], y: [0.85, 1.44], cw: [0.6, 0.5],
     win: [[0.07, 0.46], [0.51, 0.94]], doors: [[-0.51, -0.332], [-0.32, 0.5]], trimRoof: true, strip: true,
   };
   const MODELS = {
     family,
     taxi: { ...family, strip: false, extra(o) {
       for (const s of [-1, 1]) for (let i = 0; i < 16; i++) for (const j of [0, 1]) if ((i + j) % 2 === 0) {
-        const a = -0.52 + i * 0.066, y = 0.52 + j * 0.055;
+        const a = -0.52 + i * 0.066, y = 0.58 + j * 0.055;
         panel(o.side(s), 0.007, a, a + 0.066, y, y + 0.055, 0.002, dark, o.g);
       }
-      mk(rbox(0.46, 0.05, 0.2, 0.02), dark, o.g, 0, 1.26, -0.25);
-      mk(box(0.42, 0.13, 0.15), signBox(taxiSign, true), o.g, 0, 1.33, -0.25);
+      mk(rbox(0.46, 0.05, 0.2, 0.02), dark, o.g, 0, 1.48, -0.27);
+      mk(box(0.42, 0.13, 0.15), signBox(taxiSign, true), o.g, 0, 1.55, -0.27);
     } },
     sports: {
-      z: [-1.36, 1.96], W: 0.67, base: 0.17, top: [[-1.36, 0.68], [-0.8, 0.71], [0.5, 0.68], [1.35, 0.65], [1.96, 0.5]],
-      wh: [-0.88, 1.16], r: 0.25, tyreW: 0.22, cab: [[-1.02, 0.78], [-0.5, 0.2]], y: [0.65, 1.04], cw: [0.58, 0.45],
+      k: 1.12,
+      z: [-1.36, 1.96], W: 0.67, base: 0.18, top: [[-1.36, 0.79], [-0.8, 0.82], [0.5, 0.78], [1.35, 0.74], [1.96, 0.57]],
+      wh: [-0.88, 1.16], r: 0.28, tyreW: 0.22, cab: [[-1.04, 0.8], [-0.52, 0.18]], y: [0.75, 1.24], cw: [0.58, 0.45],
       win: [[0.13, 0.56], [0.6, 0.93]], doors: [[-0.42, 0.66]], lamp: 0.082, extra(o) {
         const y = o.tp(o.zb + 0.2);
         mk(rbox(1.18, 0.035, 0.24, 0.016), bodyF, o.g, 0, y + 0.17, o.zb + 0.17);
@@ -333,24 +339,27 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
       },
     },
     suv: {
-      z: [-1.46, 1.46], W: 0.74, base: 0.32, top: [[-1.46, 1.03], [0.6, 1.03], [1.46, 0.94]], wh: [-0.92, 0.95], r: 0.33,
-      cab: [[-1.4, 0.74], [-1.28, 0.38]], y: [0.99, 1.62], cw: [0.69, 0.6], win: [[0.03, 0.29], [0.34, 0.62], [0.67, 0.96]],
+      k: 1.13,
+      z: [-1.46, 1.46], W: 0.74, base: 0.34, top: [[-1.46, 1.15], [0.6, 1.15], [1.46, 1.05]], wh: [-0.92, 0.95], r: 0.35,
+      cab: [[-1.4, 0.74], [-1.28, 0.36]], y: [1.11, 1.78], cw: [0.69, 0.6], win: [[0.03, 0.29], [0.34, 0.62], [0.67, 0.96]],
       doors: [[-0.46, 0], [0.03, 0.5]], strip: true, extra(o) {
         for (const s of [-1, 1])
-          tube([V(s * 0.46, 1.62, -1.15), V(s * 0.46, 1.71, -1.05), V(s * 0.46, 1.71, 0.1), V(s * 0.46, 1.62, 0.2)], 0.02, chrome, o.g, 6, 14);
-        spareWheel(o.g, 0.86, o.zb - 0.09, 0.27, 0.2, trimF);
+          tube([V(s * 0.46, 1.78, -1.15), V(s * 0.46, 1.87, -1.05), V(s * 0.46, 1.87, 0.1), V(s * 0.46, 1.78, 0.2)], 0.02, chrome, o.g, 6, 14);
+        spareWheel(o.g, 0.95, o.zb - 0.09, 0.3, 0.22, trimF);
       },
     },
     van: {
-      z: [-1.65, 1.65], W: 0.74, base: 0.25, top: [[-1.65, 1], [1, 1], [1.65, 0.86]], wh: [-1.08, 1.1], r: 0.29, big: true,
-      cab: [[-1.6, 1.36], [-1.54, 0.96]], y: [0.96, 1.68], cw: [0.71, 0.63], win: [[0.04, 0.33], [0.37, 0.66], [0.71, 0.95]],
+      k: 1.14,
+      z: [-1.65, 1.65], W: 0.74, base: 0.27, top: [[-1.65, 1.16], [1, 1.16], [1.65, 1]], wh: [-1.08, 1.1], r: 0.32, big: true,
+      cab: [[-1.6, 1.38], [-1.54, 0.94]], y: [1.12, 2], cw: [0.71, 0.63], win: [[0.04, 0.33], [0.37, 0.66], [0.71, 0.95]],
       doors: [[0.1, 0.72]], trimRoof: true, strip: true,
     },
     pickup: {
-      z: [-1.78, 1.9], W: 0.71, base: 0.27, top: [[-0.32, 0.93], [0.9, 0.93], [1.9, 0.84]], cut: -0.32, floor: 0.66,
-      wh: [-1.1, 1.2], r: 0.31, cab: [[-0.3, 1.02], [-0.24, 0.62]], y: [0.89, 1.45], cw: [0.64, 0.55], win: [[0.1, 0.9]],
+      k: 1.12,
+      z: [-1.78, 1.9], W: 0.71, base: 0.29, top: [[-0.32, 1.06], [0.9, 1.06], [1.9, 0.96]], cut: -0.32, floor: 0.76,
+      wh: [-1.1, 1.2], r: 0.34, cab: [[-0.3, 1.03], [-0.24, 0.6]], y: [1.02, 1.69], cw: [0.64, 0.55], win: [[0.1, 0.9]],
       doors: [[-0.2, 0.78]], strip: true, extra(o) {
-        const t = 0.06, h = 0.27, { zb, c, g } = o, y = c.floor + h / 2 - 0.03, mid = (c.cut + zb) / 2, len = c.cut - zb - 0.02;
+        const t = 0.06, h = 0.31, { zb, c, g } = o, y = c.floor + h / 2 - 0.03, mid = (c.cut + zb) / 2, len = c.cut - zb - 0.02;
         for (const s of [-1, 1]) {
           mk(rbox(t, h, len, 0.022), bodyF, g, s * (c.W - t / 2 - 0.004), y, mid);
           mk(rbox(t + 0.03, 0.035, len, 0.015), trimF, g, s * (c.W - t / 2 - 0.004), y + h / 2 + 0.005, mid);
@@ -374,66 +383,70 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
       },
     },
     limo: {
-      z: [-2.15, 2.15], W: 0.69, base: 0.19, top: [[-2.15, 0.75], [-1.5, 0.78], [1.2, 0.77], [2.15, 0.68]], wh: [-1.45, 1.45], r: 0.27,
-      cab: [[-1.78, 1.05], [-1.4, 0.62]], y: [0.74, 1.21], cw: [0.6, 0.5], win: [[0.04, 0.23], [0.26, 0.46], [0.49, 0.69], [0.72, 0.95]],
+      k: 1.12,
+      z: [-2.15, 2.15], W: 0.69, base: 0.21, top: [[-2.15, 0.86], [-1.5, 0.91], [1.2, 0.89], [2.15, 0.79]], wh: [-1.45, 1.45], r: 0.3,
+      cab: [[-1.8, 1.07], [-1.42, 0.62]], y: [0.86, 1.45], cw: [0.6, 0.5], win: [[0.04, 0.23], [0.26, 0.46], [0.49, 0.69], [0.72, 0.95]],
       doors: [[-1.08, -0.5], [0.42, 1.05]], trimRoof: true, strip: true, extra(o) {
-        mk(new THREE.ConeGeometry(0.014, 0.09, 6), chrome, o.g, 0, 0.76, o.zf - 0.12);
+        mk(new THREE.ConeGeometry(0.014, 0.09, 6), chrome, o.g, 0, 0.87, o.zf - 0.12);
         for (const s of [-1, 1]) {   // a little flag on each wing
-          tube([V(s * 0.6, 0.7, 1.72), V(s * 0.6, 0.95, 1.72)], 0.006, chrome, o.g, 4, 1);
-          mk(box(0.006, 0.08, 0.13), paint(s > 0 ? 0xc8382c : 0xd9a03c), o.g, s * 0.6, 0.91, 1.65);
+          tube([V(s * 0.6, 0.8, 1.72), V(s * 0.6, 1.07, 1.72)], 0.006, chrome, o.g, 4, 1);
+          mk(box(0.006, 0.08, 0.13), paint(s > 0 ? 0xc8382c : 0xd9a03c), o.g, s * 0.6, 1.03, 1.65);
         }
       },
     },
     hatchback: {
-      z: [-1.08, 1.08], W: 0.62, base: 0.19, top: [[-1.08, 0.72], [0.4, 0.72], [1.08, 0.64]], wh: [-0.66, 0.68], r: 0.24,
-      cab: [[-1.03, 0.52], [-0.82, 0.14]], y: [0.69, 1.15], cw: [0.55, 0.45], win: [[0.08, 0.44], [0.5, 0.93]],
+      k: 1.2,
+      z: [-1.08, 1.08], W: 0.62, base: 0.2, top: [[-1.08, 0.81], [0.4, 0.81], [1.08, 0.72]], wh: [-0.66, 0.68], r: 0.265,
+      cab: [[-1.03, 0.52], [-0.84, 0.12]], y: [0.78, 1.33], cw: [0.55, 0.45], win: [[0.08, 0.44], [0.5, 0.93]],
       doors: [[-0.32, 0.35]], trimRoof: true, strip: true,
     },
     jeep: {
-      z: [-1.3, 1.3], W: 0.7, base: 0.38, top: [[-1.3, 0.94], [1.3, 0.92]], wh: [-0.84, 0.86], r: 0.36, rc: 0.12, re: 0.07, open: true,
-      cab: [[-1.1, 0.52], [-1.1, 0.4]], y: [0.92, 1.42], cw: [0.6, 0.56], win: [], doors: [[-0.33, 0.3]], steel: true, extra(o) {
+      k: 1.14,
+      z: [-1.3, 1.3], W: 0.7, base: 0.41, top: [[-1.3, 1.05], [1.3, 1.02]], wh: [-0.84, 0.86], r: 0.38, rc: 0.12, re: 0.07, open: true,
+      cab: [[-1.1, 0.52], [-1.1, 0.38]], y: [1.03, 1.6], cw: [0.6, 0.56], win: [], doors: [[-0.33, 0.3]], steel: true, extra(o) {
         const g = o.g;
         cockpit(o, 0.54, -1.12, 0.42);
-        for (const x of [-0.27, 0.27]) seat(g, x, 0.94, -0.12);
-        mk(rbox(0.95, 0.12, 0.32, 0.05), paint(0x8a5c34), g, 0, 0.99, -0.82);
-        steering(g, 0.27, 1.16, 0.22);
-        mk(rbox(1.08, 0.12, 0.12, 0.04), bodyF, g, 0, 1, 0.4);
-        panel(o.front, 0, -0.53, 0.53, 0.07, 0.47, 0.05, clear, g);
-        edging(o.front, 0.006, -0.57, 0.57, 0.03, 0.51, 0.07, 0.045, bodyF, g);
-        tube([V(-0.56, 0.92, -0.42), V(-0.56, 1.42, -0.42), V(-0.5, 1.5, -0.42), V(0.5, 1.5, -0.42), V(0.56, 1.42, -0.42), V(0.56, 0.92, -0.42)],
+        for (const x of [-0.27, 0.27]) seat(g, x, 1.05, -0.12);
+        mk(rbox(0.95, 0.12, 0.32, 0.05), paint(0x8a5c34), g, 0, 1.1, -0.82);
+        steering(g, 0.27, 1.28, 0.22);
+        mk(rbox(1.08, 0.12, 0.12, 0.04), bodyF, g, 0, 1.11, 0.4);
+        panel(o.front, 0, -0.53, 0.53, 0.07, 0.54, 0.05, clear, g);
+        edging(o.front, 0.006, -0.57, 0.57, 0.03, 0.58, 0.07, 0.045, bodyF, g);
+        tube([V(-0.56, 1.02, -0.42), V(-0.56, 1.64, -0.42), V(-0.5, 1.72, -0.42), V(0.5, 1.72, -0.42), V(0.56, 1.64, -0.42), V(0.56, 1.02, -0.42)],
              0.03, trimF, g, 7, 30);
-        for (const s of [-1, 1]) tube([V(s * 0.52, 1.46, -0.42), V(s * 0.55, 0.95, -1.08)], 0.024, trimF, g, 6, 2);
-        spareWheel(g, 0.74, o.zb - 0.1, 0.3, 0.18, rimF);
+        for (const s of [-1, 1]) tube([V(s * 0.52, 1.68, -0.42), V(s * 0.55, 1.05, -1.08)], 0.024, trimF, g, 6, 2);
+        spareWheel(g, 0.82, o.zb - 0.1, 0.32, 0.19, rimF);
       },
     },
     buggy: {
-      z: [-1, 1], W: 0.4, base: 0.27, top: [[-1, 0.52], [-0.3, 0.56], [0.3, 0.56], [1, 0.44]], wh: [-0.76, 0.78], r: 0.3,
+      k: 1.2,
+      z: [-1, 1], W: 0.4, base: 0.28, top: [[-1, 0.57], [-0.3, 0.62], [0.3, 0.62], [1, 0.49]], wh: [-0.76, 0.78], r: 0.32,
       rc: 0.24, re: 0.1, rs: 0.09, out: true, poke: 0.26, lamp: 0.085, open: true, noGrille: true, noMirrors: true,
-      cab: [[-0.6, 0.3], [-0.6, 0.2]], y: [0.55, 0.85], cw: [0.36, 0.34], win: [], doors: [], extra(o) {
-        const g = o.g, h = 0.98;
+      cab: [[-0.6, 0.3], [-0.6, 0.2]], y: [0.61, 0.95], cw: [0.36, 0.34], win: [], doors: [], extra(o) {
+        const g = o.g, h = 1.2;
         cockpit(o, 0.32, -0.5, 0.26);
-        for (const x of [-0.16, 0.16]) seat(g, x, 0.56, -0.26, 0.72);
-        steering(g, 0.16, 0.72, 0.06);
+        for (const x of [-0.16, 0.16]) seat(g, x, 0.62, -0.26, 0.72);
+        steering(g, 0.16, 0.8, 0.06);
         for (const z of [-0.52, 0.3])
-          tube([V(-0.38, 0.45, z), V(-0.38, h - 0.08, z * 0.9), V(-0.31, h, z * 0.88), V(0.31, h, z * 0.88), V(0.38, h - 0.08, z * 0.9), V(0.38, 0.45, z)],
+          tube([V(-0.38, 0.5, z), V(-0.38, h - 0.08, z * 0.9), V(-0.31, h, z * 0.88), V(0.31, h, z * 0.88), V(0.38, h - 0.08, z * 0.9), V(0.38, 0.5, z)],
                0.024, trimF, g, 6, 28);
         for (const s of [-1, 1]) {
           tube([V(s * 0.33, h, 0.26), V(s * 0.33, h, -0.46)], 0.022, trimF, g, 6, 1);
-          tube([V(s * 0.35, h - 0.03, -0.46), V(s * 0.3, 0.5, -0.92)], 0.022, trimF, g, 6, 1);
-          tube([V(s * 0.38, 0.42, -0.52), V(s * 0.44, 0.42, -0.1), V(s * 0.38, 0.42, 0.3)], 0.024, trimF, g, 6, 8);
+          tube([V(s * 0.35, h - 0.03, -0.46), V(s * 0.3, 0.55, -0.92)], 0.022, trimF, g, 6, 1);
+          tube([V(s * 0.38, 0.46, -0.52), V(s * 0.44, 0.46, -0.1), V(s * 0.38, 0.46, 0.3)], 0.024, trimF, g, 6, 8);
           for (const z of o.c.wh) {
-            for (const d of [-0.1, 0.1]) tube([V(s * 0.3, 0.36, z + d), V(s * 0.56, 0.31, z)], 0.02, dark, g, 5, 1);
+            for (const d of [-0.1, 0.1]) tube([V(s * 0.3, 0.39, z + d), V(s * 0.56, 0.33, z)], 0.02, dark, g, 5, 1);
             const P = [], I = [];                               // mudguard
             for (let i = 0; i <= 10; i++) {
               const a = mix(0.25, 2.7, i / 10);
-              for (const x of [0.48, 0.7]) P.push(s * x, 0.3 + sin(a) * 0.36, z + cos(a) * 0.36);
+              for (const x of [0.48, 0.7]) P.push(s * x, 0.32 + sin(a) * 0.38, z + cos(a) * 0.38);
               if (i < 10) I.push(i * 2, i * 2 + 1, i * 2 + 3, i * 2, i * 2 + 3, i * 2 + 2);
             }
             mk(geo(P, I), bodyF, g);
           }
         }
-        mk(rbox(0.44, 0.2, 0.3, 0.04), dark, g, 0, 0.62, -0.8);   // the engine, out in the open
-        for (const s of [-1, 1]) mk(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 8), chrome, g, s * 0.15, 0.72, -0.93).rotation.x = 0.5;
+        mk(rbox(0.44, 0.2, 0.3, 0.04), dark, g, 0, 0.67, -0.8);   // the engine, out in the open
+        for (const s of [-1, 1]) mk(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 8), chrome, g, s * 0.15, 0.77, -0.93).rotation.x = 0.5;
         for (const x of [-0.2, 0.2]) {
           mk(new THREE.CylinderGeometry(0.06, 0.05, 0.05, 12), chrome, g, x, h + 0.06, 0.27).rotation.x = PI / 2;
           mk(new THREE.CircleGeometry(0.052, 12), lens, g, x, h + 0.06, 0.297);
@@ -441,38 +454,40 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
       },
     },
     traffic: {
-      z: [-1, 1], W: 0.5, base: 0.24, top: [[-1, 0.76], [0.4, 0.76], [1, 0.66]], wh: [-0.6, 0.6], r: 0.22, tyreW: 0.15,
-      cab: [[-0.92, 0.5], [-0.68, 0.18]], y: [0.73, 1.2], cw: [0.44, 0.36], win: [[0.08, 0.47], [0.53, 0.92]],
+      k: 1.2,
+      z: [-1.1, 1.1], W: 0.51, base: 0.23, top: [[-1.1, 0.82], [0.4, 0.82], [1.1, 0.72]], wh: [-0.67, 0.67], r: 0.25, tyreW: 0.15,
+      cab: [[-1.02, 0.56], [-0.78, 0.18]], y: [0.79, 1.33], cw: [0.44, 0.36], win: [[0.08, 0.47], [0.53, 0.92]],
       doors: [[-0.32, -0.252], [-0.24, 0.317]], lamp: 0.08, trimRoof: true, strip: true,
     },
     bus: {
-      z: [-2.3, 2.3], W: 0.62, base: 0.24, top: [[-2.3, 2.12], [2.3, 2.12]], wh: [-1.4, 1.0], r: 0.33, shell: true, split: 1.93,
-      rc: 0.17, re: 0.13, rs: 0.13, lampY: 0.62, lamp: 0.075, noGrille: true, noMirrors: true, steel: true, doors: [], win: [], extra(o) {
+      k: 1.25,
+      z: [-2.3, 2.3], W: 0.6, base: 0.26, top: [[-2.3, 2.56], [2.3, 2.56]], wh: [-1.4, 1.0], r: 0.35, shell: true, split: 2.35,
+      rc: 0.17, re: 0.13, rs: 0.13, lampY: 0.66, lamp: 0.075, noGrille: true, noMirrors: true, steel: true, doors: [], win: [], extra(o) {
         const { g, side, nose, back, window } = o;
         for (const s of [-1, 1]) {
           const f = side(s);
-          panel(f, 0.010, -2.1, 2.1, 1.0, 1.88, 0.09, dark, g);
+          panel(f, 0.010, -2.1, 2.1, 1.2, 2.28, 0.09, dark, g);
           for (let i = 0; i < 5; i++) if (s > 0 || (i !== 2 && i !== 4))
-            panel(f, 0.017, -2.05 + i * 0.83, -1.27 + i * 0.83, 1.05, 1.83, 0.05, glass, g);
-          panel(f, 0.006, -1.0, 0.98, 0.42, 0.5, 0.03, trimF, g);
+            panel(f, 0.017, -2.05 + i * 0.83, -1.27 + i * 0.83, 1.25, 2.23, 0.05, glass, g);
+          panel(f, 0.006, -1.0, 0.98, 0.5, 0.59, 0.03, trimF, g);
         }
         for (const [a, b] of [[-0.38, 0.42], [1.41, 2.09]]) {   // two sets of glass doors on the kerb side
           const f = side(-1), m = (a + b) / 2;
-          panel(f, 0.015, a, b, 0.32, 1.85, 0.04, dark, g);
-          for (const [p, q] of [[a + 0.025, m - 0.01], [m + 0.01, b - 0.025]]) panel(f, 0.022, p, q, 0.44, 1.81, 0.03, glass, g);
+          panel(f, 0.015, a, b, 0.34, 2.25, 0.04, dark, g);
+          for (const [p, q] of [[a + 0.025, m - 0.01], [m + 0.01, b - 0.025]]) panel(f, 0.022, p, q, 0.46, 2.21, 0.03, glass, g);
         }
-        panel(nose, 0.010, -0.57, 0.57, 0.86, 1.95, 0.12, dark, g);
-        window(nose, -0.53, 0.53, 0.92, 1.66, 0.008);
-        mk(box(0.86, 0.17, 0.03), signBox(seloSign), g, 0, 1.82, 2.305);
-        window(back, -0.46, 0.46, 1.15, 1.75);
-        for (const x of [-0.4, 0.08]) tube([V(...nose(x, 0.95, 0.02)), V(...nose(x + 0.24, 1.15, 0.02))], 0.007, dark, g, 4, 2);
+        panel(nose, 0.010, -0.55, 0.55, 1.0, 2.4, 0.12, dark, g);
+        window(nose, -0.51, 0.51, 1.07, 2.06, 0.008);
+        mk(box(0.86, 0.19, 0.03), signBox(seloSign), g, 0, 2.23, 2.312);
+        window(back, -0.44, 0.44, 1.38, 2.15);
+        for (const x of [-0.4, 0.08]) tube([V(...nose(x, 1.1, 0.02)), V(...nose(x + 0.24, 1.34, 0.02))], 0.007, dark, g, 4, 2);
         for (const s of [-1, 1]) {
           const x = o.c.W;
-          tube([V(s * (x - 0.12), 1.67, 2.12), V(s * (x + 0.1), 1.67, 2.22), V(s * (x + 0.12), 1.55, 2.22)], 0.011, dark, g, 5, 7);
-          mk(rbox(0.08, 0.2, 0.04, 0.018), dark, g, s * (x + 0.12), 1.49, 2.22);
+          tube([V(s * (x - 0.12), 2.08, 2.12), V(s * (x + 0.08), 2.08, 2.22), V(s * (x + 0.1), 1.95, 2.22)], 0.011, dark, g, 5, 7);
+          mk(rbox(0.07, 0.24, 0.04, 0.018), dark, g, s * (x + 0.1), 1.88, 2.22);
         }
-        mk(rbox(0.8, 0.13, 1.1, 0.05), trimF, g, 0, 2.17, -0.9);
-        mk(rbox(0.6, 0.1, 0.6, 0.04), trimF, g, 0, 2.16, 0.9);
+        mk(rbox(0.8, 0.13, 1.1, 0.05), trimF, g, 0, 2.61, -0.9);
+        mk(rbox(0.6, 0.1, 0.6, 0.04), trimF, g, 0, 2.6, 0.9);
       },
     },
   };
@@ -484,7 +499,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     const rc = c.rc ?? 0.26 * soft, re = c.re ?? 0.1, rs = c.rs ?? 0.07;     // how rounded the corners, ends and shoulders are
     const R = c.out ? 0 : c.r * 1.13;                                        // wheel arches
     const solid = !c.shell && !c.open;
-    const body = c.split ? { ...bodyF, grain: 1 + c.split } : bodyF;
+    const body = c.split ? { ...bodyF, grain: 1 + c.split * c.k } : bodyF;   // the height it ends up at
 
     // the shape of the bodywork: how high and how wide it is at every point
     const line = z => {
@@ -702,7 +717,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     return root;
   }
 
-  const wheelSpots = c => [-1, 1].flatMap(s => c.wh.map(z => [s, s * (c.W - (c.tyreW ?? 0.2) / 2 + (c.poke ?? 0)), c.r, z]));
+  const wheelSpots = (c, k = 1) => [-1, 1].flatMap(s => c.wh.map(z => [s, s * (c.W - (c.tyreW ?? 0.2) / 2 + (c.poke ?? 0)) * k, c.r * k, z * k]));
   // The far-away version: everything in one piece, without the smallest parts
   function buildSimple(c) {
     simple = true;
@@ -714,6 +729,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
       root.add(w);
     }
     simple = false;
+    root.scale.setScalar(c.k);
     return weld(root, m => {
       m.geometry.computeBoundingSphere();
       return !m.finish.clear && m.geometry.boundingSphere.radius > 0.07;
@@ -721,12 +737,17 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
   }
   const built = {};
   const model = k => built[k] ??= (() => {
-    const c = MODELS[k], root = buildBody(c);
+    const c = MODELS[k], root = buildBody(c), wheel = buildWheel(c);
     let screen = false;
     root.traverse(m => { if (m.isMesh && m.finish.clear) screen = true; });
-    return { c, body: weld(root), wheel: weld(buildWheel(c)), screen: screen && weld(root, m => m.finish.clear), far: buildSimple(c),
-             ground: new THREE.PlaneGeometry((c.W + (c.poke ?? 0)) * 3.2, (c.z[1] - c.z[0]) * 1.3) };
+    root.scale.setScalar(c.k);
+    wheel.scale.setScalar(c.k);
+    return { c, body: weld(root), wheel: weld(wheel), screen: screen && weld(root, m => m.finish.clear), far: buildSimple(c),
+             ground: new THREE.PlaneGeometry((c.W + (c.poke ?? 0)) * 3.2 * c.k, (c.z[1] - c.z[0]) * 1.3 * c.k) };
   })();
+  const sizes = {};
+  for (const [kind, c] of Object.entries(MODELS))      // out to the bumpers
+    sizes[kind] = { hw: (c.W + (c.poke ?? 0)) * c.k + 0.02, front: c.z[1] * c.k + 0.08, back: -c.z[0] * c.k + 0.08 };
   // drawn by nobody, but it still casts a shadow
   const ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
 
@@ -741,15 +762,15 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     };
     add(body, material);
     if (screen) add(screen, windscreen);
-    for (const [s, x, y, z] of wheelSpots(c)) {
+    for (const [s, x, y, z] of wheelSpots(c, c.k)) {
       const w = add(wheel, material);
       w.position.set(x, y, z);
       w.rotation.set(0, s > 0 ? 0 : PI, 0, 'YXZ');
-      wheels.push([w, s / c.r]);
+      wheels.push([w, s / y]);
     }
     const under = add(ground, shade);
     under.rotation.x = -PI / 2;
-    under.position.set(0, 0.034, (c.z[0] + c.z[1]) / 2);
+    under.position.set(0, 0.034, (c.z[0] + c.z[1]) / 2 * c.k);
     const whole = new THREE.Mesh(far, ghost);
     whole.castShadow = whole.receiveShadow = true;
     g.add(whole);
@@ -785,6 +806,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     },
     makeCar: color => sideways('traffic', color),
     makeBus: color => sideways('bus', color),
+    carSize: kind => sizes[kind] || sizes.sports,
     carDetail(reach) {
       const swap = ({ mesh }) => {
         const u = mesh.userData, d = Math.hypot(mesh.position.x - camera.position.x, mesh.position.y - camera.position.y, mesh.position.z - camera.position.z);

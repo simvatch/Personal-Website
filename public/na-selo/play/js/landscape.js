@@ -622,6 +622,11 @@ void main() {
     set(prof([[0.05, -0.2], [0.3, -0.16], [0.4, 0], [0.4, 0.14]]), gloss({ color: 0xe8541c }), big);
     set(prof([[0.4, 0.14], [0.37, 0.27], [0.32, 0.38]]), gloss({ color: 0xf6f4ee }), big);
     set(prof([[0.32, 0.38], [0.22, 0.54], [0.09, 0.62], [0.07, 0.95], [0, 0.97]]), gloss({ color: 0xe8541c }), big);
+    // a rubber fender round the middle and a lamp on top
+    const fender = new THREE.TorusGeometry(0.405, 0.024, 8, 24);
+    fender.rotateX(Math.PI / 2); fender.translate(0, 0.06, 0);
+    set(fender, gloss({ color: 0x24262a, shininess: 20 }), big);
+    set(prof([[0.085, 0.93], [0.085, 0.96], [0.055, 0.965], [0.058, 1.02], [0.035, 1.06], [0, 1.07]]), gloss({ color: 0xffc24a, emissive: 0x7a4408 }), big);
     // what the water does round each: a soft dark reflection and a bright rim
     const cv = document.createElement('canvas');
     cv.width = cv.height = 64;
@@ -674,7 +679,7 @@ void main() {
     if (!close || GFX.frame < 60) return;
     if (face > 5) { if (waited < 45 && !staleCube()) return; waited = 0; face = 0; cubeSky.copy(scene.fog.color); }
     if (!hideForCube) {
-      hideForCube = [boat.mesh, boat.rig, ...sheets];
+      hideForCube = [boat.mesh, ...sheets];
       scene.traverse(o => { if (o.isSprite || o.isPoints) hideForCube.push(o); });
     }
     // one side of the picture a frame, so there is never a hitch
@@ -734,7 +739,7 @@ void main() {
     }
     if (Math.hypot(pos.x - LAKE.x, pos.z - LAKE.z) < 70) for (const { o, list } of bobbing) {
       list.forEach(([x, z], i) => {
-        O.position.set(x, WATER_Y + Math.sin(t * 1.5 + x * 0.7 + z) * 0.03, z);
+        O.position.set(x, WATER_Y + Math.sin(t * 1.5 + x * 0.7 + z) * 0.03 - underShell(x, z), z);   // a hull pushes them under
         O.rotation.set(Math.sin(t * 1.1 + z + x) * 0.09, 0, Math.sin(t * 1.3 + x) * 0.09);
         O.scale.setScalar(1); O.updateMatrix(); o.setMatrixAt(i, O.matrix);
       });
