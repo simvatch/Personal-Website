@@ -7,6 +7,8 @@
 // with the kit in homes.js and the paving with the materials in streets.js, so
 // the plaza matches the houses and pavements round it.
 //   PLAZA.pave   [x0, x1, z0, z1] of every stretch of paving here (grass keeps off it)
+//   PLAZA.boards the high score board, the team quest board and the minigame stands,
+//                put up by multiplayer.js, which knows where they go
 'use strict';
 
 const PLAZA = (() => {
@@ -301,5 +303,166 @@ const PLAZA = (() => {
   for (const [x, z, s] of PROPS.crates) put(x, z, (g, ox, oz) => crate(g, x - ox, z - oz, s));
   for (const g of lots.values()) HOMES.outside(g);
   HOMES.finish();
-  return { pave };
+
+  // ==================== the notice boards and the minigame stands ====================
+  // All their painted faces share one picture, S wide and high, so they are drawn together
+  function boards({ scores, team, games }) {
+    const S = 1024, cv = document.createElement('canvas'), c = cv.getContext('2d');
+    cv.width = cv.height = S;
+    const cream = '#f3e6c4', ink = '#3a2612', gold = '#f0c030', css = n => '#' + n.toString(16).padStart(6, '0');
+    const disc = (x, y, r, f) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, PI * 2); c.fill(); };
+    const line = (w, s, ...p) => { c.lineWidth = w; c.strokeStyle = s; c.beginPath(); p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); };
+    const poly = (f, ...p) => { c.fillStyle = f; c.beginPath(); p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.fill(); };
+    const text = (s, x, y, size, f, wide) => { c.font = `bold ${size}px Georgia, serif`; c.fillStyle = f; c.fillText(s, x, y, wide); };
+    const at = (x, y, w, h, draw) => { c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.translate(x, y); draw(w, h); c.restore(); };
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineCap = c.lineJoin = 'round';
+    // the two names
+    for (const [i, s] of ['HIGH SCORES', 'TEAM QUESTS'].entries()) at(i * 512, 312, 512, 80, (w, h) => {
+      c.fillStyle = '#5a3c22'; c.fillRect(0, 0, w, h);
+      c.strokeStyle = gold; c.lineWidth = 3; c.strokeRect(8, 8, w - 16, h - 16);
+      text(s, w / 2, h / 2 + 3, 50, cream, w - 50);
+    });
+    // high scores: a cup between laurels, and a rostrum, on a green board
+    at(0, 0, 512, 310, (w, h) => {
+      c.fillStyle = '#2f5f4a'; c.fillRect(0, 0, w, h);
+      c.strokeStyle = cream; c.lineWidth = 4; c.strokeRect(12, 12, w - 24, h - 24);
+      for (const [x, y, n, f] of [[256, 190, 1, gold], [146, 222, 2, '#c8ccd0'], [366, 240, 3, '#c8854a']]) {
+        c.fillStyle = cream; c.fillRect(x - 54, y, 108, 286 - y);
+        disc(x, y + 28, 19, f); text(n, x, y + 30, 26, ink);
+      }
+      line(9, gold, [218, 66], [196, 70], [204, 102], [232, 116]); line(9, gold, [294, 66], [316, 70], [308, 102], [280, 116]);
+      poly(gold, [214, 48], [298, 48], [290, 108], [266, 138], [246, 138], [222, 108]);
+      c.fillStyle = gold; c.fillRect(249, 134, 14, 28); c.fillRect(226, 160, 60, 14);
+      for (const s of [-1, 1]) for (let i = 0; i < 6; i++) {
+        const a = .5 + i * .36;
+        c.save(); c.translate(256 + s * Math.sin(a) * 100, 104 + Math.cos(a) * 74); c.rotate(-s * (a - .5));
+        c.fillStyle = '#9cc468'; c.beginPath(); c.ellipse(0, 0, 17, 7, 0, 0, PI * 2); c.fill(); c.restore();
+      }
+    });
+    // team quests: notes pinned to a board, and four friends hand in hand
+    at(512, 0, 512, 310, (w, h) => {
+      c.fillStyle = '#b98d58'; c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 700; i++) { c.fillStyle = i % 2 ? 'rgba(80,50,20,.22)' : 'rgba(255,225,170,.2)'; c.fillRect(R(w), R(h), 3, 3); }
+      const note = (x, y, nw, nh, turn, f, pin, draw) => {
+        c.save(); c.translate(x, y); c.rotate(turn);
+        c.fillStyle = 'rgba(40,22,8,.35)'; c.fillRect(-nw / 2 + 5, -nh / 2 + 6, nw, nh);
+        c.fillStyle = f; c.fillRect(-nw / 2, -nh / 2, nw, nh);
+        draw(); disc(0, -nh / 2 + 11, 7, pin); c.restore();
+      };
+      note(256, 160, 270, 236, 0, cream, '#c23a34', () => {
+        ['#d94848', '#4878c8', '#48a848', '#e0a63a'].forEach((f, i) => {
+          const x = -87 + i * 58;
+          if (i) line(8, '#8a5c34', [x - 42, 14], [x - 29, 26], [x - 16, 14]);
+          disc(x, -34, 18, '#c68a5c');
+          c.fillStyle = f; c.beginPath(); c.roundRect(x - 18, -12, 36, 52, 12); c.fill();
+          c.fillStyle = ink; c.fillRect(x - 13, 38, 10, 24); c.fillRect(x + 3, 38, 10, 24);
+        });
+        text('2 or more players', 0, 90, 25, ink, 240);
+      });
+      const lines = n => () => { for (let i = 0; i < n; i++) line(4, '#a08a66', [-34, -14 + i * 18], [i === n - 1 ? 8 : 34, -14 + i * 18]); };
+      note(64, 92, 92, 104, -.09, '#f7efd8', '#4878c8', lines(4)); note(62, 226, 90, 92, .07, '#e6efd0', '#48a848', lines(3));
+      note(449, 88, 92, 96, .08, '#f6dcd0', '#e0a63a', lines(3)); note(450, 222, 92, 104, -.06, '#f7efd8', '#8a5ca8', lines(4));
+    });
+    // one picture for each minigame, in the order multiplayer.js lists them
+    const runner = (x, y, k, f) => {
+      disc(x + 6 * k, y - 34 * k, 8 * k, f);
+      line(8 * k, f, [x + 3 * k, y - 22 * k], [x - 3 * k, y - 2 * k]);
+      line(6 * k, f, [x - 15 * k, y - 8 * k], [x - 9 * k, y - 20 * k], [x + 3 * k, y - 21 * k], [x + 12 * k, y - 11 * k], [x + 20 * k, y - 18 * k]);
+      line(6 * k, f, [x - 22 * k, y + 14 * k], [x - 10 * k, y + 12 * k], [x - 3 * k, y - 2 * k], [x + 10 * k, y + 8 * k], [x + 6 * k, y + 24 * k]);
+    };
+    const pictures = [
+      () => {                                      // the maze
+        for (const [r, gap] of [[78, 1], [52, 3], [26, 0]]) {
+          const p = [[-r, -r], [r, -r], [r, r], [-r, r]], a = p[gap], b = p[(gap + 1) % 4], m = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          line(11, cream, m(.62), b, p[(gap + 2) % 4], p[(gap + 3) % 4], a, m(.38));
+        }
+        disc(0, 0, 9, gold);
+      },
+      () => { c.lineWidth = 24; c.strokeStyle = cream; c.strokeRect(-66, -66, 132, 132); c.setLineDash([12, 12]); c.lineWidth = 3; c.strokeStyle = ink; c.strokeRect(-66, -66, 132, 132); c.setLineDash([]); runner(0, 6, 1.35, cream); },
+      () => { for (const [x, y, r] of [[-34, 34, 36], [38, 40, 34], [4, -30, 42]]) { disc(x, y, r, '#8a5f10'); disc(x - 3, y - 3, r - 3, gold); c.lineWidth = 4; c.strokeStyle = '#a87818'; c.beginPath(); c.arc(x - 3, y - 3, r - 12, 0, PI * 2); c.stroke(); } },
+      () => {                                      // a lamp, alight
+        disc(0, -34, 52, 'rgba(255,240,170,.4)');
+        poly('#fff2b8', [-24, -58], [24, -58], [16, -10], [-16, -10]); poly(ink, [-36, -58], [36, -58], [0, -84]);
+        c.fillStyle = ink; c.fillRect(-20, -11, 40, 8); c.fillRect(-5, -6, 10, 80); c.fillRect(-20, 70, 40, 10);
+      },
+      () => { runner(-6, -22, 1.35, cream); for (const x of [-56, 56]) line(9, cream, [x, 30], [x, 78]); line(15, cream, [-68, 34], [68, 34]); line(6, '#d94848', [-44, 34], [-22, 34]); line(6, '#d94848', [22, 34], [44, 34]); },
+      () => {                                      // the hill, with boulders coming down it
+        poly('#86a852', [-92, 80], [-58, 34], [-34, 26], [-6, -36], [18, -44], [44, 6], [62, 20], [92, 80]);
+        line(6, ink, [8, -42], [8, -88]); poly('#d94848', [11, -88], [46, -76], [11, -62]);
+        for (const [x, y, r] of [[-46, 8, 17], [58, -4, 14], [-20, 56, 15]]) { disc(x, y, r, '#4c463e'); disc(x - 2, y - 3, r - 4, '#b5ab9a'); }
+      },
+      () => {                                      // a car on the road
+        c.fillStyle = '#3d3d42'; c.fillRect(-96, 40, 192, 40);
+        for (const x of [-76, -24, 28]) { c.fillStyle = cream; c.fillRect(x, 58, 30, 5); }
+        poly('#c23a34', [-78, 34], [-80, 2], [-46, -6], [-24, -38], [28, -38], [50, -4], [78, 4], [80, 34]);
+        poly('#bfe0ee', [-34, -6], [-18, -29], [0, -29], [0, -6]); poly('#bfe0ee', [8, -6], [8, -29], [24, -29], [38, -6]);
+        for (const x of [-46, 46]) { disc(x, 36, 18, '#1d1d20'); disc(x, 36, 8, '#c8ccd0'); }
+      },
+    ];
+    const TW = 256, TH = 308, tile = i => [i % 4 * TW, 400 + Math.floor(i / 4) * (TH + 4)];
+    games.forEach(({ title, color }, i) => at(...tile(i), TW, TH, (w, h) => {
+      c.fillStyle = css(color); c.fillRect(0, 0, w, h);
+      c.strokeStyle = cream; c.lineWidth = 5; c.strokeRect(11, 11, w - 22, h - 22);
+      c.save(); c.translate(w / 2, 124); if (pictures[i]) pictures[i](); c.restore();
+      c.fillStyle = cream; c.fillRect(11, h - 74, w - 22, 63);
+      text(title, w / 2, h - 41, 31, ink, w - 40);
+    }));
+
+    // ---- the woodwork, and the painted faces on both sides of it ----
+    const all = grp(new THREE.Group(), -8, 0, 0), P = [], N = [], U = [], I = [], v = new THREE.Vector3();
+    const shingle = M('shingle', 0x7a4a30, 0x9a6a44);
+    function face(g, w, h, y, off, [u, t, uw, th]) {
+      g.updateWorldMatrix(true, false);
+      for (const s of [1, -1]) {
+        const base = P.length / 3;
+        for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          P.push(...v.set(s * a * w / 2, y + b * h / 2, s * off).applyMatrix4(g.matrixWorld).toArray());
+          N.push(...v.set(0, 0, s).transformDirection(g.matrixWorld).toArray());
+          U.push((u + (a + 1) / 2 * uw) / S, 1 - (t + (1 - b) / 2 * th) / S);
+        }
+        I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    }
+    const roof = (g, w, y, deep) => {
+      for (const t of [-1, 1]) solid(B(g, w, .04, deep, shingle, 0, y, t * deep * .4, 0, t * .6));
+      solid(B(g, w + .04, .05, .07, oakD, 0, y + deep * .3, 0));
+    };
+    function board([x, z, turn], half, u) {        // half: from the middle to a post
+      const g = grp(all, x + 8, 0, z, turn), w = half * 2 - .13, h = w * 310 / 512, th = w * 80 / 512, y = .92 + h / 2, ty = .92 + h + .07 + th / 2, top = ty + th / 2;
+      for (const s of [-1, 1]) {
+        solid(B(g, .13, top + .1, .13, oak, s * half, (top + .1) / 2, 0));
+        solid(B(g, .22, .16, .24, cap, s * half, .08, 0));
+      }
+      solid(B(g, w, top - .9, .05, M('boards', 0x8a6844), 0, (top + .9) / 2, 0));
+      for (const e of [.89, .92 + h + .035, top + .03]) solid(B(g, w, .06, .1, oak, 0, e, 0));
+      roof(g, half * 2 + .4, top + .15, .28);
+      face(g, w, h, y, .029, [u, 0, 512, 310]);
+      face(g, w, th, ty, .029, [u, 312, 512, 80]);
+    }
+    board(scores, .96, 0);
+    board(team, .82, 512);
+    games.forEach(({ x, z }, i) => {               // facing the plaza
+      const g = grp(all, x + 8, 0, z, PI / 2), w = .74, h = w * TH / TW, y = 1.5;
+      solid(B(g, .12, 2.02, .12, oak, 0, 1.01, 0));
+      solid(B(g, .26, .14, .26, cap, 0, .07, 0));
+      solid(B(g, w + .02, h + .02, .13, oakD, 0, y, 0));
+      for (const s of [-1, 1]) { solid(B(g, .06, h + .12, .17, oak, s * (w / 2 + .03), y, 0)); solid(B(g, w, .06, .17, oak, 0, y + s * (h / 2 + .03), 0)); }
+      roof(g, w + .3, y + h / 2 + .13, .22);
+      face(g, w, h, y, .071, [...tile(i), TW, TH]);
+    });
+    HOMES.outside(all);
+    HOMES.finish();
+    const map = new THREE.CanvasTexture(cv), geo = new THREE.BufferGeometry();
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    geo.setIndex(I);
+    // glowing a little, so that they can be read after dark
+    const faces = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: .18 }));
+    faces.receiveShadow = true;
+    scene.add(faces);
+  }
+  return { pave, boards };
 })();

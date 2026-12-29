@@ -2144,27 +2144,11 @@ document.getElementById('pauseExit').addEventListener('click', () => {
 });
 
 // ---- world objects: team board + minigame posts ----
-{
-  const bg = new THREE.Group();
-  fbox(bg, 1.8, 1.1, 0.08, mat.woodL, 0, 1.75, 0);
-  fbox(bg, 0.12, 2.3, 0.12, mat.woodD, -0.8, 1.15, 0);
-  fbox(bg, 0.12, 2.3, 0.12, mat.woodD, 0.8, 1.15, 0);
-  const sign = makeSign('TEAM QUESTS');
-  sign.position.set(0, 2.5, 0);
-  bg.add(sign);
-  bg.position.set(6.5, 0, 12);
-  bg.rotation.y = Math.PI + 0.5;
-  scene.add(bg);
-  addObstacle(6.5, 12, 0.9, 0.25);
-}
+// (what they look like is in plaza.js)
+addObstacle(6.5, 12, 0.9, 0.25);
 const MG_COLORS = [0xd94848, 0x4878c8, 0xe8d84a, 0x48a848, 0x8a5ca8, 0x7a6a58, 0xe08a30];
 const mgPosts = minigames.map((def, i) => {
   const x = -17.5, z = -5 + i * 2.5;
-  const g2 = new THREE.Group();
-  fbox(g2, 0.12, 1.5, 0.12, mat.woodD, 0, 0.75, 0);
-  fbox(g2, 0.55, 0.55, 0.14, new THREE.MeshLambertMaterial({ color: MG_COLORS[i] }), 0, 1.55, 0);
-  g2.position.set(x, 0, z);
-  scene.add(g2);
   addObstacle(x, z, 0.15, 0.15);
   return { x, z };
 });
@@ -2251,18 +2235,9 @@ function hostBroadcastBoard() {
 }
 
 // ---- high score board (world object + interactable panel) ----
-{
-  const sb = new THREE.Group();
-  fbox(sb, 2.1, 1.4, 0.09, mat.woodL, 0, 1.9, 0);
-  fbox(sb, 0.12, 2.6, 0.12, mat.woodD, -0.95, 1.3, 0);
-  fbox(sb, 0.12, 2.6, 0.12, mat.woodD, 0.95, 1.3, 0);
-  const sign = makeSign('HIGH SCORES');
-  sign.position.set(0, 2.8, 0);
-  sb.add(sign);
-  sb.position.set(-17.5, 0, -8);
-  scene.add(sb);
-  addObstacle(-17.5, -8, 1.05, 0.25);
-}
+addObstacle(-17.5, -8, 1.05, 0.25);
+PLAZA.boards({ scores: [-17.5, -8, 0], team: [6.5, 12, Math.PI + 0.5],
+               games: mgPosts.map((p, i) => ({ ...p, title: minigames[i].title, color: MG_COLORS[i] })) });
 const scoreboardEl = document.getElementById('scoreboard');
 let scoreboardOpen = false;
 function fmtScore(gameIdx, value) {
