@@ -4,6 +4,7 @@
 
 // Pick the village up where it was left: single-player quest progress is saved
 // to this browser, so a refresh no longer starts the story again.
+townStart();             // the paths people walk come first, so that no save can change them
 spRestore();
 spReady = true;
 buildHorseSolids();
@@ -23,7 +24,7 @@ function animate() {
     updateDoors(dt);
     for (const s of spinners) s.rotation.y += dt * 2.5;
     for (const s of swingers) s.rotation.z = Math.sin(clock.elapsedTime * 1.6 + s.userData.ph) * 0.08;
-    updateVehicles(dt, clock.elapsedTime);
+    updateVehicles(dt, townTime());
     updateHill(dt);
     lightRoom();
     updateRiver(dt);
@@ -34,7 +35,7 @@ function animate() {
     mpUpdate(dt);
   } else if (net.mode) {
     // only my game is paused: the rest of the lobby plays on
-    updateVehicles(dt, clock.elapsedTime);
+    updateVehicles(dt, townTime());
     updateRiver(dt);
     updateFerries(dt);
     mpUpdate(dt);
@@ -133,7 +134,8 @@ function animate() {
     pos.z = Math.max(-290, Math.min(290, pos.z));
 
     // remember this spot for the next refresh (see spNote in quests.js)
-    if (onGround) spNote(pos.x, pos.y, pos.z, yaw);
+    // (a lent footbridge will not be there to come back to)
+    if (onGround && !onLentBridge()) spNote(pos.x, pos.y, pos.z, yaw);
     }
   }
 

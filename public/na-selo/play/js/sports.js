@@ -419,7 +419,9 @@ function kickBall(power = 13) {
     const m = { t: 'kick', vx: +vx.toFixed(2), vz: +vz.toFixed(2) };
     if (COMP.on && COMP.on.goals) sesTellLead(COMP.on, m); else if (net.mode === 'client') netSend(m);
   }
-  else { ball.vx = vx; ball.vz = vz; }
+  else if (COMP.on && COMP.on.goals) {
+    if (!footKick(COMP.on, COMP.on.field.find(f => f.isMe), vx, vz)) { toast('The ball is not in play for you just now.'); return; }
+  } else { ball.vx = vx; ball.vz = vz; }
   toast('Thump!');
 }
 function resetBall() {
@@ -451,10 +453,8 @@ function updateBall(dt) {
   if (!riding && !driving && Math.hypot(pos.x - ball.x, pos.z - ball.z) < ball.r + PLAYER.radius + 0.1
       && Math.hypot(ball.vx, ball.vz) < 6) kickBall(9);
   // ... and the same for anyone else on the pitch
-  const match = COMP.on && COMP.on.goals ? COMP.on.party || [] : null;
-  if (match || net.mode === 'host')
+  if (net.mode === 'host')
     for (const rp of remotePlayers.values()) {
-      if (match && !match.includes(rp.id)) continue;
       const dx = ball.x - rp.cur.x, dz = ball.z - rp.cur.z, d = Math.hypot(dx, dz) || 1;
       if (d < ball.r + PLAYER.radius + 0.1 && Math.hypot(ball.vx, ball.vz) < 6) {
         ball.vx = dx / d * 9; ball.vz = dz / d * 9;
@@ -1600,25 +1600,44 @@ function ownBall() {
   if (COMP.on && COMP.on.ev.kind === 'goals') return isLead(COMP.on);
   return net.mode !== 'client' && !matchElsewhere();
 }
-// In a match somebody else is refereeing: glide my ball and the AI after theirs
+// In a match somebody else is refereeing: my ball and the AI go where theirs were
+// last heard to be, and on from there the way they were moving
 function followMatch(c, dt) {
-  const m = c.fb, k = Math.min(1, dt * 10);
+  const m = c.fb, was = c.fbWas, k = Math.min(1, dt * 12);
   if (!m) return;
-  ball.x += (m.b[0] - ball.x) * k;
-  ball.z += (m.b[1] - ball.z) * k;
-  ball.mesh.position.set(ball.x, ball.r, ball.z);
   const changed = c.goals.us !== m.g[0] || c.goals.them !== m.g[1];
+  if (changed && m.g[0] + m.g[1] > 0) toast(`⚽ GOAL for the ${TEAM_KIT[m.g[0] > c.goals.us ? 0 : 1].name}! ${m.g[0]} — ${m.g[1]}`);
   [c.goals.us, c.goals.them] = m.g;
-  if (changed && m.g[0] + m.g[1] > 0) { toast(`⚽ ${m.g[0]} — ${m.g[1]}`); formUp(); }
-  c.field.filter(f => f.isAI && f.av).forEach((f, i) => {
-    const t = m.ai[i];
-    if (!t) return;
-    f.px += (t[0] - f.px) * k;
-    f.pz += (t[1] - f.pz) * k;
-    f.av.group.position.set(f.px, 0, f.pz);
-    const d = Math.atan2(Math.sin(t[2] - f.av.group.rotation.y), Math.cos(t[2] - f.av.group.rotation.y));
-    f.av.group.rotation.y += d * k;
-  });
+  // (an older version of the game does not say how play stands: a goal is all there is to go by)
+  const [n, st, side, kind] = m.k || [c.m.n + (changed ? 1 : 0), 'play', 0, ''];
+  if (n !== c.m.n) { formUp(side); c.m.n = n; }
+  if (st === 'out' && c.m.st !== 'out') footSay(kind, side);
+  Object.assign(c.m, { st, side, kind, x: m.b[0], z: m.b[1] });
+  const age = Math.min(0.2, Math.max(0, (performance.now() - m.at) / 1000)), gap = was ? Math.max(0.05, (m.at - was.at) / 1000) : 1;
+  const bx = m.b[0] + (m.b[2] || 0) * age, bz = m.b[1] + (m.b[3] || 0) * age, jump = Math.hypot(bx - ball.x, bz - ball.z) > 6 ? 1 : k;
+  const ox = ball.x, oz = ball.z;
+  ball.x += (bx - ball.x) * jump;
+  ball.z += (bz - ball.z) * jump;
+  ball.vx = m.b[2] || 0; ball.vz = m.b[3] || 0;       // for whoever has to take over
+  ball.mesh.position.set(ball.x, ball.r, ball.z);
+  ball.mesh.rotation.x += (ball.z - oz) / ball.r;
+  ball.mesh.rotation.z -= (ball.x - ox) / ball.r;
+  let i = 0;
+  for (const f of c.field) {
+    if (!f.isAI || !f.av) continue;
+    const t = m.ai[i], o = was && was.ai[i++];
+    if (!t) continue;
+    const far = !o || gap > 0.4 || Math.hypot(t[0] - o[0], t[1] - o[1]) > 2;
+    const tx = t[0] + (far ? 0 : (t[0] - o[0]) / gap * age), tz = t[1] + (far ? 0 : (t[1] - o[1]) / gap * age);
+    const go = Math.hypot(tx - f.px, tz - f.pz) > 4 ? 1 : k, px = f.px, pz = f.pz;
+    f.px += (tx - f.px) * go;
+    f.pz += (tz - f.pz) * go;
+    const v = Math.min(1, dt * 10);
+    f.vx += ((go === 1 ? 0 : (f.px - px) / Math.max(dt, 1e-3)) - f.vx) * v;
+    f.vz += ((go === 1 ? 0 : (f.pz - pz) / Math.max(dt, 1e-3)) - f.vz) * v;
+    f.head += turnBy(t[2] - f.head) * k;
+    footPose(f, dt);
+  }
 }
 function applySportSnapshot(dt) {
   const k = Math.min(1, dt * 8);

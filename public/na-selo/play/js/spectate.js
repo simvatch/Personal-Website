@@ -142,7 +142,7 @@ const r2 = v => +(+v).toFixed(2);
 // something thrown or shot by an AI, for the onlookers to see fly
 function showFx(d) { if (net.mode && isLead(COMP.on)) SPEC.fx.push(d); }
 function boardRows(c) {
-  if (c.goals) return [c.ev.name, '', [[TEAM_KIT[0].name, c.goals.us], [TEAM_KIT[1].name, c.goals.them]]];
+  if (c.goals) return [c.ev.name, [roundTag(c), `First to ${c.target}`].filter(Boolean).join(' · '), [0, 1].map(k => [TEAM_KIT[k].name + roundStars(c, k), k ? c.goals.them : c.goals.us])];
   const text = q => (compEl.querySelector(q) || {}).textContent || '';
   return [text('h3') || c.ev.name, text('.sub'), [...compEl.querySelectorAll('.row')].slice(0, 8).map(r =>
     [...r.children].map(s => s.textContent === 'You' ? myAp.name : s.textContent))];

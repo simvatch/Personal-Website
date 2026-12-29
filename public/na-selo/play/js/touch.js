@@ -60,6 +60,7 @@ function setInput(mode) {
   document.body.classList.toggle('touch', TOUCH.on);
   document.body.classList.toggle('arrows', mode === 'keys');
   document.body.classList.toggle('pad', mode === 'pad');
+  if (questsOpen) questsMore();   // its hint names the buttons
   touchRelease();
 }
 // A real key press means a keyboard is attached: put the other controls away

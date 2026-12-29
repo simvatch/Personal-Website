@@ -34,18 +34,25 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
   }
   #quests {
     position: absolute; top: 20px; left: 20px; width: 300px;
-    max-height: 78vh; overflow-y: auto;
+    max-height: 78vh; flex-direction: column;   /* the heading and the hint stay put, the list between them scrolls */
     background: rgba(38,28,16,0.92); border: 2px solid #8a6a3c; border-radius: 10px;
     color: #f0e2c0; font-family: Georgia, serif; padding: 14px 18px;
     display: none; z-index: 7;
   }
+  #questList { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-right: -10px; padding-right: 10px;
+    scrollbar-width: thin; scrollbar-color: #c89a58 rgba(255,230,160,0.12); }
+  /* fades out at whichever end there is more */
+  #questList.up { -webkit-mask-image: linear-gradient(transparent, #000 34px); mask-image: linear-gradient(transparent, #000 34px); }
+  #questList.down { -webkit-mask-image: linear-gradient(#000 calc(100% - 34px), transparent); mask-image: linear-gradient(#000 calc(100% - 34px), transparent); }
+  #questList.up.down { -webkit-mask-image: linear-gradient(transparent, #000 34px, #000 calc(100% - 34px), transparent);
+    mask-image: linear-gradient(transparent, #000 34px, #000 calc(100% - 34px), transparent); }
+  #questList .finished { margin: 3px 0; font-size: 0.86rem; color: #8aa87c; }
   #quests h2 { margin: 0 0 10px; font-size: 1.3rem; border-bottom: 1px solid #8a6a3c; padding-bottom: 6px; }
   #quests .sect { margin: 12px 0 2px; font-size: 0.85rem; letter-spacing: 1px; text-transform: uppercase;
                   color: #e8b060; border-bottom: 1px dotted #8a6a3c; padding-bottom: 3px; }
   #quests .quest h3 { margin: 8px 0 4px; font-size: 1.05rem; color: #ffd98a; }
   #quests .quest p { margin: 4px 0; font-size: 0.92rem; line-height: 1.4; }
   #quests .quest .status { color: #a8d8a0; font-style: italic; }
-  #quests .quest.done h3 { color: #8aa87c; text-decoration: line-through; }
   #quests .empty { font-style: italic; opacity: 0.8; font-size: 0.92rem; }
   #quests .mark { color: #ffd435; font-weight: bold; }
   #quests .hint { margin: 12px 0 0; font-size: 0.8rem; opacity: 0.6; }
@@ -251,13 +258,15 @@ body.touch #mgIntro .introQuit, body.touch .mgIntro .introQuit { padding: 10px 1
 #fixBlurb { font-size: 0.85rem; font-style: italic; color: #ffd98a; margin: 10px 0; min-height: 2.4em; }
 #fixtures label { display: flex; justify-content: space-between; align-items: center;
   margin: 8px 0; font-size: 0.95rem; }
-#fixSetBtns button, #fixDiffBtns button {
+#fixSetBtns button, #fixGoalBtns button, #fixDiffBtns button {
   background: rgba(255,255,255,0.08); border: 1px solid #8a6a3c; color: #f0e2c0;
   width: 34px; padding: 5px 0; margin-left: 4px; border-radius: 5px;
   font-family: inherit; cursor: pointer;
 }
 #fixDiffBtns button { width: auto; padding: 5px 9px; font-size: 0.82rem; }
-#fixSetBtns button.on, #fixDiffBtns button.on { background: #8a6a3c; color: #fff; border-color: #ffd98a; }
+#fixtures:not(.football) #fixGoalRow { display: none; }
+#fixGoalBtns { white-space: nowrap; }
+#fixSetBtns button.on, #fixGoalBtns button.on, #fixDiffBtns button.on { background: #8a6a3c; color: #fff; border-color: #ffd98a; }
 #fixModeBtns button {
   background: rgba(255,255,255,0.08); border: 1px solid #8a6a3c; color: #f0e2c0;
   width: auto; padding: 5px 9px; margin-left: 4px; border-radius: 5px;
@@ -477,6 +486,7 @@ body.touch #healthHud { top: 60px; }
 body.touch #javMeter { right: calc(124px + env(safe-area-inset-right)); bottom: 100px; }
 body.touch #javCanvas { height: clamp(90px, calc(100vh - 190px), 170px); }
 body.touch #quests { top: 62px; max-height: calc(100vh - 100px); box-sizing: border-box; max-width: 70vw; touch-action: pan-y; }
+body.touch #questList { touch-action: pan-y; }
 .tapRow { gap: 10px; margin-top: 12px; }
 .tapRow button {
   flex: 1; background: #8a6a3c; border: none; color: #fff; padding: 12px 8px; border-radius: 8px;
@@ -516,7 +526,8 @@ body.touch #fixList button, body.touch #salonStyles button, body.touch #outfitLi
   #sbSide, #sbCanvas { width: 120px; }
   body.touch #prompt { bottom: 228px; max-width: 70vw; }
   body.touch #javMeter { right: 12px; bottom: 274px; }
-  body.touch #matchBoard { top: 132px; }
+  body.touch #matchBoard { top: 132px; padding: 4px 8px; gap: 5px; }
+  body.touch #matchBoard .team { font-size: 0.85rem; }
 }
 @media (max-height: 520px) {
   #springGate, #lockPick, #photoView, #lettersView, #statueBuild { padding: 10px 18px; }
@@ -566,4 +577,27 @@ body.touch #overlay:not([style*="none"]) ~ #mapWrap { visibility: hidden; }
   #fixList .venue { grid-column: 1; margin: 0; align-self: center; font-size: 0.72rem; }
   #fixBlurb { margin: 8px 0; min-height: 1.3em; }
   #fixtures label { margin: 6px 0; }
+}
+/* shorter still: places with one event share a line, and so do rounds and level */
+@media (max-height: 640px) and (min-width: 760px) {
+  #fixList { grid-template-columns: 92px 1fr 92px 1fr 92px 1fr; }
+  #fixList .venue.lone { grid-column: auto; }
+  #fixtures #fixSetRow { float: left; width: 42%; margin-top: 0; }
+  #fixtures #fixGoalRow, #fixtures #fixDiffRow { margin-left: 50%; }
+  #fixAI { margin-bottom: 6px; }
+}
+@media (max-height: 420px) and (min-width: 760px) {
+  #fixtures { padding: 8px 16px; }
+  #fixtures h2 { margin-bottom: 4px; font-size: 1.1rem; padding-bottom: 4px; }
+  body.touch #fixList button { padding: 7px 4px; }
+  #fixtures label { margin: 4px 0; }
+  /* football has three choices: all on the one line, or the panel would not fit */
+  #fixtures.football #fixSetRow, #fixtures.football #fixGoalRow { float: left; width: auto; margin: 0 16px 0 0; gap: 8px; }
+  #fixtures.football #fixDiffRow { margin-left: 0; }
+  #fixBlurb { margin: 5px 0; }
+  #fixAI { margin-top: 2px; padding: 6px; }
+}
+/* and on a narrow screen their name goes beside the button */
+@media (max-height: 1000px) and (max-width: 759px) {
+  #fixList .venue.lone { grid-column: 1; margin: 0; align-self: center; }
 }

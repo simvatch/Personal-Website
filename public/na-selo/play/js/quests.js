@@ -2165,19 +2165,36 @@ function toast(msg) {
   toastTimer = setTimeout(() => { toastEl.style.opacity = 0; }, Math.min(9000, Math.max(2800, 900 + toastEl.textContent.length * 48)));
 }
 
+const questListEl = document.getElementById('questList');
+let questHTML = '';
+// Written again only when something in it is different, and left where it was scrolled to
 function renderQuests() {
-  const el = document.getElementById('questList');
-  const started = quests.filter(q => q.state !== 'none');
-  if (!started.length) {
-    el.innerHTML = '<p class="empty">No quests yet — Mum is waiting at home, and villagers with a <span class="mark">!</span> could use your help.</p>'
-                 + (net.mode ? mpQuestHTML() : '');
-    return;
+  const html = questLogHTML();
+  if (html !== questHTML) {
+    const at = questListEl.scrollTop;
+    questListEl.innerHTML = questHTML = html;
+    questListEl.scrollTop = at;
   }
-  const order = { active: 0, ready: 0, done: 1 };
+  if (questsOpen) questsMore();
+}
+// Is there more above or below? The list fades out there, and the hint says how to get to it
+function questsMore() {
+  const el = questListEl, over = el.scrollHeight - el.clientHeight;
+  el.classList.toggle('up', over > 4 && el.scrollTop > 4);
+  el.classList.toggle('down', over > 4 && el.scrollTop < over - 4);
+  document.getElementById('questMore').textContent = over <= 4 ? '' : ' · ' +
+    ({ touch: 'drag to scroll', pad: 'D-pad up / down to scroll', keys: 'up / down arrows to scroll' }[inputMode] || 'wheel or up / down arrows to scroll');
+}
+questListEl.addEventListener('scroll', questsMore, { passive: true });
+addEventListener('resize', () => { if (questsOpen) questsMore(); });
+function questLogHTML() {
+  const started = quests.filter(q => q.state !== 'none');
+  if (!started.length)
+    return '<p class="empty">No quests yet — Mum is waiting at home, and villagers with a <span class="mark">!</span> could use your help.</p>'
+         + (net.mode ? mpQuestHTML() : '');
   const card = q => {
     let status;
-    if (q.state === 'done') status = 'Completed ✓';
-    else if (q.state === 'ready') status = q.statusReady;
+    if (q.state === 'ready') status = q.statusReady;
     else if (q.stages) {
       const st = questStage(q);
       status = `Step ${q.stage + 1}/${q.stages.length}: ${st.text}` +
@@ -2192,12 +2209,12 @@ function renderQuests() {
       if (!extra) extra = '<p class="clue none">No clues yet — ask the three keepers.</p>';
     }
     if (q.clues && q.state === 'active') extra = q.clues().map(c => `<p class="clue">${c}</p>`).join('');
-    return `<div class="quest${q.state === 'done' ? ' done' : ''}"><h3>${q.title}</h3>` +
+    return `<div class="quest"><h3>${q.title}</h3>` +
            `<p>${q.desc}</p>${extra}<p class="status">${status}</p></div>`;
   };
-  const bySt = (a, b) => order[a.state] - order[b.state];
-  const main = started.filter(q => q.main).sort(bySt);
-  const side = started.filter(q => !q.main).sort(bySt);
+  const main = started.filter(q => q.main && q.state !== 'done');
+  const side = started.filter(q => !q.main && q.state !== 'done');
+  const done = started.filter(q => q.state === 'done');
   let html = '';
   if (main.length) html += '<p class="sect">Main story</p>' + main.map(card).join('');
   if (side.length) html += '<p class="sect">Side quests</p>' + side.map(card).join('');
@@ -2207,7 +2224,9 @@ function renderQuests() {
   const left = quests.filter(q => !q.main && q.state === 'none').length;
   if (left) html += `<p class="empty">${left} more villager${left > 1 ? 's' : ''} with a <span class="mark">!</span> could use your help.</p>`;
   if (net.mode) html += mpQuestHTML();
-  el.innerHTML = html;
+  // what is finished goes last, by name only
+  if (done.length) html += `<p class="sect">Finished (${done.length})</p>` + done.map(q => `<p class="finished">✓ ${q.title}</p>`).join('');
+  return html;
 }
 
 function nearestInteract() {
@@ -2218,11 +2237,14 @@ function nearestInteract() {
     return only;
   }
   if (driving) {
+    if (inCarRace()) return null;   // at the wheel from the grid to the flag: only X (pause, exit) ends it early
     return { d: 0, label: 'Press E to park and get out', fn: () => {
-      playerCar.speed = 0;
+      const c = playerCar;
+      c.speed = 0;
       driving = false;
-      stepOff(playerCar.x, playerCar.z, playerCar.yaw);
+      stepOff(c.x, c.z, c.yaw);
       freeMyCar(); // the car stays parked here — anyone may take it now
+      if (roadShut && onRingRoad(c)) toast('A race is using this road, so your car is out of the way for now. It will be back right here afterwards.');
     } };
   }
   if (ferry) {
@@ -2322,7 +2344,7 @@ function nearestInteract() {
   // hop into any free car when standing beside it
   if (grounded)
     worldCars.forEach((c, i) => {
-      if (c.driver) return;
+      if (c.driver || c.away) return;
       // a car parked in the garage can't be grabbed through its walls: you
       // must stand inside the garage or on the apron in front of the opening
       const carInGarage = c.x > -41.6 && c.x < -36.9 && c.z > -33.2 && c.z < -27;
@@ -2351,6 +2373,7 @@ function doInteract() {
   // otherwise putt, loose an arrow or take a jump while the rest are still
   // stood at the ready-up screen, or during the 3-2-1 itself
   if (typeof competitionCountdown === 'function' && competitionCountdown()) return;
+  if (inCarRace()) toast('You stay at the wheel until the race is over.');
   const it = nearestInteract();
   if (it) it.fn();
 }
@@ -2361,8 +2384,9 @@ addEventListener('keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return; // typing in a text field
   if (e.code === 'KeyQ' && !e.repeat) {
     questsOpen = !questsOpen;
-    questPanel.style.display = questsOpen ? 'block' : 'none';
+    questPanel.style.display = questsOpen ? 'flex' : 'none';
     renderQuests();
+    if (questsOpen) { questListEl.scrollTop = 0; questsMore(); }
   }
   if (e.code === 'KeyE' && !e.repeat && document.pointerLockElement === renderer.domElement) {
     doInteract();
@@ -2374,6 +2398,7 @@ addEventListener('keydown', e => {
 function npcBlocked(x, z, skipHorses, r = 0.36) {
   for (const o of obstacles) {
     if (skipHorses && o.horse) continue;
+    if (o.minX > x + r || o.maxX < x - r || o.minZ > z + r || o.maxZ < z - r) continue;
     if (o.minY > 1.5) continue; // above NPC height
     const nx = Math.max(o.minX, Math.min(x, o.maxX));
     const nz = Math.max(o.minZ, Math.min(z, o.maxZ));
@@ -2401,7 +2426,7 @@ function findMovers(dt) {
     add(h, v, HORSE_BODY.front, -HORSE_BODY.back, HORSE_BODY.r);
   }
   for (const c of worldCars) {
-    if (!c.driver && c !== playerCar) { c.wasX = undefined; continue; }
+    if (c.away || (!c.driver && c !== playerCar)) { c.wasX = undefined; continue; }
     const v = c.wasX === undefined ? 0 : ((c.x - c.wasX) * Math.sin(c.yaw) + (c.z - c.wasZ) * Math.cos(c.yaw)) / Math.max(dt, 1e-3);
     c.wasX = c.x; c.wasZ = c.z;
     add(c, c === playerCar ? c.speed : v, 1.9, 1.9, 1.35);
@@ -2468,26 +2493,40 @@ function stepRound(n, ux, uz, step) {
 // stopping in a doorway, and never setting off across a road
 const inDoorway = (x, z) => doors.some(d => Math.hypot(d.x - x, d.z - z) < 1.3);
 function strollSpot(g, x, z) {
-  if (npcBlocked(x, z) || inDoorway(x, z) || STREET.kindAt(x, z) === 1) return false;
+  if (npcBlocked(x, z, true) || inDoorway(x, z) || STREET.kindAt(x, z) === 1) return false;
   if (STREET.kindAt(g.x, g.z) === 1) return true;         // stepped aside onto it: any way off will do
   for (let i = 1; i < 10; i++) if (STREET.kindAt(g.x + (x - g.x) * i / 10, g.z + (z - g.z) * i / 10) === 1) return false;
   return true;
 }
-function updateNPCs(dt, t) {
-  findMovers(dt);
-  for (const n of npcs) {
+let npcTurn = 0;
+function updateNPCs(frameDt, t) {
+  findMovers(frameDt);
+  npcTurn++;
+  const rough = gfx().people < 100;              // the two lowest levels
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
     if (n.raceHidden) continue;                 // off the course for a fixture, so it stays put
     const g = n.group;
     const dxp = pos.x - g.position.x;
     const dzp = pos.z - g.position.z;
     const dist = Math.hypot(dxp, dzp);
+    // Too far off to be drawn, they take their steps a few at a time; and so they
+    // do on the lowest levels where one step is less than a dot on the screen
+    let dt = frameDt;
+    const every = g.gfxFar ? 6 : rough && dist > 45 ? 2 : 1;
+    if (every > 1 || n.owed) {
+      dt = n.owed = Math.min(0.3, (n.owed || 0) + frameDt);
+      if ((npcTurn + i) % every) continue;
+      n.owed = 0;
+    }
     // during a minigame NPCs keep quiet — no bubbles, no stopping to chat
     const playerNear = !mg && dist < (n.near || 5) && !(n.walk && n.walk.busy) && Math.abs(pos.y - PLAYER.height) < 2 && canHear(g.position.x, g.position.z);
 
     // Bubble fade + float
     const target = playerNear ? 1 : 0;
     n.bubble.material.opacity += (target - n.bubble.material.opacity) * Math.min(1, dt * 8);
-    n.bubble.position.y = 2.35 + n.lift + Math.sin(t * 2 + n.bobPhase) * 0.05;
+    n.bubble.visible = n.bubble.material.opacity > 0.01;
+    if (n.bubble.visible) n.bubble.position.y = 2.35 + n.lift + Math.sin(t * 2 + n.bobPhase) * 0.05;
     if (playerNear) fitBubble(n.bubble);
     if (n.marker) {
       n.marker.visible = !mg; // quest/turn-in markers hidden during minigames too
@@ -2515,32 +2554,25 @@ function updateNPCs(dt, t) {
       walking = walkStep(n, dt);
       if (n.walk.yaw !== null) wantRot = n.walk.yaw;
     } else if (n.radius > 0) {
+      const spot = potterSpot(n);                 // the same for everybody in the lobby (townsfolk.js)
+      if (spot !== n.spot) { n.spot = spot; n.gaveUp = false; if (n.target) n.target = spot; }
       if (!n.target) {
         n.waitT -= playerNear ? 9 : dt;           // near and not stopped: in a doorway, so move along
-        if (n.waitT <= 0) {
-          for (let tries = 0; tries < 12; tries++) {
-            const a = Math.random() * Math.PI * 2;
-            const r = 0.8 + Math.random() * n.radius;
-            const tx = n.home.x + Math.cos(a) * r;
-            const tz = n.home.z + Math.sin(a) * r;
-            if (strollSpot(g.position, tx, tz)) { n.target = { x: tx, z: tz }; break; }
-          }
-          if (!n.target) n.waitT = 2;
-        }
+        if (n.waitT <= 0 && spot && !n.gaveUp && Math.hypot(spot.x - g.position.x, spot.z - g.position.z) > 0.3) n.target = spot;
       } else {
         const dx = n.target.x - g.position.x;
         const dz = n.target.z - g.position.z;
         const d = Math.hypot(dx, dz);
         if (d < 0.15) {
           n.target = null;
-          n.waitT = 2 + Math.random() * 4;
+          n.waitT = 0;
           wantRot = n.homeRot;
         } else {
           const step = Math.min(d, 1.3 * dt);
           const { x: nx, z: nz } = stepRound(n, dx / d, dz / d, step);
           if (npcBlocked(nx, nz, true) || (nx === g.position.x && nz === g.position.z)) {
             n.target = null;
-            n.waitT = 1 + Math.random() * 2;
+            n.gaveUp = true;                      // something is in the way: wait for the next one
           } else {
             g.position.x = nx;
             g.position.z = nz;
@@ -2549,18 +2581,23 @@ function updateNPCs(dt, t) {
           }
         }
       }
-      if (!n.target && !playerNear && n.waitT > 1.5) wantRot = n.homeRot;
+      if (!n.target && !playerNear && n.waitT <= 0) wantRot = n.homeRot;
     }
 
     // Stand on top of walkable platforms (the festival stage) instead of sinking
     // into them — same rule the player uses, eased so the step up isn't a pop.
-    const standY = groundHeightAt(g.position.x, g.position.z, g.position.y);
-    g.position.y += (standY - g.position.y) * Math.min(1, dt * 10);
+    // (somebody who has not moved is asked about only now and then)
+    if (walking || n.onX !== g.position.x || n.onZ !== g.position.z || (npcTurn + i) % 20 < every) {
+      n.onX = g.position.x; n.onZ = g.position.z;
+      n.standY = groundHeightAt(g.position.x, g.position.z, g.position.y);
+    }
+    const rise = n.standY - g.position.y;
+    if (rise) g.position.y = Math.abs(rise) < 1e-3 ? n.standY : g.position.y + rise * Math.min(1, dt * 10);
 
     // Smooth turn
     let diff = wantRot - g.rotation.y;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    g.rotation.y += diff * Math.min(1, dt * 5);
+    if (Math.abs(diff) > 1e-3) g.rotation.y += diff * Math.min(1, dt * 5);
 
     // Walk cycle: swing legs and arms
     n.walkAmt += ((walking ? 1 : 0) - n.walkAmt) * Math.min(1, dt * 8);
@@ -2571,7 +2608,8 @@ function updateNPCs(dt, t) {
       n.legs[1].rotation.x = -s;
       n.arms[0].rotation.x = -s * 0.7;
       n.arms[1].rotation.x = n.carries ? 0 : s * 0.7;    // a full hand keeps still
-    } else {
+    } else if (n.walkAmt) {
+      n.walkAmt = 0;
       n.legs[0].rotation.x = n.legs[1].rotation.x = 0;
       n.arms[0].rotation.x = n.arms[1].rotation.x = 0;
     }

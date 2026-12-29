@@ -648,10 +648,31 @@ function wireHost(peer) {
   // the introductions server can drop us without touching anyone already playing
   peer.on('disconnected', () => { if (net.peer === peer && !peer.destroyed) setTimeout(() => { if (peer.disconnected && !peer.destroyed) peer.reconnect(); }, 2000); });
 }
+// The library that connects players takes a second to start, so it waits until
+// somebody asks for company
+const PEER_SRC = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+let peerLoading = false;
+function withPeer(go) {
+  if (window.Peer) { go(); return; }
+  if (peerLoading) return;
+  peerLoading = true;
+  const s = document.createElement('script');
+  s.src = PEER_SRC;
+  s.onload = () => { peerLoading = false; go(); };
+  s.onerror = () => {
+    peerLoading = false;
+    s.remove();
+    mpStatus('Could not load what is needed to connect players — check your internet connection and try again.');
+  };
+  document.head.appendChild(s);
+}
 function hostGame() {
-  if (net.mode || net.peer) return;
-  const code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  if (net.mode || net.peer || peerLoading) return;
   mpStatus('Starting host...');
+  withPeer(hostStartUp);
+}
+function hostStartUp() {
+  const code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
   const peer = new Peer('villagewalk-' + code);
   net.peer = peer;
   peer.on('open', () => {
@@ -696,6 +717,7 @@ function myPose() {
   if (typeof swingT !== 'undefined' && swingT > 0) msg.sw = +(1 - swingT / SWING_TIME).toFixed(2);
   if (typeof drawT !== 'undefined' && drawT > 0) msg.dr = +(1 - drawT / 0.4).toFixed(2);
   if (riding) msg.bi = vehicles.indexOf(riding);
+  if (showsBridge()) msg.br = 1;       // so nobody without a footbridge sees me walk on air
   if (horse) {   // carry the horse with the rider, so it is not left in its stall
     msg.hi = horses.indexOf(horse);
     msg.hx = +horse.x.toFixed(3); msg.hz = +horse.z.toFixed(3);
@@ -848,8 +870,11 @@ function hostForget(pid) {
 }
 
 function joinGame(code) {
-  if (net.mode || net.peer || !code || code.length < 4) { if (!code || code.length < 4) mpStatus('Enter the 5-letter code first.'); return; }
+  if (net.mode || net.peer || peerLoading || !code || code.length < 4) { if (!code || code.length < 4) mpStatus('Enter the 5-letter code first.'); return; }
   mpStatus('Connecting...');
+  withPeer(() => joinStartUp(code));
+}
+function joinStartUp(code) {
   const peer = new Peer();
   net.peer = peer;
   peer.on('error', e => {
@@ -934,6 +959,7 @@ function clientOnData(d) {
       vehNet.on = true;
       vehNet.cyc = d.cyc;
       daySync(d.hr);
+      townSync(d.wt);
       for (let i = 0; i < vehicles.length; i++) {
         vehicles[i].sT = d.s[i];
         vehicles[i].waitT = d.w[i];
@@ -1473,9 +1499,8 @@ const minigames = [
     hint: 'First to the summit — mind the boulders!',
     bounds: { x0: HILL.x - HILL.baseHalf - 10, x1: HILL.x + HILL.baseHalf + 10,
               z0: HILL.z - HILL.baseHalf - 10, z1: HILL.z + HILL.baseHalf + 10 } },
-  // lane: the ring road is two-way (AI traffic runs east along z -73, west along
-  // z -76), so the grid sits in the eastbound half — nobody starts facing oncoming cars
-  { title: 'Ring Road Lap', t: 'seq', car: true, cpR: 5, spawn: [0, -74], startYaw: Math.PI / 2, lane: 1.4,
+  // abreast: how many cars fit side by side on the start line (the road is 6m wide)
+  { title: 'Ring Road Lap', t: 'seq', car: true, cpR: 5, spawn: [0, -74], startYaw: Math.PI / 2, abreast: 3,
     seq: [[74, -74], [74, 0], [74, 74], [0, 74], [-72, 74], [-72, 0], [-72, -74], [0, -74]],
     hint: 'One lap of the ring road — fastest time wins!',
     bounds: { x0: -84, x1: 86, z0: -86, z1: 86 } },
@@ -1698,12 +1723,43 @@ function usesRingRoad(R) {
     ((near(R.x0, ROAD.x1) || near(R.x1, ROAD.x0) || near(R.x0, ROAD.x0) || near(R.x1, ROAD.x1)) && R.z0 < ROAD.z1 && R.z1 > ROAD.z0) ||
     ((near(R.z0, ROAD.z1) || near(R.z1, ROAD.z0) || near(R.z0, ROAD.z0) || near(R.z1, ROAD.z1)) && R.x0 < ROAD.x1 && R.x1 > ROAD.x0);
 }
-function setTrafficHidden(on) {
-  for (const v of vehicles) {
-    if (!v.route || !usesRingRoad(v.route.R)) continue;
-    v.hidden = on;
-    v.mesh.visible = !on;
+// Only the race cars may be on the course, on everybody's screen. Whoever is racing
+// is shown none of the village's own cars. For the rest of the lobby those standing on
+// the ring road are out of the way too, but nobody has a car taken from under them, or
+// the bus they are on: they drive on, and the racers neither see nor touch them.
+// It is worked out from who is racing at the moment, so however the race ends, for one
+// or for all, everything is back where it was.
+let roadShut = false, roadTold = false;
+function inCarRace() { return !!mg && !!mg.tempCars && driving; }
+function onRingRoad(c) {
+  const dx = Math.max(ROAD.x0 - c.x, c.x - ROAD.x1), dz = Math.max(ROAD.z0 - c.z, c.z - ROAD.z1);
+  return dx < 6 && dz < 6 && Math.max(dx, dz) > -6;
+}
+function roadTick() {
+  const racing = !!mg && !!mg.tempCars, was = roadShut;
+  let shut = racing;
+  for (const rp of remotePlayers.values()) if (rp.tgt && rp.tgt.b === MG_PLACES[6].key) shut = true;
+  if (!shut && !was) return;
+  roadShut = shut;
+  if (!shut || !was) roadTold = false;
+  for (const c of worldCars) {
+    const away = shut && !c.temp && (racing || (!c.driver && c !== playerCar && onRingRoad(c)));
+    if (away !== !!c.away) setCarAway(c, away);
   }
+  vehicles.forEach((v, i) => {
+    if (!v.route || !usesRingRoad(v.route.R)) return;
+    let aboard = v === riding;
+    if (!racing) for (const rp of remotePlayers.values()) if (rp.tgt && rp.tgt.m === 2 && rp.tgt.bi === i) aboard = true;
+    v.hidden = shut && !aboard;
+    v.mesh.visible = !v.hidden;
+  });
+  if (shut && !racing && !roadTold && driving && onRingRoad(playerCar)) {
+    roadTold = true;
+    toast('There is a race on the ring road. The racers cannot see your car: they drive straight through it.');
+  }
+  // nobody is left inside a car that has come back
+  if (!shut && !driving && !riding && !horse && pos.y < 2.8)
+    for (const c of worldCars) if (carBoxHit(pos.x, pos.z, c.x, c.z, c.yaw) && ownBoxes(pos.x, pos.z).includes(c.obstacle)) { stepOff(c.x, c.z, c.yaw); break; }
 }
 // Car races put a brand-new sports car on the grid for every racer, rather than
 // borrowing the village's cars: nobody can be left on foot because someone else
@@ -1712,12 +1768,14 @@ function setTrafficHidden(on) {
 // The cars are taken back out of the world when the race ends.
 function mgGridStart() {
   const def = mg.def;
-  setTrafficHidden(true);
   if (driving) { playerCar.speed = 0; driving = false; freeMyCar(); } // park the village car first
   riding = null;
+  // side by side on the line; more than fit across the road go in rows behind,
+  // each row centred, so a short one looks through the gaps of the one in front
   mg.tempCars = mg.party.map((id, k) => {
-    const c = addWorldCar('sports', def.spawn[0] - 4 - k * 4.5,
-                          def.spawn[1] + (def.lane || 0), def.startYaw);
+    const row = Math.floor(k / def.abreast), n = Math.min(def.abreast, mg.party.length - row * def.abreast);
+    const c = addWorldCar('sports', def.spawn[0] - 4 - row * 5,
+                          def.spawn[1] + (k % def.abreast - (n - 1) / 2) * 2.2, def.startYaw);
     c.temp = true;
     c.driver = id;   // assigned by start number: no scramble, no contention
     return c;
@@ -1729,6 +1787,7 @@ function mgGridStart() {
   pitch = 0;
   pos.set(mine.x, carEyeY(mine.type), mine.z);
   vel.y = 0;
+  roadTick();
   toast('W / S — drive · A / D — steer');
 }
 // take the grid back out of the world once the race is over
@@ -1859,7 +1918,7 @@ function coinRespawn(i, x, z) {
 }
 function mgCleanup() {
   if (!mg) return;
-  if (mg.def.car) { mgClearRaceCars(); setTrafficHidden(false); } // village gets its road back
+  if (mg.def.car) mgClearRaceCars();       // the road is given back in roadTick
   for (const p of mg.props || []) {        // hurdles are only there for the race
     scene.remove(p.group);
     if (p.obs) removeObstacle(p.obs);
@@ -1992,7 +2051,7 @@ function openPauseMenu(kind, by) {
     by && by !== myAp.name ? `${by} paused the game.` : '';
   document.getElementById('pauseHint').textContent = kind === 'mg' || compShared(COMP.on)
       ? 'Everyone in this game is paused. Restarting starts it over for all of you; exiting only takes you out of it.'
-      : 'Restart plays the fixture again from set one; exit retires from it.';
+      : `Restart plays the fixture again from ${COMP.on.sets > 1 ? roundWord(COMP.on) + ' one' : 'the start'}; exit retires from it.`;
   pauseEl.style.display = 'block';
 }
 // relock: hand control back to the game. Skipped when something else is about
@@ -2027,10 +2086,10 @@ function compRestart() {
     sesAsk({ t: 'sesAgain', sid: c.sid });
     return;
   }
-  const { sets, useAI, diff } = c;
+  const { sets, useAI, diff, target } = c;
   const id = c.ev.id;
   endCompetition(null);
-  startCompetition(id, sets, useAI, diff);
+  startCompetition(id, sets, useAI, diff, true, target);
 }
 function quitFixture() {
   const shared = compShared(COMP.on);
@@ -2289,7 +2348,7 @@ function sendMpHit(i) {
 
 // ---- per-frame update ----
 let lastPose = '', lastPoseAt = 0, poseSame = 0;
-let poseT = 0, gatherT = 0, vehT = 0, sportT = 0, lastSport = '', sportSame = 0;
+let poseT = 0, gatherT = 0, vehT = 0, vehNo = 0, sportT = 0, lastSport = '', sportSame = 0;
 // where passengers stand on a launch, across and along, and how many are aboard each
 // (behind me first: anybody close in front fills the view)
 const DECK_SPOTS = [[0, 0], [0, -0.9], [0, -1.7], [0, 1.6], [0, -2.4], [0.2, -1.3], [-0.2, -0.45], [0.2, -2.1]];
@@ -2298,6 +2357,7 @@ function mpUpdate(dt) {
   previewTick(dt); // live wardrobe preview (works in single player too)
   mirrorUpdate(dt); // the bedroom mirror renders before the main view does
   carPrevTick(dt); // live car toolbox preview
+  roadTick();
   shiftRower(dt);
   easeTick(horses, syncHorse, dt);
   easeTick(worldCars, syncCar, dt);
@@ -2369,7 +2429,7 @@ function mpUpdate(dt) {
       rival.mesh.position.set(at[4], BOAT_Y, at[6]);
       rival.mesh.rotation.y = at[7];
     }
-    rp.av.group.visible = !drv && !racingBoat && !rival;
+    rp.av.group.visible = !drv && !racingBoat && !rival && !(bus && bus.hidden);
     rp.av.tag.position.y = rp.av.top + (bus ? 0.4 : 0.2);    // clear of the bus roof
     if (bus) {
       // seat the avatar inside the bus, facing the way it drives
@@ -2465,10 +2525,12 @@ function mpUpdate(dt) {
     vehT -= dt;
     if (vehT <= 0) {
       vehT = 0.15;
-      hostBroadcast({ t: 'veh',
+      const msg = { t: 'veh',
         s: vehicles.map(v => +v.s.toFixed(1)),
         w: vehicles.map(v => +v.waitT.toFixed(1)),
-        cyc: +(clock.elapsedTime % 16).toFixed(2), hr: +DAY.h.toFixed(3) });
+        cyc: +(townTime() % 16).toFixed(2), hr: +DAY.h.toFixed(3) };
+      if (vehNo++ % 10 === 0) msg.wt = +townTime().toFixed(2);   // the clock the villagers walk by (townsfolk.js)
+      hostBroadcast(msg);
     }
   }
   if (net.mode === 'host') {
@@ -2713,6 +2775,7 @@ function openCarbox() {
   cpTarget = null;
   let bd = 10;
   for (const c of worldCars) {
+    if (c.away) continue;
     const d = Math.hypot(pos.x - c.x, pos.z - c.z);
     if (d < bd) { bd = d; cpTarget = c; }
   }
@@ -2826,9 +2889,28 @@ for (const MIRROR of MIRRORS) {
 // space — that is what makes a flat plane behave like a mirror from every angle.
 // The image comes off a camera rotated into place rather than mirrored, so the
 // winding order stays sane and the shader flips it left-for-right instead.
+// It is painted in the same colours as the screen, so that it shares the screen's
+// shaders (see the lake in landscape.js). Otherwise every one of them is built a
+// second time on the first look, which stops the game for seconds. A clipping plane
+// would do the same, so what is behind the glass is cut off by the camera itself.
 const mirrorRT = new THREE.WebGLRenderTarget(1, 1);
+mirrorRT.isXRRenderTarget = true;
+mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
+mirrorRT.texture.internalFormat = 'RGBA8';   // the colours are ready for the screen: store them as they are
 const mirrorCam = new THREE.PerspectiveCamera(camera.fov, 1, 0.1, 300);
-const mirrorClip = new THREE.Plane(new THREE.Vector3(0, 0, -1)); // nothing behind the glass
+const mirrorClip = new THREE.Plane(), mirrorCut = new THREE.Vector4(), mirrorCorner = new THREE.Vector4();
+// Tilts the camera's near plane onto the glass, so that nothing behind it is drawn
+function mirrorCutAt(z) {
+  mirrorCam.updateMatrixWorld();
+  mirrorClip.normal.set(0, 0, -1);
+  mirrorClip.constant = z;
+  mirrorClip.applyMatrix4(mirrorCam.matrixWorldInverse);
+  const n = mirrorClip.normal, p = mirrorCam.projectionMatrix.elements, c = mirrorCorner;
+  mirrorCut.set(n.x, n.y, n.z, mirrorClip.constant);
+  c.set((Math.sign(n.x) + p[8]) / p[0], (Math.sign(n.y) + p[9]) / p[5], -1, (1 + p[10]) / p[14]);
+  mirrorCut.multiplyScalar(2 / mirrorCut.dot(c));
+  p[2] = mirrorCut.x; p[6] = mirrorCut.y; p[10] = mirrorCut.z + 1; p[14] = mirrorCut.w;
+}
 function sizeMirrorRT() {
   const w = Math.min(1024, Math.round(window.innerWidth * 0.6 * (typeof GFX === 'undefined' ? 1 : gfx().mirror)));
   const h = Math.round(w * window.innerHeight / window.innerWidth);
@@ -2843,14 +2925,12 @@ const mirrorMat = new THREE.ShaderMaterial({
     uniforms: { tex: { value: mirrorRT.texture } },
     vertexShader: `varying vec4 vClip;
       void main() { vClip = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = vClip; }`,
-    // the render target holds linear colour: without the colour-space step the
-    // reflection comes out far darker than the room it is reflecting
+    // the picture is already in the screen's colours, so it goes on as it is
     fragmentShader: `uniform sampler2D tex; varying vec4 vClip;
       void main() {
         vec2 uv = vClip.xy / vClip.w * 0.5 + 0.5;
         uv.x = 1.0 - uv.x;                       // the left-for-right of a real mirror
         gl_FragColor = texture2D(tex, uv);
-        #include <colorspace_fragment>
       }`,
   });
 for (const m of MIRRORS) {
@@ -2900,15 +2980,14 @@ function mirrorUpdate(dt) {
   // the view from behind the glass: same eye height, the same distance the other
   // side of the wall, turned to face back into the room (yaw → PI - yaw)
   mirrorCam.position.set(pos.x, pos.y, 2 * near.z - pos.z);
-  mirrorClip.constant = near.z;
   mirrorCam.rotation.set(0, 0, 0);
   mirrorCam.rotateY(Math.PI - yaw);
   mirrorCam.rotateX(pitch);
   mirrorCam.fov = camera.fov;
   mirrorCam.far = 40;               // the room, and a glimpse out of the door
   mirrorCam.updateProjectionMatrix();
+  mirrorCutAt(near.z);
 
-  renderer.clippingPlanes = [mirrorClip];
   renderer.setRenderTarget(mirrorRT);
   // the shadows are the ones the main view drew: no need to work them out twice
   const sh = renderer.shadowMap, was = [sh.autoUpdate, sh.needsUpdate];
@@ -2916,5 +2995,4 @@ function mirrorUpdate(dt) {
   renderer.render(scene, mirrorCam);
   [sh.autoUpdate, sh.needsUpdate] = was;
   renderer.setRenderTarget(null);
-  renderer.clippingPlanes = [];
 }

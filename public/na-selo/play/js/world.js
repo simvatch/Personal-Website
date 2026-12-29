@@ -40,6 +40,14 @@ function syncCar(c) {
   const o = c.obstacle;
   o.minX = c.x - hx; o.maxX = c.x + hx;
   o.minZ = c.z - hz; o.maxZ = c.z + hz;
+  if (c.away) o.minX = o.maxX = o.minZ = o.maxZ = 1e6;   // nothing there to walk into
+}
+// Off the road for a race (see roadTick in multiplayer.js): not to be seen, met or
+// got into, but it keeps its place, its paint and its driver throughout.
+function setCarAway(c, on) {
+  c.away = on;
+  c.mesh.visible = !on;
+  syncCar(c);
 }
 
 function addWorldCar(type, x, z, yaw) {
@@ -108,7 +116,7 @@ function carBoxHit(x, z, cx, cz, cyaw) {
 }
 function hitsWorldCars(x, z, except) {
   for (const c of worldCars) {
-    if (c === except) continue;
+    if (c === except || c.away) continue;
     if (carBoxHit(x, z, c.x, c.z, c.yaw)) return true;
   }
   return false;
@@ -422,7 +430,7 @@ addVehicle(makeBus(0x2858b8), innerRoute, 100 + innerRoute.PERIM / 2, 1, -2.2, 5
 const vehNet = { on: false, cyc: 0 };
 
 // Vehicles pulled off the road (the ring road is cleared during a car race):
-// they stop moving, vanish, and stop being solid — see setTrafficHidden().
+// they vanish and stop being solid, but keep to their timetable — see roadTick().
 function updateVehicles(dt, t) {
   if (vehNet.on && net.mode === 'client') {
     vehNet.cyc = (vehNet.cyc + dt) % 16;
@@ -445,7 +453,7 @@ function updateVehicles(dt, t) {
   const phase = cyc < 9 ? 'green' : (cyc < 10.5 ? 'yellow' : 'red');
   setLightVisuals(phase);
   for (const v of vehicles) {
-    // cleared off the road for my race, but still running for everyone else
+
     if (v.waitT > 0) {
       v.waitT -= dt;
     } else {
@@ -478,7 +486,7 @@ function updateVehicles(dt, t) {
         const p0 = ringPos(v.route, v.s);
         const fx = p0.dx * v.dir, fz = p0.dz * v.dir;
         const targets = [];
-        for (const wc of worldCars) targets.push([wc.x, wc.z]);
+        for (const wc of worldCars) if (!wc.away) targets.push([wc.x, wc.z]);
         for (const h of horses) if (h !== horse && !h.rider) targets.push([h.x, h.z]);   // left standing in the road
         if (!riding && !driving) targets.push([pos.x, pos.z]);
         for (const rp of remotePlayers.values())

@@ -68,8 +68,18 @@ function navMove(dx, dy) {
     if (d < bd) { bd = d; best = el; }
   }
   if (!best && dy) best = items[items.indexOf(cur) + dy];
+  if (!best && dy) { navFocus(cur); panelScroll(p.el, dy * 70); return; }   // nothing more to choose, but there may be more to read
   navFocus(best || cur);
 }
+// Move whatever scrolls in this panel: the panel itself, or a list inside it
+function panelScroll(el, by) {
+  const box = [el, ...el.querySelectorAll('div')].find(b => b.scrollHeight > b.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(b).overflowY));
+  if (box) box.scrollTop += by;
+  return !!box;
+}
+const PAGES = { PageUp: -1, PageDown: 1 };
+// The letters and the photograph have no use for up and down themselves
+function readPanel() { return PUZZLES.find(el => (el.id === 'lettersView' || el.id === 'photoView') && shown(el)); }
 function navPress() {
   const p = navPanel();
   if (!p) return;
@@ -177,7 +187,9 @@ document.addEventListener('pointerlockchange', () => {
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 addEventListener('keydown', e => {
   if (!e.isTrusted || inPlay() || e.metaKey || e.ctrlKey || e.altKey) return;
-  const p = navPanel();
+  const p = navPanel(), read = readPanel();
+  if (PAGES[e.code] && (p || read)) { if (panelScroll(p ? p.el : read, PAGES[e.code] * innerHeight * 0.6)) e.preventDefault(); return; }
+  if (read && ARROWS[e.code] && ARROWS[e.code][1]) { panelScroll(read, ARROWS[e.code][1] * 70); e.preventDefault(); return; }
   if (!p) return;
   const typing = isText(e.target), dir = ARROWS[e.code];
   const take = () => { e.preventDefault(); e.stopPropagation(); };
@@ -222,9 +234,32 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', lookRelease);
 
-function questsScroll() { return questsOpen && questPanel.scrollHeight > questPanel.clientHeight + 4; }
+// ---- the quest log, read while still walking about ----
+function questsScroll() { return questsOpen && questListEl.scrollHeight > questListEl.clientHeight + 4; }
+addEventListener('wheel', e => {
+  if (!questsOpen || (!inPlay() && !questPanel.contains(e.target))) return;
+  e.preventDefault();
+  questListEl.scrollTop += e.deltaY * [1, 34, questListEl.clientHeight][e.deltaMode || 0];
+}, { passive: false });
+// Up and down belong to the log from the press to letting go, so they neither walk
+// nor turn; a key that was already walking when it opened goes on walking
+const logHeld = { ArrowUp: false, ArrowDown: false };
+addEventListener('keydown', e => {
+  if (!e.isTrusted || !inPlay() || e.metaKey || e.ctrlKey || e.altKey || !questsScroll()) return;
+  if (PAGES[e.code]) { e.preventDefault(); questListEl.scrollTop += PAGES[e.code] * questListEl.clientHeight * 0.85; }
+  else if (e.code in logHeld && !e.repeat) { logHeld[e.code] = true; questListEl.scrollTop += ARROWS[e.code][1] * 40; }
+}, true);
+addEventListener('keydown', e => { if (logHeld[e.code]) keys[e.code] = false; });
+addEventListener('keyup', e => { if (e.code in logHeld) logHeld[e.code] = false; });
+addEventListener('blur', () => { logHeld.ArrowUp = logHeld.ArrowDown = false; });
+
 function lookTick(dt) {
   if (!inPlay()) return;
+  for (const k in logHeld) {
+    if (!logHeld[k]) continue;
+    keys[k] = false; lookHeld[k] = 0;
+    if (questsOpen) questListEl.scrollTop += ARROWS[k][1] * 500 * dt;
+  }
   // a tap nudges the view, holding speeds up: enough control to aim a bow
   const push = k => {
     if (!lookHeld[k]) return 0;
@@ -232,8 +267,7 @@ function lookTick(dt) {
     return Math.min(1, 0.2 + lookHeld[k] * 2.2);
   };
   const x = push('ArrowRight') - push('ArrowLeft'), y = push('ArrowDown') - push('ArrowUp');
-  if (questsScroll()) { questPanel.scrollTop += y * 500 * dt; turnView(x * 2.4 * dt, 0); }
-  else turnView(x * 2.4 * dt, y * 1.5 * dt);
+  turnView(x * 2.4 * dt, y * 1.5 * dt);
 }
 
 // ==================== game controllers ====================
@@ -300,7 +334,7 @@ function padTick(dt) {
     // a thumb pushing straight ahead should not also steer
     stick.x = Math.max(-1, Math.min(1, (steering && Math.abs(lx) < 0.15 ? 0 : lx) + dx));
     stick.y = Math.max(-1, Math.min(1, -ly - (scroll ? 0 : dy) + (steering ? trigger(7) - trigger(6) : 0)));
-    if (scroll) questPanel.scrollTop += dy * 500 * dt;
+    if (scroll) questListEl.scrollTop += dy * 500 * dt;
     // gentle near the middle, quick at the edge
     turnView(rx * Math.abs(rx) * 3.2 * dt, ry * Math.abs(ry) * 2.1 * dt);
     if (hit(0)) PAD.jump = true;
@@ -323,7 +357,9 @@ function padTick(dt) {
     if (step) PAD.next = t + (dir === PAD.dir ? 130 : 380);
     if (!dir || PAD.dir !== 'held') PAD.dir = dir;
     if (PUZZLES.some(shown)) {
-      if (step) touchPress(Object.keys(ARROWS).find(k => ARROWS[k][0] === mx && ARROWS[k][1] === my));
+      const read = my && readPanel();
+      if (step && read) panelScroll(read, my * 70);
+      else if (step) touchPress(Object.keys(ARROWS).find(k => ARROWS[k][0] === mx && ARROWS[k][1] === my));
       if (hit(0)) touchPress('Enter');
       else if (hit(1)) touchPress('Backspace');
     } else {

@@ -252,7 +252,7 @@ function sesOnMsg(d) {
       if (COMP.on || mg || SES.wait) { sesAsk({ t: 'sesQuit', sid: d.sid }); break; }
       closeAllPanels();
       SES.wait = { ...d, n: 0 };
-      if (d.kind === 'mg') showMgIntro(minigames[d.id]); else showCompIntro(eventById(d.id));
+      if (d.kind === 'mg') showMgIntro(minigames[d.id]); else showCompIntro(eventById(d.id), d.opts);
       introStatus(SES.wait);
       break;
     case 'sesN':
@@ -294,8 +294,8 @@ function sesData(m, from, sid) {
       case 'compEnd': endCompetition(m.msg); break;
       case 'compFx': spawnRemoteFx(m); break;
       case 'tn': applyTennis(m); break;
-      case 'fb': COMP.on.fb = m; break;
-      case 'kick': if (isLead(COMP.on)) { ball.vx = m.vx; ball.vz = m.vz; } break;
+      case 'fb': COMP.on.fbWas = COMP.on.fb; COMP.on.fb = m; m.at = performance.now(); break;
+      case 'kick': if (isLead(COMP.on) && COMP.on.goals) footKick(COMP.on, COMP.on.field.find(f => f.peer === from), m.vx, m.vz); break;
     }
   } else if (mg && mg.sid === sid) {
     switch (m.t) {
@@ -321,7 +321,9 @@ function sesTick(dt) {
   const c = COMP.on;
   if (!compShared(c) || !c.goals || !isLead(c) || (fbT -= dt) > 0) return;
   fbT = 0.1;
-  sesSend(c, { t: 'fb', b: [+ball.x.toFixed(2), +ball.z.toFixed(2)], g: [c.goals.us, c.goals.them],
+  // b: the ball and how it is moving; k: which kick-off this is, and what play is stopped for
+  sesSend(c, { t: 'fb', b: [ball.x, ball.z, ball.vx, ball.vz].map(v => +v.toFixed(2)), g: [c.goals.us, c.goals.them],
+               k: [c.m.n, c.m.st, c.m.side, c.m.kind],
                ai: c.field.filter(f => f.isAI && f.av)
                     .map(f => [+f.px.toFixed(2), +f.pz.toFixed(2), +f.av.group.rotation.y.toFixed(2)]) });
 }

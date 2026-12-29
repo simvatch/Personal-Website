@@ -81,7 +81,7 @@
 <div id="quests">
   <h2>Quests</h2>
   <div id="questList"></div>
-  <p class="hint">Press <span class="notPad">Q</span><span class="forPad" data-pad="3">Y</span> to close</p>
+  <p class="hint">Press <span class="notPad">Q</span><span class="forPad" data-pad="3">Y</span> to close<span id="questMore"></span></p>
 </div>
 <div id="mpHud"></div>
 <div id="wardrobe">
@@ -103,6 +103,8 @@
   <div id="fixList"></div>
   <p id="fixBlurb"></p>
   <button id="fixAI"></button>
+  <label id="fixSetRow"><span id="fixSetWord">Rounds</span> <span id="fixSetBtns"><button id="fixSet1">1</button><button id="fixSet3">3</button><button id="fixSet5">5</button></span></label>
+  <label id="fixGoalRow">First to <span id="fixGoalBtns"><button id="fixGoal3">3</button><button id="fixGoal5">5</button><button id="fixGoal10">10</button> goals</span></label>
   <label id="fixDiffRow">Level <span id="fixDiffBtns"><button id="fixDiffeasy">Easy</button><button id="fixDiffmedium">Medium</button><button id="fixDiffhard">Hard</button></span></label>
   <button id="fixGo">Enter</button>
   <button id="fixCancel">Not today</button>
@@ -240,7 +242,12 @@
   <p id="compIntroStatus"></p>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<link rel="prefetch" href="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js">
+<script>
+// The game files, in order. They are fetched all at once, ahead of being run one by one below.
+window.gameFiles = ['js/setup.js', 'js/nature.js', 'js/buildings.js', 'js/cars.js', 'js/world.js', 'js/restaurants.js', 'js/outfits.js', 'js/people.js', 'js/horses.js', 'js/quests.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/boutique.js', 'js/landscape.js', 'js/streets.js', 'js/bridges.js', 'js/grass.js', 'js/player.js', 'js/daynight.js', 'js/townsfolk.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js'];
+for (const src of window.gameFiles) document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as: 'script', href: src }));
+</script>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
@@ -251,7 +258,7 @@
 // also work when the game is opened straight from disk (file://).
 import * as THREE from 'three';
 window.THREE = THREE;
-for (const src of ['js/setup.js', 'js/nature.js', 'js/buildings.js', 'js/cars.js', 'js/world.js', 'js/restaurants.js', 'js/outfits.js', 'js/people.js', 'js/horses.js', 'js/quests.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/boutique.js', 'js/landscape.js', 'js/streets.js', 'js/bridges.js', 'js/grass.js', 'js/player.js', 'js/daynight.js', 'js/townsfolk.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js']) {
+for (const src of window.gameFiles) {
   await new Promise((ok, err) => {
     const s = document.createElement('script');
     s.src = src;

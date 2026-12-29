@@ -29,7 +29,27 @@ const PATHS = (() => {
     return nodes.length - 1;
   }
   const paved = (x, z) => STREET.kindAt(x, z) >= 2;
-  const roomy = (x, z) => paved(x, z) && paved(x + 0.25, z) && paved(x - 0.25, z) && paved(x, z + 0.25) && paved(x, z - 0.25) && !npcBlocked(x, z);
+  // The network has to come out the same for everybody, so what can be moved about
+  // (cars, horses) does not count. Sorted into squares, there is little to look through.
+  const CELL = 4, grid = new Map();
+  function gridUp() {
+    const cars = new Set(worldCars.map(c => c.obstacle)), at = v => Math.floor(v / CELL);
+    for (const o of obstacles) {
+      if (o.horse || cars.has(o) || o.minY > 1.5) continue;
+      for (let i = at(o.minX - 0.5); i <= at(o.maxX + 0.5); i++) for (let j = at(o.minZ - 0.5); j <= at(o.maxZ + 0.5); j++) {
+        const k = i * 1000 + j;
+        (grid.get(k) || grid.set(k, []).get(k)).push(o);
+      }
+    }
+  }
+  function fixedBlocked(x, z) {
+    for (const o of grid.get(Math.floor(x / CELL) * 1000 + Math.floor(z / CELL)) || []) {
+      const dx = x - Math.max(o.minX, Math.min(x, o.maxX)), dz = z - Math.max(o.minZ, Math.min(z, o.maxZ));
+      if (dx * dx + dz * dz < 0.1296) return true;
+    }
+    return false;
+  }
+  const roomy = (x, z) => paved(x, z) && paved(x + 0.25, z) && paved(x - 0.25, z) && paved(x, z + 0.25) && paved(x, z - 0.25) && !fixedBlocked(x, z);
   // roads with traffic on them are only crossed at the lights
   const busyRoad = (x, z) => [[outerRoute, 3.4], [innerRoute, 3.4], [parkRoute, 4.7], [parkLoopRoute, 4.1]].some(([{ R }, w]) => {
     const inX = x > R.x0 - w && x < R.x1 + w, inZ = z > R.z0 - w && z < R.z1 + w;
@@ -39,7 +59,7 @@ const PATHS = (() => {
     const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.3);
     for (let i = 0; i <= n; i++) {
       const x = a.x + (b.x - a.x) * i / n, z = a.z + (b.z - a.z) * i / n;
-      if (npcBlocked(x, z) || (onRoad ? busyRoad(x, z) : !paved(x, z))) return false;
+      if (fixedBlocked(x, z) || (onRoad ? busyRoad(x, z) : !paved(x, z))) return false;
     }
     return true;
   }
@@ -75,6 +95,7 @@ const PATHS = (() => {
   function build() {
     if (built) return;
     built = true;
+    gridUp();
     for (const r of STREET.ways) {
       const e = 1.2, x0 = r.minX - e, x1 = r.maxX + e, z0 = r.minZ - e, z1 = r.maxZ + e;
       line(x0, z0, x1, z0); line(x0, z1, x1, z1); line(x0, z0, x0, z1); line(x1, z0, x1, z1);
@@ -105,7 +126,7 @@ const PATHS = (() => {
       for (let s = 0; ok && s <= steps; s++) {
         const x = a.x + (b.x - a.x) * s / steps, z = a.z + (b.z - a.z) * s / steps, k = STREET.kindAt(x, z);
         if (k === 1) road = true;
-        ok = !npcBlocked(x, z) && (k > 0 || d < 4.5);
+        ok = !fixedBlocked(x, z) && (k > 0 || d < 4.5);
       }
       if (!ok) continue;
       join(i, j, road ? 3 : 0);
@@ -123,6 +144,7 @@ const PATHS = (() => {
       if (c > size) { size = c; best = i; }
     });
     nodes.forEach((n, i) => { n.on = mark[i] === best; });
+    grid.clear();
   }
   function nearest(x, z) {
     let b = -1, d = Infinity;
@@ -150,14 +172,37 @@ const PATHS = (() => {
 })();
 
 // Seconds into the sixteen-second round of the traffic lights: red from 10.5
-function lightsAt() { return vehNet.on && net.mode === 'client' ? vehNet.cyc : clock.elapsedTime % 16; }
+function lightsAt() { return vehNet.on && net.mode === 'client' ? vehNet.cyc : townTime() % 16; }
+
+// ---------- the clock everybody in a lobby walks by ----------
+// Who goes where, and when, is worked out from this clock and from dice that fall
+// the same for everybody. So the villagers are in the same places on every screen,
+// and all the host has to send is the time.
+let townOff = 0;
+function townTime() { return clock.elapsedTime + townOff; }
+function townSync(t) {
+  if (typeof t !== 'number' || !isFinite(t)) return;     // most messages leave it out, and an older version of the game does not send it
+  if (Math.abs(t - townTime()) > 0.3) townOff = t - clock.elapsedTime;
+}
+// Could I see somebody at (x, z) come or go?
+function inMyView(x, z) {
+  const dx = x - pos.x, dz = z - pos.z, d = Math.hypot(dx, dz);
+  if (d > 100) return false;
+  return d < 25 || (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / d > 0.25;
+}
 
 // ---------- a stroll: along the pavement, now and then round a corner ----------
 function nextStep(w) {
-  const N = PATHS.nodes, here = N[w.at], from = w.from >= 0 ? N[w.from] : null;
-  const retry = w.again >= 0 && here.to.find(e => e.k === w.again);
+  const retry = w.again >= 0 && PATHS.nodes[w.at].to.find(e => e.k === w.again);
   if (retry) { w.again = -1; w.from = w.at; setCourse(w, retry); return; }
   if (!w.tight) w.again = undefined;
+  const e = pickStep(w, Math.random);
+  if (!e) return;
+  w.from = w.at;
+  setCourse(w, e);
+}
+function pickStep(w, dice) {
+  const N = PATHS.nodes, here = N[w.at], from = w.from >= 0 ? N[w.from] : null;
   let options = here.to.filter(e => e.k !== w.from && N[e.k].on);
   // people keep to their own part of town
   const a = w.area;
@@ -170,16 +215,15 @@ function nextStep(w) {
     if (inside.length) options = inside;
   }
   if (!options.length) options = here.to.filter(e => N[e.k].on);
-  if (!options.length) return;
+  if (!options.length) return null;
   const dx = from ? here.x - from.x : 0, dz = from ? here.z - from.z : 0, dl = Math.hypot(dx, dz) || 1;
   let best = null, top = -Infinity;
   for (const e of options) {
     const n = N[e.k], ex = n.x - here.x, ez = n.z - here.z, el = Math.hypot(ex, ez) || 1;
-    const s = (dx * ex + dz * ez) / (dl * el) + Math.random() * 0.75 - (e.kind >= 2 ? 0.3 : 0);
+    const s = (dx * ex + dz * ez) / (dl * el) + dice() * 0.75 - (e.kind >= 2 ? 0.3 : 0);
     if (s > top) { top = s; best = e; }
   }
-  w.from = w.at;
-  setCourse(w, best);
+  return best;
 }
 function setCourse(w, e) {
   const a = PATHS.nodes[w.from], b = PATHS.nodes[e.k], l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
@@ -187,7 +231,8 @@ function setCourse(w, e) {
   w.kind = e.kind;
   // keep left, so that two people meeting do not walk through each other
   const x = b.x + (b.z - a.z) / l * 0.38, z = b.z - (b.x - a.x) / l * 0.38;
-  const side = e.kind === 0 && !w.tight && PATHS.paved(x, z) && !npcBlocked(x, z);
+  const side = e.kind === 0 && !w.tight && PATHS.paved(x, z) && !npcBlocked(x, z) && !(w.x !== undefined &&
+    (npcBlocked(w.x + (x - w.x) * 0.35, w.z + (z - w.z) * 0.35, true) || npcBlocked(w.x + (x - w.x) * 0.7, w.z + (z - w.z) * 0.7, true)));   // a post on the way
   if (w.tight) w.tight--;
   w.x = side ? x : b.x;
   w.z = side ? z : b.z;
@@ -195,7 +240,7 @@ function setCourse(w, e) {
 // Something on wheels in the way?
 function wheelsAhead(x, z) {
   return vehicles.some(v => !v.hidden && Math.hypot(v.mesh.position.x - x, v.mesh.position.z - z) < (v.isBus ? 3.4 : 2.1))
-      || worldCars.some(c => Math.hypot(c.x - x, c.z - z) < 1.9);
+      || worldCars.some(c => !c.away && Math.hypot(c.x - x, c.z - z) < 1.9);
 }
 function turnBack(w) {                            // give up and go back the way they came
   w.stuck = 0;
@@ -252,12 +297,151 @@ function stroll(n, dt) {
 }
 function walkStep(n, dt) { return n.walk.step(n, dt); }   // called from updateNPCs in quests.js
 
+// ---------- a round: the same stroll, by the shared clock ----------
+// Some hundreds of metres about their own part of town and home again, with the
+// time they ought to be at each corner. They walk it for themselves, stopping for
+// whoever is in the way, and make up the time afterwards by stepping out a little.
+function planRound(w, seed) {
+  const N = PATHS.nodes, dice = mulberry(seed), start = w.at, g = { at: start, from: -1, area: w.area };
+  const k = [start], kind = [0], far = [0], when = [0];
+  let t = 0, len = 0;
+  const go = e => {
+    const a = N[g.at], b = N[e.k], d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (e.kind === 2) t = Math.ceil((t - 11) / 16) * 16 + 11;        // set off as the light goes red
+    else if (e.kind === 3) t += 2;                                   // a look both ways
+    len += d;
+    t += d / (e.kind >= 2 ? 2.1 : w.speed * 0.97);
+    k.push(e.k); kind.push(e.kind); far.push(len); when.push(t);
+    if (e.kind < 2 && dice() < 0.006) t += 2 + dice() * 4;           // a look in a window
+    g.from = g.at; g.at = e.k;
+  };
+  while (len < 420 && k.length < 900) { const e = pickStep(g, dice); if (!e) return null; go(e); }
+  for (const i of PATHS.route(g.at, start).slice(1)) go(N[g.at].to.find(e => e.k === i));
+  if (g.at !== start) return null;
+  return { k, kind, far, when, len, time: Math.ceil((t + 1) / 16) * 16 };      // whole turns of the lights
+}
+function roundAim(w, i) {
+  w.i = i;
+  w.from = w.round.k[i - 1];
+  setCourse(w, { k: w.round.k[i], kind: w.round.kind[i] });
+}
+function roundStep(n, dt) {
+  let moved = false;
+  n.walk.left = dt;                    // a long step may go round a corner or two
+  for (let i = 0; i < 6 && n.walk.left > 0; i++) moved = roundGo(n, n.walk.left) || moved;
+  return moved;
+}
+function roundGo(n, dt) {
+  const w = n.walk, g = n.group.position, R = w.round || (w.round = planRound(w, 4241 + TOWN.walkers.indexOf(n) * 97));
+  w.left = 0;
+  if (!R) { w.step = stroll; return false; }
+  if (!w.i) roundAim(w, 1);
+  // where they ought to be by now: `due` is the corner they are making for, `ds` how far round
+  const now = townTime() % R.time;
+  let due = w.due || 1;
+  if (R.when[due - 1] > now) due = 1;
+  while (due < R.k.length - 1 && R.when[due] < now) due++;
+  w.due = due;
+  const pace = R.kind[due] >= 2 ? 2.1 : w.speed * 0.97;
+  const ds = Math.max(R.far[due - 1], Math.min(R.far[due], R.far[due] - (R.when[due] - now) * pace));
+  const dx = w.x - g.x, dz = w.z - g.z, d = Math.hypot(dx, dz);
+  let late = ds - (R.far[w.i] - Math.min(d, R.far[w.i] - R.far[w.i - 1]));
+  if (late > R.len / 2) late -= R.len; else if (late < -R.len / 2) late += R.len;
+  // a long way out (just joined, or shut in for a while): go there while nobody is looking
+  if (Math.abs(late) > 5 && !w.busy && R.kind[due] < 2 && (w.look = (w.look || 0) - dt) <= 0) {
+    w.look = 0.5;
+    const a = PATHS.nodes[R.k[due - 1]], b = PATHS.nodes[R.k[due]], u = (ds - R.far[due - 1]) / (R.far[due] - R.far[due - 1] || 1);
+    const x = a.x + (b.x - a.x) * u, z = a.z + (b.z - a.z) * u;
+    if (!inMyView(g.x, g.z) && !inMyView(x, z) && !npcBlocked(x, z)) {
+      g.x = x; g.z = z;
+      w.stuck = w.tight = w.tries = 0;
+      roundAim(w, due);
+      return true;
+    }
+  }
+  if (d < 0.12) {
+    w.busy = false;
+    w.left = dt;
+    if (w.back) { w.back = false; roundAim(w, w.i); }                          // the same way once more, down the middle
+    else { w.tries = 0; roundAim(w, w.i < R.k.length - 1 ? w.i + 1 : 1); }
+    return true;
+  }
+  if (late < -1 && !w.busy && !w.back) {        // early: wait a moment, or dawdle if it would be a long one
+    if (late > -8) return false;
+    dt *= 0.6;
+  }
+  if (w.kind === 2 && !w.busy) {               // wait for red, with time enough to get over
+    const c = lightsAt();
+    w.yaw = Math.atan2(dx, dz);
+    if (c < 10.9 || c > 11.9 || wheelsAhead(g.x + dx / d * 2.4, g.z + dz / d * 2.4)) return false;
+    w.busy = true;
+  }
+  if (w.kind === 3 && !w.busy) {               // no lights here: look both ways
+    w.yaw = Math.atan2(dx, dz);
+    const mx = g.x + dx / 2, mz = g.z + dz / 2;
+    if (vehicles.some(v => !v.hidden && Math.hypot(v.mesh.position.x - mx, v.mesh.position.z - mz) < 24) || wheelsAhead(mx, mz)) return false;
+    w.busy = true;
+  }
+  const hurry = late > 1 ? 1 + Math.min(0.35, late * 0.08) : 1;
+  const fast = w.busy ? 2.1 : w.speed * hurry, step = Math.min(d, fast * dt), { x: nx, z: nz } = stepRound(n, dx / d, dz / d, step);
+  // (a little slimmer than the paths were measured for, or they catch on corners)
+  if (!w.busy && (npcBlocked(nx, nz, true, 0.31) || (nx === g.x && nz === g.z) || (w.kind === 1 && wheelsAhead(g.x + dx / d * 1.2, g.z + dz / d * 1.2)))) {
+    w.stuck = (w.stuck || 0) + dt;
+    if (w.stuck > 1.2 + 3 * Math.min(4, w.tries || 0)) {
+      // Caught on a post or a corner: a few steps back, and on down the middle
+      // of the pavement. If something stands right across it, wait it out.
+      w.stuck = 0;
+      w.tries = (w.tries || 0) + 1;
+      w.tight = 3;
+      const p = PATHS.nodes[w.back ? w.at : w.from];
+      w.back = !w.back;
+      w.kind = 0;
+      w.x = p.x; w.z = p.z;
+      if (!w.back) roundAim(w, w.i);
+    }
+    return false;
+  }
+  w.stuck = 0;
+  g.x = nx;
+  g.z = nz;
+  w.yaw = Math.atan2(dx, dz);
+  if (step === d) w.left = dt - step / fast;
+  return true;
+}
+
+// ---------- pottering about by the same clock ----------
+// A dozen spots near home, one after the other, and how long is spent at each
+function planPotter(n) {
+  const dice = mulberry(977 + npcs.indexOf(n) * 131), spots = [], P = { x: n.home.x, z: n.home.z, r: n.radius, spots, time: 0 };
+  let last = P;
+  for (let i = 0; i < 12; i++) {
+    for (let tries = 0; tries < 12; tries++) {
+      const a = dice() * Math.PI * 2, r = 0.8 + dice() * n.radius, x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+      if (!strollSpot(last, x, z)) continue;
+      spots.push(last = { x, z, from: P.time });
+      P.time += r * 2 / 1.3 + 2 + dice() * 4;
+      break;
+    }
+  }
+  return P;
+}
+// the spot they should be at, or on the way to, by now
+function potterSpot(n) {
+  let P = n.plan;
+  if (!P || P.x !== n.home.x || P.z !== n.home.z || P.r !== n.radius) P = n.plan = planPotter(n);
+  if (!P.spots.length) return null;
+  const now = townTime() % P.time;
+  let i = P.spots.length - 1;
+  while (i && P.spots[i].from > now) i--;
+  return P.spots[i];
+}
+
 // ==================== 2. the people ====================
 const TOWN = { walkers: [], q: {} };
 function walker(x, z, reach, phrase, shirt, look, who, ...lines) {
   const n = buildNPC(x, z, 0, phrase, shirt, { radius: 0, look });
   n.near = 2.7;                                  // only stop when somebody comes right up to them
-  n.walk = { step: stroll, start: [x, z], area: [x, z, reach], speed: 1.15 + (npcs.length % 5) * 0.12, yaw: null, busy: false, at: -1, from: -1, pause: 0 };
+  n.walk = { step: roundStep, start: [x, z], area: [x, z, reach], speed: 1.15 + (npcs.length % 5) * 0.12, yaw: null, busy: false, at: -1, from: -1, pause: 0 };
   smallTalk(n, who, ...lines);
   TOWN.walkers.push(n);
   return n;
@@ -846,7 +1030,7 @@ function shadeTick() {
   }
 }
 let townReady = false;
-function townStart() {                            // once everything else that stands about has been built
+function townStart() {                            // once everything that stands about has been built, but before a save is put back
   if (townReady) return;
   townReady = true;
   PATHS.build();
@@ -857,6 +1041,7 @@ function townStart() {                            // once everything else that s
     n.home = { x: p.x, z: p.z };
     w.area = [p.x, p.z, w.area[2]];
   }
+  for (const n of npcs) if (n.radius > 0) n.plan = planPotter(n);
 }
 function updateTown(dt) {
   townStart();

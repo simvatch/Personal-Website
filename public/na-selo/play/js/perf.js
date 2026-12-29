@@ -40,6 +40,7 @@ function batchUnwatch(o) {
   batchWatch.delete(o);
   for (const f of w.undo) f();
   for (const rec of w.recs) batchRelease(rec);
+  if (stillSet.has(o)) { stillWatch(o); stillWake(o); }
 }
 // It moved: this object and everything inside it are ordinary meshes from now on
 function batchTouched(o) {
@@ -57,6 +58,7 @@ function batchRelease(rec) {
   a.needsUpdate = true;
   const p = rec.mesh.parent;
   if (p && !p.children.includes(rec.mesh)) p.children.push(rec.mesh);
+  if (p && stillOn) stillClimb(p);
 }
 {
   const remove = THREE.Object3D.prototype.remove;
@@ -162,6 +164,106 @@ function batchScenery() {
   for (const [o, w] of [...batchWatch]) if (!w.recs.length) batchUnwatch(o);
 }
 
+// ==================== things that stay where they are ====================
+// Three.js works out afresh, for every picture, where each of the thousands of
+// parts of the village stands. Hardly any of them have moved. So each is watched:
+// it is left alone until something moves it, and rests again half a second after
+// it stops. Whatever is added later is an ordinary object, worked out every time.
+const stillSet = new WeakSet();    // everything under this arrangement
+const stillAwake = new Set();      // the ones on the move, or only just stopped
+const movingRoots = [];            // villagers, cars and the like: compared each frame instead
+let stillOn = false;
+
+function stillWatch(o) {
+  const hit = () => stillWake(o), r = o.rotation, q = o.quaternion;
+  for (const v of [o.position, o.scale]) for (const k of ['x', 'y', 'z']) batchDefine(v, k, hit);
+  // these two call back even when they are given the turn they already had
+  const at = [r.x, r.y, r.z, q.x, q.y, q.z, q.w];
+  const turned = () => {
+    if (at[0] === r._x && at[1] === r._y && at[2] === r._z && at[3] === q._x && at[4] === q._y && at[5] === q._z && at[6] === q._w) return;
+    at[0] = r._x; at[1] = r._y; at[2] = r._z; at[3] = q._x; at[4] = q._y; at[5] = q._z; at[6] = q._w;
+    hit();
+  };
+  for (const e of [r, q]) { const was = e._onChangeCallback; e._onChangeCallback = () => { was(); turned(); }; }
+}
+// something inside p has to be worked out, so the way down to it is open
+function stillClimb(p) {
+  for (; p && p !== scene; p = p.parent) if (!p.gfxFar) p.matrixWorldAutoUpdate = true;
+}
+function stillWake(o) {
+  o.stirred = GFX.frame;
+  if (o.matrixAutoUpdate) return;
+  o.matrixAutoUpdate = true;
+  stillAwake.add(o);
+  stillClimb(o);
+}
+// once a frame, just before the picture
+function stillTick() {
+  if (!stillOn) return;
+  for (const m of movingRoots) {
+    const o = m.o, p = o.position, q = o.quaternion, s = o.scale;
+    const same = m.x === p.x && m.y === p.y && m.z === p.z && m.a === q._x && m.b === q._y && m.c === q._z && m.d === q._w && m.s === s.x;
+    if (o.matrixAutoUpdate === same) o.matrixAutoUpdate = !same;
+    if (!same) { m.x = p.x; m.y = p.y; m.z = p.z; m.a = q._x; m.b = q._y; m.c = q._z; m.d = q._w; m.s = s.x; }
+  }
+  if (GFX.frame % 30) return;
+  for (const o of stillAwake) {
+    if (GFX.frame - o.stirred < 30) continue;
+    stillAwake.delete(o);
+    o.matrixAutoUpdate = false;
+    for (let p = o; p && p !== scene && stillSet.has(p); p = p.parent) {
+      if (p.matrixAutoUpdate || p.children.some(c => c.matrixWorldAutoUpdate)) break;
+      p.matrixWorldAutoUpdate = false;
+    }
+  }
+}
+// What is in my hands goes wherever I look; what is put away need not
+function skipHidden(o) {
+  o.updateMatrixWorld = function (force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
+}
+function stillScenery() {
+  if (stillOn) return;
+  scene.updateMatrixWorld(true);
+  stillOn = true;
+  const roots = new Set([...npcs.map(n => n.group), ...vehicles.map(v => v.mesh), ...worldCars.map(c => c.mesh),
+                         ...horses.map(h => h.mesh), ...FERRY.boats.map(f => f.mesh), boat.mesh]);
+  const walk = o => {
+    if (o === camera || o.isLight) return;
+    if (roots.has(o) && o.parent === scene) {
+      movingRoots.push({ o });
+      stillSet.add(o);
+    } else {
+      o.matrixWorldAutoUpdate = false;
+      if (o.matrixAutoUpdate) {
+        o.matrixAutoUpdate = false;
+        stillSet.add(o);
+        if (!batchWatch.has(o)) stillWatch(o);
+      }
+    }
+    for (const c of o.children) walk(c);
+  };
+  for (const c of scene.children) walk(c);
+  scene.matrixAutoUpdate = false;
+  const P = THREE.Object3D.prototype, add = P.add, copy = P.copy;
+  P.add = function (...list) {
+    add.apply(this, list);
+    for (const o of list) {
+      if (!o || !o.isObject3D) continue;
+      if (stillSet.has(o)) { o.stirred = GFX.frame; o.matrixAutoUpdate = true; o.matrixWorldAutoUpdate = true; stillAwake.add(o); }
+      if (this === camera || this.parent === camera) skipHidden(o);
+    }
+    if (stillSet.has(this)) stillClimb(this);
+    return this;
+  };
+  // a copy of something at rest is an ordinary object
+  P.copy = function (from, deep) {
+    copy.call(this, from, deep);
+    if (stillSet.has(from)) this.matrixAutoUpdate = this.matrixWorldAutoUpdate = true;
+    return this;
+  };
+  for (const c of camera.children) { skipHidden(c); if (c === carried) c.children.forEach(skipHidden); }
+}
+
 // ==================== how good the graphics are ====================
 // Level 0 is the full picture and what every capable device keeps. The others
 // are only ever used where the test below finds the device cannot keep up.
@@ -261,6 +363,7 @@ function gfxTick(now) {
   carDetail(gfx().cars);
   if (GFX.frame === 40) {
     batchScenery();
+    stillScenery();
     warmShaders();
     if (!GFX.settled) {
       const ms = gfxTest();
@@ -272,6 +375,7 @@ function gfxTick(now) {
   const g = gfx();
   if (g.every > 1 && GFX.frame % g.every === 0) renderer.shadowMap.needsUpdate = true;
   if (g.people < Infinity || GFX.hid) gfxPeople(g.people);
+  stillTick();
   const dt = GFX.last ? now - GFX.last : 0;
   GFX.last = now;
   if (GFX.settled || GFX.frame < 40 || !dt || dt > 500 || document.hidden) return;
@@ -306,6 +410,7 @@ function gfxFar(o, reach) {
   o.gfxFar = far;
   o.matrixWorldAutoUpdate = !far;
   o.traverse(p => {
+    if (!far && !p.matrixAutoUpdate && stillSet.has(p)) p.updateMatrix();   // it may have moved while nobody looked
     if (far) { p.gfxMask = p.layers.mask; p.layers.mask = 0; }
     else if (p.gfxMask !== undefined) p.layers.mask = p.gfxMask;
   });

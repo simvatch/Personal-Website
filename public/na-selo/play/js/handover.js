@@ -116,7 +116,7 @@ function gameCard() {
   if (!c || !c.sid) return null;
   const comp = c === COMP.on;
   return { sid: c.sid, kind: comp ? 'comp' : 'mg', id: comp ? c.ev.id : c.g, court: c.court, lead: c.lead,
-           opts: comp ? { sets: c.sets, useAI: c.useAI, diff: c.diff } : {}, paused: !!c.paused,
+           opts: comp ? { sets: c.sets, useAI: c.useAI, diff: c.diff, goals: c.target } : {}, paused: !!c.paused,
            party: comp ? c.field.filter(f => (f.isMe || f.peer) && !f.gone).map(f => f.isMe ? myId() : f.peer) : c.party.slice() };
 }
 function keepGame(card) {

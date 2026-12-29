@@ -322,7 +322,7 @@ function updateWolves(dt) {
     w.mesh.visible = show;
     if (!show) continue;
     const distToPlayer = Math.hypot(pos.x - w.x, pos.z - w.z);
-    const aggro = hunting && distToPlayer < WOLF_AGGRO_RANGE;
+    const aggro = hunting && !mg && distToPlayer < WOLF_AGGRO_RANGE;
     if (aggro) {
       w.tx = pos.x; w.tz = pos.z; w.waitT = 0.15;   // keep re-aiming at you
     } else {

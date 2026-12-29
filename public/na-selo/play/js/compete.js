@@ -9,7 +9,7 @@
 //   race   — follow a path (on foot, horse, boat or swimming); first home wins
 //   score  — N attempts, highest total wins        (archery)
 //   holes  — N holes, fewest strokes wins          (golf)
-//   goals  — timed 5-a-side, most goals wins       (football)
+//   goals  — 5-a-side, first to so many goals wins (football)
 //   rally  — serve and return, games make sets     (tennis)
 // aiPool is how many AI competitors join in a solo game.
 const EVENTS = [
@@ -47,12 +47,14 @@ const EVENTS = [
     best: 'low', unit: 'strokes',
     blurb: 'The full round, fewest strokes wins. Your card carries between holes.' },
   { id: 'football', venue: 'Football', name: 'Five-a-side', kind: 'goals', aiPool: 9,
-    target: 10, dur: 600,
-    blurb: 'Five against five in coloured shirts. First to ten goals takes it.' },
+    blurb: 'Five against five in coloured shirts.' },   // how many goals and how long: see eventBlurb
   { id: 'tennis', venue: 'Tennis', name: 'Singles', kind: 'rally', aiPool: 1,
     blurb: 'Serve and return: get to where the ball lands to send it back. Games make sets.' },
 ];
 const eventById = id => EVENTS.find(e => e.id === id);
+function eventBlurb(ev, goals) {
+  return ev.blurb + (ev.kind === 'goals' ? ` First to ${goals} goals wins, or whoever leads after ${FOOT_MINUTES[goals]} minutes.` : '');
+}
 
 // ---- an invisible fence round every fixture ----
 // Worked out from the venue each event is held at, so nobody wanders off the
@@ -195,7 +197,20 @@ const steward = buildNPC(BOOTH.x - 1.9, BOOTH.z, -Math.PI / 2,
 }
 
 // ==================== competition state ====================
+// The code calls every round a set; only tennis does so on the screen.
 const COMP = { on: null };   // { ev, sets, setNo, useAI, field:[], phase, t, results:[] }
+const ROUND_CHOICES = [1, 3, 5];
+const cleanSets = n => ROUND_CHOICES.includes(n) ? n : 1;
+function roundWord(c) { return c.ev.kind === 'rally' ? 'set' : 'round'; }
+// 'Round 2 of 3', or nothing at all when there is only the one
+function roundTag(c) {
+  const w = roundWord(c);
+  return c.sets > 1 ? `${w[0].toUpperCase()}${w.slice(1)} ${c.setNo} of ${c.sets}` : '';
+}
+function roundCount(c, n) { return `${n} ${roundWord(c)}${n === 1 ? '' : 's'}`; }
+// a star for each round won so far, beside the name on the board
+function roundStars(c, k) { const n = c.sets > 1 && c.wins[k] || 0; return n ? ' ' + '★'.repeat(n) : ''; }
+function joinNames(list) { return list.length < 2 ? list[0] || '' : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`; }
 // Every random draw that decides what an AI does (pace, shot rolls, angles...)
 // comes from this instead of Math.random(), seeded the same way on every
 // device (see hostStartComp/startCompetition) — so the whole field plays out
@@ -272,6 +287,7 @@ const AI_NAMES = ['Ash', 'Bree', 'Cass', 'Dev', 'Eli', 'Fen', 'Gale', 'Hux', 'Id
 // Team strips, so you can tell at a glance who you are playing with.
 const TEAM_KIT = [{ shirt: '#e03a3a', pants: '#f2f2f0', name: 'Reds' },
                   { shirt: '#2a5ca8', pants: '#2a2a3a', name: 'Blues' }];
+const racerSpread = (i, dice) => 0.86 + (i % 4) * 0.06 + dice() * 0.1;
 function makeAIRacer(i, ev, team, diff) {
   const kit = team !== undefined ? TEAM_KIT[team] : null;
   const ap = { name: AI_NAMES[i % AI_NAMES.length],
@@ -281,7 +297,7 @@ function makeAIRacer(i, ev, team, diff) {
                shirt: kit ? kit.shirt : ['#d94848', '#4878c8', '#48a848', '#e8d84a', '#8a5ca8'][i % 5],
                pants: kit ? kit.pants : '#4a4a5c',
                style: ['short', 'bob', 'ponytail', 'afro'][i % 4] };
-  const spread = 0.86 + (i % 4) * 0.06 + compRand() * 0.1;
+  const spread = racerSpread(i, compRand);
   const c = { no: i, name: ap.name, progress: 0, walk: 0, shirt: ap.shirt,
               // a spread of paces so the field is not a dead heat every time,
               // lifted or held back by the level you chose
@@ -460,7 +476,7 @@ function pathProgress(path, x, z, prev = 0) {
 // it follows the same shape as the plaza minigames: everyone is teleported to
 // the venue and shown the rules, and the countdown only begins once every
 // player still around has clicked Ready.
-function startCompetition(evId, sets, useAI, diff = 'medium', solo = true) {
+function startCompetition(evId, sets, useAI, diff = 'medium', solo = true, goals) {
   const ev = eventById(evId);
   if (!ev) return;
   if (!DIFFICULTY[diff]) diff = 'medium';
@@ -468,14 +484,18 @@ function startCompetition(evId, sets, useAI, diff = 'medium', solo = true) {
   if (SES.wait) { toast(`You are down for ${activityName(SES.wait.kind, SES.wait.id)} — waiting for the others.`); return; }
   const room = findRoom('comp', evId);
   if (room.busy) { toast(room.busy); return; }
-  COMP.on = { ev, sets, setNo: 1, useAI, diff, solo, court: room.court, field: [], phase: 'count', t: 3.99,
-              results: [], standings: {}, elapsed: 0, rng: mulberry((Math.random() * 1e9) | 0) };
+  COMP.on = { ev, sets: cleanSets(sets), setNo: 1, target: cleanGoals(goals), useAI, diff, solo, court: room.court, field: [], phase: 'count', t: 3.99,
+              results: [], wins: {}, standings: {}, elapsed: 0, rng: mulberry((Math.random() * 1e9) | 0) };
   buildField();
-  toast(`${ev.name} — set 1 of ${sets}, ${DIFFICULTY[diff].name.toLowerCase()}. Get ready!`);
+  compStartToast();
 }
-function reqCompetition(evId, sets, useAI, diff = 'medium') {
-  if (net.mode && playerCount() >= 2) reqActivity('comp', evId, { sets, useAI, diff });
-  else startCompetition(evId, sets, useAI, diff);
+function compStartToast() {
+  const c = COMP.on, tag = roundTag(c);
+  toast(`${c.ev.name} — ${tag ? tag.toLowerCase() + ', ' : ''}${DIFFICULTY[c.diff].name.toLowerCase()}. Get ready!`);
+}
+function reqCompetition(evId, sets, useAI, diff = 'medium', goals) {
+  if (net.mode && playerCount() >= 2) reqActivity('comp', evId, { sets, useAI, diff, goals: cleanGoals(goals) });
+  else startCompetition(evId, sets, useAI, diff, true, goals);
 }
 // Someone has walked out or lost their connection: nobody waits for them.
 function compPlayerGone(d) {
@@ -515,8 +535,8 @@ function applyCompUp(d) {
 // its AI the same way, so the field runs out the same everywhere.
 function compLaunch(w, d) {
   const ev = eventById(w.id), { sets, useAI, diff } = w.opts;
-  COMP.on = { ev, sets, setNo: 1, useAI, diff: DIFFICULTY[diff] ? diff : 'medium', shared: true, field: [],
-              phase: 'intro', t: 3.99, results: [], standings: {}, elapsed: 0,
+  COMP.on = { ev, sets: cleanSets(sets), setNo: 1, target: askedGoals(w.opts), useAI, diff: DIFFICULTY[diff] ? diff : 'medium', shared: true, field: [],
+              phase: 'intro', t: 3.99, results: [], wins: {}, standings: {}, elapsed: 0,
               sid: d.sid, lead: d.lead, party: d.order, court: d.court, horses: d.horses, rng: mulberry(d.seed) };
   buildField();
   compBegin(d.wait);
@@ -524,11 +544,13 @@ function compLaunch(w, d) {
 
 // ---- fixture intro overlay: the rules, with Ready and Quit (see sessions.js) ----
 const compIntroEl = document.getElementById('compIntro');
-function showCompIntro(ev) {
+function showCompIntro(ev, opts) {
   uiOpen = true;
   document.exitPointerLock();
   document.getElementById('compIntroTitle').textContent = ev.name;
-  document.getElementById('compIntroDesc').textContent = touchWords(ev.blurb);
+  const n = cleanSets(opts && opts.sets), rounds = roundCount({ ev }, n);
+  document.getElementById('compIntroDesc').textContent = touchWords(eventBlurb(ev, askedGoals(opts))) +
+    (n > 1 ? ` ${rounds[0].toUpperCase()}${rounds.slice(1)}: whoever wins the most takes the series.` : '');
   compIntroEl.style.display = 'block';
 }
 function compBegin(wait) {
@@ -537,7 +559,7 @@ function compBegin(wait) {
   COMP.on.t = 3.99;
   // measured on this device's own clock: no two devices agree on the time of day
   COMP.on.goAt = wait ? Date.now() + wait : null;
-  toast(`${COMP.on.ev.name} — set 1 of ${COMP.on.sets}, ${DIFFICULTY[COMP.on.diff].name.toLowerCase()}. Get ready!`);
+  compStartToast();
 }
 function buildField() {
   const c = COMP.on, ev = c.ev;
@@ -699,15 +721,16 @@ function goToVenue(ev) {
   if (rowing) leaveBoat();
   if (typeof ferry !== 'undefined' && ferry) leaveFerry();
   if (typeof swimming !== 'undefined' && swimming) swimming = false;
-  let spot = ev.spot;
-  if (ev.kind === 'holes') spot = [GOLF[0].tee[0] - 2, GOLF[0].tee[1]];
-  if (!spot) return;
-  const [ex, ez] = spotBlocked(spot[0], spot[1] - 2) ? spot : [spot[0], spot[1] - 2];
-  pos.set(ex, PLAYER.height, ez);
-  vel.y = 0;
+  if (!ev.spot && ev.kind !== 'holes') return;
+  if (ev.kind === 'holes') toFirstTee(); else standNear(...ev.spot);
   if (ev.id === 'archery') { yaw = -Math.PI / 2; pitch = 0.03; }   // facing the butts
   toast(`Over to the ${ev.venue.toLowerCase()} — ${ev.name}.`);
 }
+function standNear(x, z) {
+  pos.set(x, PLAYER.height, spotBlocked(x, z - 2) ? z : z - 2);
+  vel.y = 0;
+}
+function toFirstTee() { standNear(GOLF[0].tee[0] - 2, GOLF[0].tee[1]); }
 // Step out of a car or off a bus before being sent to a venue.
 function leaveWheels() {
   if (driving) { playerCar.speed = 0; driving = false; freeMyCar(); }
@@ -734,6 +757,7 @@ function endCompetition(msg) {
   racketHand.visible = false;
   racketT = 0;
   clearJavelins();
+  if (COMP.on.goals) resetBall();   // or it rolls on into the net with nobody playing
   clearField();
   if (sid && !leaving) { SPEC.over = myActivity(); SPEC.overT = performance.now() + 1500; }
   COMP.on = null;
@@ -859,7 +883,7 @@ function updateCompetition(dt) {
     // particular device happened to get the message
     c.t = c.goAt ? (c.goAt - Date.now()) / 1000 : c.t - dt;
     const now = Math.ceil(c.t);
-    if (now !== was && now > 0) toast(c.said ? `${c.said} Set ${c.setNo} of ${c.sets} in ${now}...` : `${now}...`);
+    if (now !== was && now > 0) toast(c.said ? `${c.said} ${roundTag(c)} in ${now}...` : `${now}...`);
     if (c.t <= 0) {
       c.phase = 'run'; c.elapsed = 0;
       if (c.ev.id === 'javelin') javelinHand.visible = true;   // one in hand to throw
@@ -1025,69 +1049,91 @@ function ordinal(n) {
             : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
 }
 
-// ---- results, sets and standings ----
-// In a shared fixture the lead calls every set, so all the boards agree.
+// ---- results, rounds and standings ----
+// In a shared fixture the lead calls every round, so all the boards agree.
 function finishSet() {
   const c = COMP.on;
   if (!isLead(c)) return;
   let order = c.results.length ? c.results : rankByScore();
   if (c.ev.kind === 'race')
     order = rankRace(c);
-  const d = { t: 'compSet', s: c.setNo, order: order.filter(f => !f.gone).map(f => c.field.indexOf(f)),
-              goals: c.goals ? [c.goals.us, c.goals.them] : null };
+  order = order.filter(f => !f.gone);
+  // equal scores share a place, and a shared first place is a round to each of them
+  const pl = [], level = (a, b) => !c.goals && (c.ev.kind === 'score' || c.ev.kind === 'holes') && (a.score || 0) === (b.score || 0);
+  order.forEach((f, i) => pl.push(i && level(f, order[i - 1]) ? pl[i - 1] : i));
+  const d = { t: 'compSet', s: c.setNo, order: order.map(f => c.field.indexOf(f)), pl,
+              goals: c.goals ? [c.goals.us, c.goals.them] : null, w: { ...c.wins }, st: { ...c.standings } };
   sesSend(c, d);
   if (net.mode && c.setNo >= c.sets) showLast(c);
   applySet(d);
 }
 function applySet(d) {
   const c = COMP.on;
-  if (!c || c.phase === 'intro' || d.s !== c.setNo) return;
+  if (!c || c.phase === 'intro' || d.s < c.setNo || !d.order.length) return;
+  c.setNo = d.s;                       // one went missing while the host was changing: catch up
+  if (d.w) { c.wins = { ...d.w }; c.standings = { ...d.st }; }
   const teamGame = !!d.goals;
   const nameFor = k => teamGame ? 'the ' + TEAM_KIT[k].name : c.field[k].name;
   const me = c.field.find(f => f.isMe);
   const mine = teamGame ? me.team : c.field.indexOf(me);
   const add = (k, n) => { c.standings[k] = (c.standings[k] || 0) + n; };
+  const place = i => d.pl ? d.pl[i] : i;
   const drawn = teamGame && d.goals[0] === d.goals[1];
   if (teamGame) {
     add(0, d.goals[0] > d.goals[1] ? 2 : drawn ? 1 : 0);
     add(1, d.goals[1] > d.goals[0] ? 2 : drawn ? 1 : 0);
     if (d.goals[1] > d.goals[0]) d.order = [1, 0]; else d.order = [0, 1];
-  } else d.order.forEach((k, i) => add(k, d.order.length - i));
-  c.said = drawn ? `Set ${c.setNo}: a draw.` : `Set ${c.setNo}: ${nameFor(d.order[0])} ${teamGame ? 'take' : 'takes'} it.`;
+  } else d.order.forEach((k, i) => add(k, d.order.length - place(i)));
+  const top = drawn ? [] : teamGame ? [d.order[0]] : d.order.filter((k, i) => place(i) === 0);
+  for (const k of top) c.wins[k] = (c.wins[k] || 0) + 1;
+  // football: the score, the winners' goals first, and whether it was the clock that ended it
+  const hi = teamGame && Math.max(...d.goals), score = teamGame ? ` ${hi}–${Math.min(...d.goals)}` : '';
+  const onTime = teamGame && hi < c.target ? ' on time' : '';
+  c.said = `${roundTag(c).replace(/ of .*/, '')}: ` + (drawn ? `time is up, a${score} draw.`
+    : `${joinNames(top.map(nameFor))} ${top.length > 1 ? 'share' : teamGame ? 'take' : 'takes'} it${score}${onTime}.`);
   if (c.setNo >= c.sets) {
-    const table = Object.entries(c.standings).sort((a, b) => b[1] - a[1]);
-    const champ = +table[0][0];
-    if (teamGame && table[0][1] === table[1][1]) {
-      endCompetition(`${c.ev.name}: honours even — it ends in a draw.`);
+    // Most rounds won takes it. Level on those, the better places over all the
+    // rounds decide; level on both, they share it. Football is left as a draw.
+    const won = k => c.wins[k] || 0, pts = k => c.standings[k] || 0, series = c.sets > 1;
+    const most = Math.max(...d.order.map(won)), level = d.order.filter(k => won(k) === most);
+    if (teamGame && level.length > 1) {
+      endCompetition(`${c.ev.name}: honours even — ${series ? 'the series ends in a draw' : `time is up, and it ends${score}`}${series && most ? `, ${roundCount(c, most)} each` : ''}.`);
       return;
     }
-    if (champ === mine) {
+    const best = Math.max(...level.map(pts)), champs = level.filter(k => pts(k) === best);
+    if (champs.includes(mine)) {
       recordFixtureWin(c.ev.id, c.diff);
       // The Hard win needs AI in the field
       if (typeof questSportResult === 'function' && c.field.some(f => f.isAI)) questSportResult(c.ev.id, 'winhard', c.diff);
     }
-    const who = nameFor(champ);
-    endCompetition(`🏆 ${c.ev.name}: ${who} ${teamGame ? 'win' : 'wins'} the ${c.sets > 1 ? 'series' : 'fixture'}!`);
+    const who = joinNames(champs.map(nameFor)), what = series ? 'series' : 'fixture';
+    const how = !series ? (score && `,${score}${onTime}`) : champs.length > 1 ? `, level on ${roundCount(c, most)} each`
+      : level.length > 1 ? ` on better places — ${joinNames(level.map(nameFor))} won ${roundCount(c, most)} each`
+      : ` with ${most} of ${c.sets} ${roundWord(c)}s`;
+    endCompetition(`🏆 ${c.ev.name}: ${who} ${champs.length > 1 ? 'share' : teamGame ? 'win' : 'wins'} the ${what}${how}!`);
     return;
   }
   c.setNo++;
   c.results = [];
   c.phase = 'count';
   c.t = 3.99;
-  c.goAt = null;   // a later set counts down locally — see compBegin for the shared-clock start
+  c.goAt = null;   // a later round counts down locally — see compBegin for the shared-clock start
+  c.fb = null;                         // the last round's ball and score are done with
   for (const f of c.field) {
     f.done = null; f.progress = 0; f.score = 0; f.attempt = 0; f.nextAt = undefined;
-    f.holesDone = 0; f.roundOver = false;
+    f.holesDone = 0; f.roundOver = false; f.arm = 0;
+    // fresh legs, or the same racer would win every round by the same distance
+    if (f.isAI && c.ev.kind === 'race') f.racePace = racerSpread(f.no, f.rng) * diffOf(c).race;
   }
   if (c.ev.kind === 'race') placeOnStartLine();
   else if (c.ev.kind === 'score') lineUpField(c.ev);
   else if (c.ev.kind === 'goals') { c.goals = null; kickoff(); }
-  else if (c.ev.kind === 'holes') placeGolfers();
+  else if (c.ev.kind === 'holes') { placeGolfers(); toFirstTee(); }
   else if (c.ev.kind === 'rally') placeTennis();
-  if (c.ev.id === 'javelin') clearJavelins();
+  if (c.ev.id === 'javelin') { clearJavelins(); gaugeReset(); }
   if (c.ev.id === 'longjump') { clearJump(); gaugeReset(); }
   if (c.ev.id === 'archery') clearAiArrows();
-  toast(`${c.said} Now for set ${c.setNo} of ${c.sets}...`);
+  toast(`${c.said} Now for ${roundTag(c).toLowerCase()}...`);
 }
 // Those who are home by their times, then the rest by how far they have got
 function rankRace(c) {
@@ -1367,18 +1413,21 @@ function renderStandings(c) {
     const g = c.goals || { us: 0, them: 0 };
     mbKitA.style.background = TEAM_KIT[0].shirt;
     mbKitB.style.background = TEAM_KIT[1].shirt;
-    mbNameA.textContent = TEAM_KIT[0].name;
-    mbNameB.textContent = TEAM_KIT[1].name;
+    mbNameA.textContent = TEAM_KIT[0].name + roundStars(c, 0);
+    mbNameB.textContent = roundStars(c, 1).trim() + (c.wins[1] && c.sets > 1 ? ' ' : '') + TEAM_KIT[1].name;
     mbScoreA.textContent = g.us;
     mbScoreB.textContent = g.them;
-    const left = Math.max(0, (ev.dur || 0) - c.elapsed);
-    mbClock.textContent = c.phase === 'count' ? 'kick-off'
-      : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    const left = Math.max(0, footTime(c) - c.elapsed);
+    const tag = roundTag(c);
+    mbClock.textContent = (tag && tag + ' · ') + `first to ${c.target} · ` + (c.phase === 'count' ? 'kick-off'
+      : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
     matchEl.style.display = 'flex';
     return;
   }
   matchEl.style.display = 'none';
   let rows;
+  const tag = roundTag(c), sub = (tag && tag + ' · ') + diffOf(c).name;
+  const name = (f, i) => `${i + 1}. ${esc(f.name)}${roundStars(c, c.field.indexOf(f))}`;
   if (ev.kind === 'rally') {
     const g = c.game;
     if (!g) return;
@@ -1386,7 +1435,8 @@ function renderStandings(c) {
     // my own row on top when I am playing, the near side first when watching
     const rows2 = mySide() < 0 ? [1, 0] : [0, 1];
     compEl.innerHTML = `<h3>${ev.name}</h3>` +
-      `<p class="sub">Set ${c.setNo} of ${c.sets} · ${diffOf(c).name} · ` +
+      `<p class="sub">${sub} · ` +
+      (c.sets > 1 ? `sets ${rows2.map(k => c.wins[g.pair[k]] || 0).join('–')} · ` : '') +
       `games ${g.games[rows2[0]]}–${g.games[rows2[1]]}</p>` +
       rows2.map(k => { const f = c.field[g.pair[k]];
         return `<div class="row${f.isMe ? ' me' : ''}"><span>${f.isMe ? 'You' : esc(f.name)}</span><span>${call[k]}</span></div>`; }).join('');
@@ -1397,16 +1447,16 @@ function renderStandings(c) {
     rows = rankRace(c).map((f, i) => {
       const pct = Math.min(100, Math.round((f.progress / c.dist) * 100));
       const state = f.done !== null ? `${f.done.toFixed(1)}s` : `${pct}%`;
-      return `<div class="row${f.isMe ? ' me' : ''}"><span>${i + 1}. ${esc(f.name)}</span><span>${state}</span></div>`;
+      return `<div class="row${f.isMe ? ' me' : ''}"><span>${name(f, i)}</span><span>${state}</span></div>`;
     });
   } else {
     rows = rankByScore().map((f, i) =>
-      `<div class="row${f.isMe ? ' me' : ''}"><span>${i + 1}. ${esc(f.name)}</span>` +
+      `<div class="row${f.isMe ? ' me' : ''}"><span>${name(f, i)}</span>` +
       `<span>${f.score === undefined ? '—' : (f.score.toFixed ? f.score.toFixed(ev.unit === 'm' ? 2 : 0) : f.score)}` +
       `${ev.unit === 'pts' ? ' pts' : ev.unit === 'm' ? 'm' : ev.unit === 'strokes' ? '' : ''}</span></div>`);
   }
   compEl.innerHTML = `<h3>${ev.name}</h3>` +
-    `<p class="sub">Set ${c.setNo} of ${c.sets} · ${diffOf(c).name}` +
+    `<p class="sub">${sub}` +
     `${c.phase === 'count' ? ' — get ready' : ''}</p>` +
     rows.join('');
   compEl.style.display = 'block';
@@ -1429,6 +1479,12 @@ try {
   for (const k in saved) if (fixDiff[k] && DIFFICULTY[saved[k]]) fixDiff[k] = saved[k];
 } catch (e) {}
 function saveDiff() { localStorage.setItem('villagewalk_diff', JSON.stringify(fixDiff)); }
+// the number of rounds is remembered too, one answer for every event
+const ROUNDS_KEY = 'villagewalk_rounds';
+try { fixSets = cleanSets(+localStorage.getItem(ROUNDS_KEY)); } catch (e) {}
+// and so is how many goals a football match is to
+const GOALS_KEY = 'villagewalk_goals';
+let fixGoals = 5;
 
 // Which levels of each event you have won outright, kept per device alongside
 // the minigame high scores — so the board shows at a glance what is left to do.
@@ -1453,7 +1509,7 @@ function renderFixtures() {
     if (ev.venue !== venue) {
       venue = ev.venue;
       const h = document.createElement('div');
-      h.className = 'venue';
+      h.className = 'venue' + (EVENTS.filter(e => e.venue === venue).length === 1 ? ' lone' : '');
       h.textContent = venue;
       list.appendChild(h);
     }
@@ -1465,7 +1521,9 @@ function renderFixtures() {
     b.addEventListener('click', () => { fixSel = ev.id; renderFixtures(); });
     list.appendChild(b);
   }
-  document.getElementById('fixBlurb').textContent = touchWords(eventById(fixSel).blurb);
+  document.getElementById('fixBlurb').textContent = touchWords(eventBlurb(eventById(fixSel), fixGoals));
+  fixEl.classList.toggle('football', eventById(fixSel).kind === 'goals');    // 'First to' is only for them
+  for (const n of FOOT_GOALS) document.getElementById('fixGoal' + n).className = fixGoals === n ? 'on' : '';
   // green once you have won the event at that level, red until you have
   for (const k of DIFF_KEYS) {
     const db = document.getElementById('fixDiff' + k);
@@ -1473,6 +1531,8 @@ function renderFixtures() {
     db.className = (won ? 'done' : 'todo') + (fixDiff[fixSel] === k ? ' on' : '');
     db.title = won ? 'Beaten at this level' : 'Not beaten at this level yet';
   }
+  document.getElementById('fixSetWord').textContent = eventById(fixSel).kind === 'rally' ? 'Sets' : 'Rounds';
+  for (const n of ROUND_CHOICES) document.getElementById('fixSet' + n).className = fixSets === n ? 'on' : '';
   // a real lobby to play against — otherwise there is nobody to ask, and it is
   // solo (vs AI) whether you like it or not
   const hasLobby = !!net.mode && playerCount() >= 2;
@@ -1509,13 +1569,19 @@ document.getElementById('fixGo').addEventListener('click', () => {
   // "by myself" skips the lobby entirely, even mid-multiplayer-session — no
   // ready-up, and nobody else in the game is drawn into it
   if (mg) toast('Finish the minigame first.');
-  else if (fixSolo) startCompetition(fixSel, fixSets, true, level, true);
-  else reqCompetition(fixSel, fixSets, fixAI, level);
+  else if (fixSolo) startCompetition(fixSel, fixSets, true, level, true, fixGoals);
+  else reqCompetition(fixSel, fixSets, fixAI, level, fixGoals);
 });
 document.getElementById('fixCancel').addEventListener('click', closeFixtures);
 document.getElementById('fixAI').addEventListener('click', () => { fixAI = !fixAI; renderFixtures(); });
 document.getElementById('fixModeMulti').addEventListener('click', () => { fixSolo = false; renderFixtures(); });
 document.getElementById('fixModeSolo').addEventListener('click', () => { fixSolo = true; renderFixtures(); });
+for (const n of ROUND_CHOICES)
+  document.getElementById('fixSet' + n).addEventListener('click', () => {
+    fixSets = n;
+    try { localStorage.setItem(ROUNDS_KEY, n); } catch (e) {}
+    renderFixtures();
+  });
 for (const k of DIFF_KEYS)
   document.getElementById('fixDiff' + k).addEventListener('click', () => {
     fixDiff[fixSel] = k;
@@ -1910,43 +1976,512 @@ function competeInteract(cand, grounded) {
 }
 
 // ==================== five-a-side football ====================
-// Ten players: you plus four team-mates against five. They chase the ball and
-// hoof it at the goal they are attacking — simple, but it plays like a match.
+// Five a side, with the places five-a-side has: a keeper, a man at the back, two
+// out wide and one up front. The device that referees (the lead) plays the match
+// out for everybody; the others draw what they are sent (see followMatch).
+// Along the pitch is measured from the middle towards the goal a side attacks, so
+// one set of numbers does for both: +25 is their goal line, -25 our own.
+const FOOT_GOALS = [3, 5, 10];                       // 'first to' on the fixtures board
+const FOOT_MINUTES = { 3: 5, 5: 8, 10: 12 };         // whoever leads by then has won
+const cleanGoals = n => FOOT_GOALS.includes(n) ? n : 5;
+function footTime(c) { return FOOT_MINUTES[c.target] * 60; }
+// With no word of a target, an older version of the game is asking: that plays to ten
+function askedGoals(o) { return o && o.goals === undefined ? 10 : cleanGoals(o && o.goals); }
+
+const FOOT_MOUTH = 3.6, FOOT_DRAG = 5.5, FOOT_TOUCH = 1.0;
+// Who the computer's players are, by how many of them a side has. Any humans are
+// free to roam, so it is the front man's place that is given up first.
+const FOOT_ROLES = [[], ['keeper'], ['keeper', 'back'], ['keeper', 'back', 'front'],
+  ['keeper', 'back', 'left', 'right'], ['keeper', 'back', 'left', 'right', 'front']];
+const FOOT_HOME = { keeper: [-23.8, 0], back: [-15, 0], left: [-10, -8.5], right: [-10, 8.5], front: [-8.2, 0] };
+const FOOT_HUMAN_HOME = [[-8.2, 0], [-10.5, -4.5], [-10.5, 4.5], [-15, -5], [-15, 5]];
+// What a level means on the pitch: seconds before they make up their mind and before
+// they get a foot in, how wide they shoot and pass (radians) and from how far out,
+// how closely they mark, how often the ball gets away from them, and the keeper's
+// speed (m/s), reaction (s) and how often he lets one through his hands
+const FOOT_LEVEL = {
+  easy:   { think: 0.6,  tackle: 0.8,  win: 0.45, err: 0.2,  range: 11, mark: 0.2,  loose: 0.28, keep: 2.7, react: 0.42, spill: 0.22 },
+  medium: { think: 0.32, tackle: 0.42, win: 0.6,  err: 0.11, range: 15, mark: 0.5,  loose: 0.1,  keep: 3.6, react: 0.29, spill: 0.1 },
+  hard:   { think: 0.14, tackle: 0.22, win: 0.72, err: 0.06, range: 18, mark: 0.75, loose: 0.03, keep: 4.4, react: 0.21, spill: 0.05 },
+};
+try { fixGoals = cleanGoals(+localStorage.getItem(GOALS_KEY)); } catch (e) {}
+for (const n of FOOT_GOALS)
+  document.getElementById('fixGoal' + n).addEventListener('click', () => {
+    fixGoals = n;
+    try { localStorage.setItem(GOALS_KEY, n); } catch (e) {}
+    renderFixtures();
+  });
+const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
 function kickoff() {
   const c = COMP.on;
   c.goals = { us: 0, them: 0 };
-  c.field.forEach((f, i) => {
-    f.team = i % 2;   // the same split on every device: evens Reds, odds Blues
-    // everyone keeps the spot they line up on, so a restart is just "go home"
-    const side = f.team === 0 ? -1 : 1, slot = i >> 1;
-    f.homeX = f.isAI ? PITCH.x + side * (6 + (i % 3) * 5) : PITCH.x + side * 8;
-    f.homeZ = f.isAI ? PITCH.z + ((i % 5) - 2) * 6 : PITCH.z + slot * 3;
+  const ai = [[], []], people = [0, 0];
+  c.field.forEach((f, i) => { f.team = i % 2; if (f.isAI) ai[f.team].push(f); });   // the same split on every device: evens Reds, odds Blues
+  const human = ai.map((l, t) => c.field.some(f => !f.isAI && f.team === t));
+  c.field.forEach(f => {
+    if (!f.isAI) { f.home = FOOT_HUMAN_HOME[(people[f.team]++ + (ai[f.team].length === 3 ? 1 : 0)) % 5]; return; }   // three have a front man of their own
+    const list = ai[f.team];
+    f.role = FOOT_ROLES[Math.min(5, list.length)][list.indexOf(f)] || 'front';
+    f.home = FOOT_HOME[f.role];
+    // with people on one side only, their team-mates are steady players at any level:
+    // it is the opposition that gets better or worse
+    f.lv = human[f.team] && !human[1 - f.team] ? 'medium' : c.diff;
+    f.run = 6.2 * f.pace / DIFFICULTY[c.diff].pace * DIFFICULTY[f.lv].pace;
   });
-  formUp();
-  toast(`You are with the ${TEAM_KIT[c.field.find(f => f.isMe).team].name} — first to ${c.ev.target} goals.`);
+  c.m = null;
+  formUp((c.setNo + 1) % 2);
+  toast(`You are with the ${TEAM_KIT[c.field.find(f => f.isMe).team].name} — first to ${c.target} goals. ${TEAM_KIT[c.m.side].name} to kick off.`);
 }
-// Kickoff shape: ball on the centre spot, everyone back where they started.
-// Used both to set the match up and to restart it after a goal, so a scrum in
-// front of one goal does not simply carry on from where it left off.
-function formUp() {
+// Everyone back in their own half and the ball on the centre spot, for the start and
+// after each goal. `side` has the kick-off.
+function formUp(side) {
   const c = COMP.on;
   resetBall();
+  c.m = { n: c.m ? c.m.n + 1 : 1, st: 'set', kind: 'kick-off', side, x: PITCH.x, z: PITCH.z, t: 0,
+          team: side, by: null, to: null, at: -9, now: c.m ? c.m.now : 0, still: 0, hold: null, go: [null, null], think: [0, 0.05] };
+  let taker = false;
   for (const f of c.field) {
-    if (f.homeX === undefined) continue;
-    if (f.isMe) {
-      pos.set(f.homeX, PLAYER.height, f.homeZ);
+    if (!f.home) continue;
+    const s = f.team ? -1 : 1;
+    let [u, w] = f.home;
+    if (f.team === side && !taker && !f.gone && (!f.isAI || f.role === 'front') && f.home[0] === -8.2) { taker = true; u = -1.7; }
+    if (f.isAI) {
+      f.px = PITCH.x + u * s; f.pz = PITCH.z + w * s;
+      f.vx = f.vz = 0; f.tx = f.px; f.tz = f.pz;
+      f.cool = f.slow = f.tk = 0; f.job = 'hold'; f.rest = true; f.spotAt = 0; f.sx = undefined;
+      f.head = s > 0 ? Math.PI / 2 : -Math.PI / 2;      // facing the goal they attack
+      if (f.av) footPose(f, 0);
+    } else if (f.isMe) {
+      pos.set(PITCH.x + u * s, PLAYER.height, PITCH.z + w * s);
       vel.y = 0;
-      yaw = f.team === 0 ? -Math.PI / 2 : Math.PI / 2;   // facing the goal you attack
-      continue;
+      yaw = s > 0 ? -Math.PI / 2 : Math.PI / 2;
     }
-    if (!f.av) continue;
-    f.px = f.homeX;
-    f.pz = f.homeZ;
-    f.av.group.position.set(f.px, 0, f.pz);
-    f.av.group.rotation.y = f.team === 0 ? Math.PI / 2 : -Math.PI / 2;  // facing the goal they attack
-    f.cool = 0;
+    if (!f.isAI) f.px = undefined;
   }
 }
+// The ball is out: say whose it is
+function footSay(kind, side) { toast(`${kind[0].toUpperCase()}${kind.slice(1)} to the ${TEAM_KIT[side].name}.`); }
+
+// Stand, jog or run: legs and arms in time with the ground covered
+function footPose(f, dt) {
+  const v = Math.hypot(f.vx, f.vz), g = f.av.group, k = Math.min(1, v / 5);
+  g.position.set(f.px, 0, f.pz);
+  g.rotation.y = f.head;
+  f.walk = (f.walk || 0) + v * 1.55 * dt;
+  const swing = Math.sin(f.walk) * 0.75 * k * (f.av.stride || 1);
+  const kick = f.kickT > 0 ? Math.sin((1 - f.kickT / 0.3) * Math.PI) * 1.1 : 0;
+  if (f.kickT > 0) f.kickT -= dt;
+  f.av.legs[0].rotation.x = kick ? -kick : swing;
+  f.av.legs[1].rotation.x = kick ? kick * 0.3 : -swing;
+  f.av.arms[0].rotation.x = -swing * 0.9 - (f.arms || 0);
+  f.av.arms[1].rotation.x = swing * 0.9 - (f.arms || 0);
+  if (f.arms) clearHead(f.av);
+  fitSkirt(f.av);
+}
+
+// ---- where the ball will be ----
+const footSpot = { x: 0, z: 0 };
+function ballIn(t) {
+  const v = Math.hypot(ball.vx, ball.vz);
+  if (v < 0.05) { footSpot.x = ball.x; footSpot.z = ball.z; return footSpot; }
+  const s = v > FOOT_DRAG * t ? v * t - FOOT_DRAG * t * t / 2 : v * v / (2 * FOOT_DRAG);
+  footSpot.x = ball.x + ball.vx / v * s; footSpot.z = ball.z + ball.vz / v * s;
+  return footSpot;
+}
+// How long somebody running at v needs to get to it. The spot is left in footSpot.
+function footReach(f, v) {
+  for (let t = 0; t < 2.6; t += 0.2) {
+    const b = ballIn(t);
+    if (Math.hypot(b.x - f.px, b.z - f.pz) - 0.6 <= v * t) return t;
+  }
+  const b = ballIn(2.6);
+  return Math.max(2.6, Math.hypot(b.x - f.px, b.z - f.pz) / v);
+}
+function footNear(list, x, z, not) {
+  let d = 99;
+  for (const o of list) if (o !== not) d = Math.min(d, Math.hypot(o.px - x, o.pz - z));
+  return d;
+}
+// How much room a ball along the ground from a to b has: the closest opponent to the
+// line, less what they can cover while it is on its way. Below nought it is cut out.
+function footLane(ax, az, bx, bz, foes) {
+  const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1;
+  let room = 6;
+  for (const o of foes) {
+    const along = ((o.px - ax) * dx + (o.pz - az) * dz) / l;
+    if (along < 0 || along > l + 0.5) continue;
+    room = Math.min(room, Math.abs((o.px - ax) * dz - (o.pz - az) * dx) / l - 0.8 - along * 0.1);
+  }
+  return room;
+}
+
+// ---- the match itself, on the lead's device ----
+function footMatch(c, dt) {
+  const m = c.m;
+  m.now += dt;
+  const men = [];
+  for (const f of c.field) {
+    if (f.gone) continue;
+    if (!f.isAI) {                                     // a person: go by where they are
+      const p = entrantAt(f), put = f.px === undefined || Math.hypot(p.x - f.px, p.z - f.pz) > 3, k = Math.min(1, dt * 7);
+      f.vx = put ? 0 : f.vx + ((p.x - f.px) / Math.max(dt, 1e-3) - f.vx) * k;
+      f.vz = put ? 0 : f.vz + ((p.z - f.pz) / Math.max(dt, 1e-3) - f.vz) * k;
+      f.px = p.x; f.pz = p.z;
+    } else if (f.vx === undefined || f.head === undefined) {   // I have only just taken over as referee
+      f.vx = f.vz = 0; f.tx = f.px; f.tz = f.pz; f.cool = f.slow = f.tk = 0; f.head = f.av.group.rotation.y; f.job = 'hold'; f.spotAt = 0;
+    }
+    men.push(f);
+  }
+  const sides = [men.filter(f => !f.team), men.filter(f => f.team)];
+  // twice ten times a second they look about them; the running in between is smooth
+  for (const t of [0, 1]) if ((m.think[t] -= dt) <= 0) { m.think[t] = 0.1; footThink(c, t, sides[t], sides[1 - t]); }
+  if (m.st === 'goal' || m.st === 'out') footDead(c, dt);
+  else if (m.st === 'set') footSet(c, dt, sides);
+  else footLive(c, dt, sides);
+  if (COMP.on !== c || c.m !== m) return;
+  for (const f of men) if (f.isAI && f.av) footRun(c, f, men, dt);
+  ball.mesh.position.set(ball.x, ball.r, ball.z);
+  ball.mesh.rotation.x += ball.vz * dt / ball.r;
+  ball.mesh.rotation.z -= ball.vx * dt / ball.r;
+}
+function footRoll(dt) {
+  const v = Math.hypot(ball.vx, ball.vz);
+  if (v < 0.05) { ball.vx = ball.vz = 0; return; }
+  const k = Math.max(0, 1 - FOOT_DRAG * dt / v);
+  ball.vx *= k; ball.vz *= k;
+  ball.x += ball.vx * dt; ball.z += ball.vz * dt;
+}
+// Somebody has sent it on its way
+function footHit(c, f, vx, vz, to) {
+  const m = c.m;
+  ball.vx = vx; ball.vz = vz;
+  m.by = f; m.team = f.team; m.at = m.now; m.to = to || null; m.still = 0;
+  if (m.st === 'set') { m.st = 'play'; f.cool = Math.max(f.cool || 0, 0.9); }
+}
+// A person kicking, whether by running into it or by pressing E
+function footKick(c, f, vx, vz) {
+  const m = c.m;
+  if (!f || f.gone || !m || m.st === 'goal' || m.st === 'out' || m.hold || c.phase !== 'run') return false;
+  if (m.st === 'set' && (m.side !== f.team || m.t < 0.4)) return false;
+  footHit(c, f, vx, vz);
+  return true;
+}
+function footPeople(c, sides) {
+  if (Math.hypot(ball.vx, ball.vz) >= 6) return;
+  for (const l of sides) for (const f of l) {
+    if (f.isAI) continue;
+    const dx = ball.x - f.px, dz = ball.z - f.pz, d = Math.hypot(dx, dz) || 1;
+    if (d < ball.r + PLAYER.radius + 0.1 && footKick(c, f, dx / d * 9, dz / d * 9)) return;
+  }
+}
+function footLive(c, dt, sides) {
+  const m = c.m;
+  m.still += dt;
+  if (m.hold) {                                        // in the keeper's hands
+    const f = m.hold.f, s = f.team ? -1 : 1;
+    ball.vx = ball.vz = 0;
+    ball.x = f.px + s * 0.55; ball.z = f.pz;
+    if ((m.hold.t -= dt) <= 0) { m.hold = null; f.arms = 0; footPass(c, f, sides[f.team], sides[1 - f.team], true); }
+    return;
+  }
+  footRoll(dt);
+  footPeople(c, sides);
+  for (const l of sides) for (const f of l) if (f.isAI) footTouch(c, f, sides[f.team], sides[1 - f.team], dt);
+  const x = ball.x - PITCH.x, z = ball.z - PITCH.z;
+  if (Math.abs(x) > PITCH.hw) {
+    const end = x > 0 ? 0 : 1;                         // the side attacking this end
+    if (Math.abs(z) < FOOT_MOUTH) {
+      if (end) c.goals.them++; else c.goals.us++;
+      toast(`⚽ GOAL for the ${TEAM_KIT[end].name}! ${c.goals.us} — ${c.goals.them}`);
+      m.st = 'goal'; m.side = 1 - end; m.t = 2.4;
+      return;
+    }
+    const s = x > 0 ? 1 : -1, wide = z > 0 ? 1 : -1;
+    if (m.team === end) footOut(m, 'goal kick', 1 - end, s * (PITCH.hw - 3.5), wide * 2.5);
+    else footOut(m, 'corner', end, s * (PITCH.hw - 0.4), wide * (PITCH.hd - 0.4));
+  } else if (Math.abs(z) > PITCH.hd)
+    footOut(m, 'kick-in', 1 - m.team, clampTo(x, 1 - PITCH.hw, PITCH.hw - 1), Math.sign(z) * (PITCH.hd - 0.2));
+}
+function footOut(m, kind, side, x, z) {
+  Object.assign(m, { st: 'out', kind, side, x: PITCH.x + x, z: PITCH.z + z, t: 0.8, to: null });
+  footSay(kind, side);
+}
+// It is over the line: let it run on, into the net or up to the rope, then restart
+function footDead(c, dt) {
+  const m = c.m, goal = m.st === 'goal';
+  footRoll(dt);
+  if (goal) { ball.vx *= 0.9; ball.vz *= 0.9; ball.z = clampTo(ball.z, PITCH.z - 3.3, PITCH.z + 3.3); }
+  ball.x = clampTo(ball.x, PITCH.x - PITCH.hw - (goal ? 1.4 : 1.5), PITCH.x + PITCH.hw + (goal ? 1.4 : 1.5));
+  if (!goal) ball.z = clampTo(ball.z, PITCH.z - PITCH.hd - 1.2, PITCH.z + PITCH.hd + 1.2);
+  if ((m.t -= dt) > 0) return;
+  if (goal) { formUp(m.side); return; }
+  m.st = 'set'; m.t = 0; m.team = m.side; m.go = [null, null];
+  ball.x = m.x; ball.z = m.z; ball.vx = ball.vz = 0;
+}
+// A dead ball waits for one of the side it belongs to. A person near it gets the first
+// go; after nine seconds with nobody willing, play simply goes on.
+function footSet(c, dt, sides) {
+  const m = c.m, mates = sides[m.side], foes = sides[1 - m.side];
+  m.x = clampTo(m.x, PITCH.x - PITCH.hw + 0.2, PITCH.x + PITCH.hw - 0.2); m.z = clampTo(m.z, PITCH.z - PITCH.hd + 0.2, PITCH.z + PITCH.hd - 0.2);
+  ball.x = m.x; ball.z = m.z; ball.vx = ball.vz = 0;
+  m.t += dt;
+  footPeople(c, sides);
+  if (m.st !== 'set') return;
+  const f = m.go[m.side];
+  if (f && f.isAI && m.t > 1.2 && Math.hypot(f.px - ball.x, f.pz - ball.z) < 1.1) { footPass(c, f, mates, foes, true); return; }
+  if (m.t > 9) { m.st = 'play'; m.still = 9; }
+}
+
+// ---- ten times a second: who does what ----
+function footThink(c, team, mates, foes) {
+  const m = c.m, s = team ? -1 : 1, ours = m.team === team, dead = m.st !== 'play';
+  const bu = (ball.x - PITCH.x) * s, bw = (ball.z - PITCH.z) * s;
+  const out = mates.filter(f => f.isAI && f.role !== 'keeper'), keeper = mates.find(f => f.role === 'keeper');
+  const put = (f, u, w) => {
+    f.tx = PITCH.x + clampTo(u, -23.5, 23.5) * s; f.tz = PITCH.z + clampTo(w, -14.6, 14.6) * s;
+  };
+  // --- who goes for the ball: whoever is there first, and they stick at it ---
+  const was = m.go[team];
+  let go = null, best = 1e9;
+  if (m.st === 'set') {
+    if (m.side === team) {
+      const list = m.kind === 'goal kick' && keeper ? [keeper] : out.length ? out : keeper ? [keeper] : [];
+      for (const f of list) { const d = Math.hypot(f.px - ball.x, f.pz - ball.z) - (f === was ? 2 : 0); if (d < best) { best = d; go = f; } }
+      const person = mates.some(f => !f.isAI && (m.kind === 'kick-off' ? !out.some(o => o.role === 'front') : Math.hypot(f.px - ball.x, f.pz - ball.z) < best + 1));
+      if (person && m.kind !== 'goal kick' && m.t < 4.5) go = null;
+    }
+  } else if (m.st === 'play' && !m.hold) {
+    let theirs = false;                                // a person on our side has it, or is off to get it
+    for (const f of out) {
+      const t = footReach(f, f.run) - (f === was ? 0.35 : 0) - (f === m.to ? 0.8 : 0);
+      if (t < best) { best = t; go = f; }
+    }
+    for (const f of mates) {
+      if (f.isAI) continue;
+      const dx = ball.x - f.px, dz = ball.z - f.pz, d = Math.hypot(dx, dz) || 1, to = (f.vx * dx + f.vz * dz) / d;
+      if (m.still < 2.2 && (d < 2.6 || (m.by === f && d < 7) || (m.to === f && d < 12) || (to > 2.5 && footReach(f, 7) < best + 0.3))) theirs = true;
+    }
+    if (theirs) go = null;
+    // the keeper comes out only for what he is sure to reach first
+    if (keeper && bu < -15 && Math.abs(bw) < 8 && Math.hypot(ball.vx, ball.vz) < 7) {
+      const t = footReach(keeper, 5), d = Math.min(...foes.map(o => footReach(o, 6.5)));
+      if (t < d - 0.25 && t < best + 0.2 && !theirs) go = keeper;
+    }
+  }
+  m.go[team] = go;
+  // --- the second man stands off, between the ball and our goal ---
+  let cover = null;
+  if (!ours && !dead) {
+    let d = 1e9;
+    for (const f of out) {
+      if (f === go) continue;
+      const k = Math.hypot(f.px - PITCH.x - (bu - 4.5) * s, f.pz - PITCH.z - bw * 0.65 * s) + (f.role === 'front' ? 6 : 0) - (f.job === 'cover' ? 2 : 0);
+      if (k < d) { d = k; cover = f; }
+    }
+  }
+  // --- everybody else keeps the shape, which moves up, back and across with the ball ---
+  const marked = new Set(), push = ours ? 3.5 : -3;
+  for (const f of out) {
+    f.job = f === go ? 'go' : f === cover ? 'cover' : 'hold';
+    if (m.st === 'goal' || (m.st === 'set' && m.kind === 'kick-off')) { if (f !== go) put(f, ...f.home); continue; }
+    if (f === go) continue;
+    if (f === cover) { put(f, bu - 4.5, bw * 0.65); continue; }
+    let u, w;
+    if (f.role === 'back') { u = clampTo(bu * 0.55 - 10 + push, -20, 5); w = bw * 0.35; }
+    else if (f.role === 'front') { u = clampTo(bu * 0.55 + 7 + push, -7, 19); w = ours ? -bw * 0.45 : bw * 0.3; }
+    else {
+      const side = f.role === 'left' ? -1 : 1, far = bw * side < 0;
+      u = clampTo(bu * 0.65 + (ours ? (far ? 8.5 : 3.5) : far ? -6 : -3), -17, 18);   // never all in a row
+      w = side * (ours ? 10.5 : 7) + bw * (ours ? 0.12 : 0.35);
+    }
+    const lv = FOOT_LEVEL[f.lv];
+    if (ours) {                                        // find some room, and a line to the man on the ball
+      if (m.now > f.spotAt || f.sx === undefined) {
+        f.spotAt = m.now + 0.7 + compRand() * 0.6;
+        let top = -1e9;
+        for (const [a, b] of FOOT_LOOK) {
+          const x = PITCH.x + clampTo(u + a, -21, 21) * s, z = PITCH.z + clampTo(w + b, -13.8, 13.8) * s;
+          const v = Math.min(6, footNear(foes, x, z)) * 0.6 + clampTo(footLane(ball.x, ball.z, x, z, foes), -1, 2) * 1.1 +
+                    Math.min(7, footNear(mates, x, z, f)) * 0.45 - Math.hypot(a, b) * 0.22 + (Math.hypot(a - f.sx, b - f.sz) < 0.1 ? 0.9 : 0);
+          if (v > top) { top = v; f.nx = a; f.nz = b; }
+        }
+        f.sx = f.nx; f.sz = f.nz;
+      }
+      u += f.sx; w += f.sz;
+    } else {                                           // pick somebody up, goal side of them
+      f.sx = undefined;
+      const x = PITCH.x + u * s, z = PITCH.z + w * s;
+      let who = null, d = 11;
+      for (const o of foes) {
+        if (o === m.by || o.role === 'keeper' || marked.has(o)) continue;
+        const k = Math.hypot(o.px - x, o.pz - z) - (o === f.man ? 1.5 : 0);
+        if (k < d) { d = k; who = o; }
+      }
+      f.man = who;
+      if (who) {
+        marked.add(who);
+        const ou = (who.px - PITCH.x) * s, ow = (who.pz - PITCH.z) * s;
+        u += (ou - 2 - u) * lv.mark; w += (ow * 0.88 - w) * lv.mark;
+      }
+    }
+    if (m.st === 'set' && m.side !== team) {           // give them room at a dead ball
+      const d = Math.hypot(u - bu, w - bw);
+      if (d < 5) { const k = 5 / Math.max(d, 0.1); u = bu + (u - bu) * k - (d < 0.1 ? 5 : 0); w = bw + (w - bw) * k; }
+    }
+    put(f, u, w);
+  }
+  if (keeper) keeper.job = go === keeper ? 'go' : 'keep';
+}
+const FOOT_LOOK = [[0, 0], [4, 0], [-4, 0], [0, 3.5], [0, -3.5], [3.5, 3], [3.5, -3], [7, 0]];
+
+// The keeper stays on his line, square to the ball, and gets across to a shot
+function footKeep(c, f, dt) {
+  const m = c.m, s = f.team ? -1 : 1, lv = FOOT_LEVEL[f.lv];
+  const bu = (ball.x - PITCH.x) * s + 25, bw = (ball.z - PITCH.z) * s, vu = ball.vx * s, vw = ball.vz * s;   // from his own line
+  let u = -24.2 + clampTo((14 - bu) * 0.12, 0, 1.4), w = clampTo(bw * 1.8 / Math.max(3, bu * 0.45), -2.7, 2.7);
+  const shot = vu < -5 && m.st === 'play' && m.team !== f.team;
+  f.seen = shot ? (f.seen || 0) + dt : 0;
+  if (shot && f.seen > lv.react) {
+    const t = Math.max(0, bu - 0.8) / -vu, at = bw + vw * t;
+    if (Math.abs(at) < FOOT_MOUTH + 1) { u = -24.4; w = clampTo(at, -3.4, 3.4); }
+  }
+  f.tx = PITCH.x + u * s; f.tz = PITCH.z + w * s;
+  f.arms = m.hold && m.hold.f === f ? 1.1 : shot ? 0.9 : 0;
+}
+
+// ---- feet on the ball ----
+function footTouch(c, f, mates, foes, dt) {
+  const m = c.m, lv = FOOT_LEVEL[f.lv];
+  f.cool = Math.max(0, f.cool - dt);
+  f.slow = Math.max(0, f.slow - dt);
+  if (m.st !== 'play' || m.hold) return;
+  const d = Math.hypot(ball.x - f.px, ball.z - f.pz), v = Math.hypot(ball.vx, ball.vz);
+  if (f.role === 'keeper') {
+    if (d > 1.15 || f.cool > 0) return;
+    if (m.team !== f.team && v > 7 && compRand() < lv.spill) { f.cool = 0.6; return; }
+    m.hold = { f, t: 1.1 };                            // and he has it
+    m.by = f; m.team = f.team; m.at = m.now; m.to = null; m.still = 0;
+    return;
+  }
+  if (d > FOOT_TOUCH || f.cool > 0) { if (d > 1.7) f.tk = 0; return; }
+  const rival = m.by && m.by !== f && m.by.team !== f.team && Math.hypot(ball.x - m.by.px, ball.z - m.by.pz) < 1.9;
+  if (m.by && m.by !== f && m.by.team === f.team && !m.by.isAI && m.now - m.at < 0.6) return;   // not off a team-mate's toes
+  if (rival) {                                         // somebody has it: a foot in, sooner or later
+    if ((f.tk += dt) < lv.tackle) return;
+    f.tk = 0;
+    if (compRand() > lv.win) { f.cool = 0.8; f.slow = 0.6; return; }
+    m.by.cool = Math.max(m.by.cool || 0, 0.7); m.by.slow = 0.5;
+  } else if (v > 11 && m.to !== f && compRand() < 0.5) { f.cool = 0.25; return; }   // too hot to stop
+  if (m.by !== f || m.now - m.at > 1.5) f.got = m.now;
+  const s = f.team ? -1 : 1, gx = PITCH.x + PITCH.hw * s, near = footNear(foes, f.px, f.pz), held = m.now - f.got;
+  if (m.by !== f && compRand() < lv.loose) {           // it gets away from him
+    const a = Math.atan2(gx - ball.x, PITCH.z - ball.z) + (compRand() - 0.5) * 2.4;
+    f.cool = 0.5; footHit(c, f, Math.sin(a) * 6.5, Math.cos(a) * 6.5); return;
+  }
+  if (held >= lv.think || (near < 1.8 && held >= lv.think * 0.4)) {
+    if (footShoot(c, f, mates, foes, near)) return;
+    if (held > 0.25 && footPass(c, f, mates, foes, false, near, held)) return;
+  }
+  // carry it: the open way forward, in short touches
+  const on = Math.atan2(gx - ball.x, (PITCH.z - ball.z) * 0.9);
+  let turn = 0, top = -1e9;
+  for (const a of [0, 0.5, -0.5, 1, -1, 1.7, -1.7]) {
+    const x = ball.x + Math.sin(on + a) * 3.2, z = ball.z + Math.cos(on + a) * 3.2;
+    let k = Math.cos(a) * 1.5 + Math.min(4.5, footNear(foes, x, z)) * 0.75;
+    if (Math.abs(z - PITCH.z) > PITCH.hd - 1.2 || Math.abs(x - PITCH.x) > PITCH.hw - 1) k -= 4;
+    if (Math.abs(turnBy(on + a - f.head)) > 2) k -= 0.8;
+    if (k > top) { top = k; turn = a; }
+  }
+  const go = f.run * 0.84 + (near > 4 ? 2 : 1.1);
+  f.cool = 0.24;
+  footHit(c, f, Math.sin(on + turn) * go, Math.cos(on + turn) * go);
+}
+function footShoot(c, f, mates, foes, near) {
+  const s = f.team ? -1 : 1, lv = FOOT_LEVEL[f.lv], gx = PITCH.x + PITCH.hw * s;
+  const u = (gx - ball.x) * s, w = Math.abs(ball.z - PITCH.z), d = Math.hypot(u, Math.max(0, w - 2));
+  if (d > lv.range || u < 0.3 || w > u * 1.7 + 2.5) return false;
+  const keeper = foes.find(o => o.role === 'keeper'), others = foes.filter(o => o !== keeper);
+  let aim = 0, top = -1e9;
+  for (const z of [-2.6, 0, 2.6]) {                    // the open side of the keeper, past the rest
+    const room = Math.min(1.2, footLane(ball.x, ball.z, gx, PITCH.z + z, others));
+    const k = room * 2 + (keeper ? Math.min(3.5, Math.abs(keeper.pz - PITCH.z - z)) : 2);
+    if (k > top) { top = k; aim = z; }
+  }
+  if (top < 1.6 && d > 6) return false;                // nothing on
+  if (d > 9 && near > 3 && compRand() < 0.55) return false;   // room to get closer first
+  const a = Math.atan2(gx - ball.x, PITCH.z + aim - ball.z) + (compRand() + compRand() - 1) * lv.err * 1.5;
+  const power = 14 + compRand() * 3 + d * 0.15;
+  f.cool = 0.9; f.kickT = 0.3;
+  footHit(c, f, Math.sin(a) * power, Math.cos(a) * power);
+  return true;
+}
+// To the best placed of the others. must: it has to go somewhere (a keeper, a restart)
+function footPass(c, f, mates, foes, must, near = 9, held = 9) {
+  const s = f.team ? -1 : 1, lv = FOOT_LEVEL[f.lv];
+  let who = null, top = -1e9;
+  for (const o of mates) {
+    if (o === f || (o.role === 'keeper' && !(near < 2 && (f.px - PITCH.x) * s < -8))) continue;
+    const x = o.px + o.vx * 0.45, z = o.pz + o.vz * 0.45, d = Math.hypot(x - ball.x, z - ball.z);
+    if (d < 3.5 || d > (must ? 30 : 21)) continue;
+    const lane = footLane(ball.x, ball.z, x, z, foes);
+    if (lane < (f.lv === 'easy' ? -0.7 : 0) && !must) continue;
+    const k = clampTo(lane, -2, 2) * 0.7 + Math.min(6, footNear(foes, x, z)) * 0.3 + clampTo((x - f.px) * s, -8, 12) * 0.13 -
+              (d > 15 ? 0.4 : 0) + (o.isAI ? 0 : 0.7);
+    if (k > top) { top = k; who = o; f.ax = x; f.az = z; }
+  }
+  // happy on the ball with room in front, keener to be rid of it the closer they get
+  if (!must && (!who || top < (near < 2.2 ? 1 : 2.7) - Math.min(1.2, held * 0.45))) return false;
+  if (!who) {                                          // nobody: up the wing with it
+    f.ax = PITCH.x + 6 * s; f.az = PITCH.z + (f.pz > PITCH.z ? 9 : -9);
+    if (Math.hypot(f.ax - ball.x, f.az - ball.z) < 4) f.ax += 9 * s;
+  }
+  const d = Math.hypot(f.ax - ball.x, f.az - ball.z);
+  const a = Math.atan2(f.ax - ball.x, f.az - ball.z) + (compRand() + compRand() - 1) * lv.err * 0.75;
+  const v = Math.min(18, Math.sqrt(22 + 2 * FOOT_DRAG * d));
+  f.cool = 0.8; f.kickT = 0.3;
+  footHit(c, f, Math.sin(a) * v, Math.cos(a) * v, who);
+  return true;
+}
+
+// ---- running: up to speed and round corners like somebody with a body to move ----
+function footRun(c, f, men, dt) {
+  const m = c.m, chase = f.job === 'go' && m.st !== 'goal';
+  let top = f.run * (chase ? 1 : 0.86);
+  if (f.role === 'keeper' && !chase) { footKeep(c, f, dt); top = f.seen > 0 ? FOOT_LEVEL[f.lv].keep : 3.2; }
+  if (chase) {
+    if (m.st === 'play' && m.by === f) { top *= 0.88; ballIn(0.15); } else footReach(f, f.run);
+    f.tx = clampTo(footSpot.x, PITCH.x - PITCH.hw - 0.5, PITCH.x + PITCH.hw + 0.5);
+    f.tz = clampTo(footSpot.z, PITCH.z - PITCH.hd - 0.5, PITCH.z + PITCH.hd + 0.5);
+    if (m.st === 'set') { f.tx -= Math.sign(ball.x - PITCH.x || (f.team ? -1 : 1)) * -0.55; if (m.kind === 'kick-in') f.tz = ball.z + Math.sign(ball.z - PITCH.z) * 0.6; }
+  }
+  if (m.hold && m.hold.f === f) { f.tx = f.px; f.tz = f.pz; }
+  const dx = f.tx - f.px, dz = f.tz - f.pz, d = Math.hypot(dx, dz);
+  // once there they stay put until it is worth moving again: no shuffling on the spot
+  f.rest = f.role === 'keeper' ? d < 0.12 : chase ? d < 0.15 : d < (f.rest ? 1.4 : 0.4);
+  if (f.slow > 0) top *= 0.4;
+  const want = f.rest ? 0 : chase && m.st === 'play' ? top : Math.min(top, d * 2.2 + 0.3);
+  let wx = d > 0.01 ? dx / d * want : 0, wz = d > 0.01 ? dz / d * want : 0;
+  // room for each other
+  for (const o of men) {
+    if (o === f) continue;
+    const ox = f.px - o.px, oz = f.pz - o.pz, g = Math.hypot(ox, oz) || 0.01;
+    const r = chase ? (o.team === f.team ? 1.8 : 0.95) : o.team === f.team ? 2.8 : 1.5;
+    if (g < r) { const k = (1 - g / r) * (chase ? 3 : 5); wx += ox / g * k; wz += oz / g * k; }
+    if (g < 0.75) { const k = (0.75 - g) * Math.min(1, dt * 12); f.px += ox / g * k; f.pz += oz / g * k; }
+  }
+  const ax = wx - f.vx, az = wz - f.vz, a = Math.hypot(ax, az), can = (f.role === 'keeper' ? 26 : 13) * dt;
+  const k = a > can ? can / a : 1;
+  f.vx += ax * k; f.vz += az * k;
+  f.px = clampTo(f.px + f.vx * dt, PITCH.x - PITCH.hw - 1, PITCH.x + PITCH.hw + 1);
+  f.pz = clampTo(f.pz + f.vz * dt, PITCH.z - PITCH.hd - 1, PITCH.z + PITCH.hd + 1);
+  // facing where they run; watching the ball when they stand, and the keeper always
+  const run = Math.hypot(f.vx, f.vz) > 1.3 && f.role !== 'keeper';
+  const face = run ? Math.atan2(f.vx, f.vz) : Math.atan2(ball.x - f.px, ball.z - f.pz);
+  f.head += clampTo(turnBy(face - f.head), -7 * dt, 7 * dt);
+  footPose(f, dt);
+}
+
 function updateGoals(dt) {
   const c = COMP.on;
   if (!c.goals) kickoff();
@@ -1954,67 +2489,16 @@ function updateGoals(dt) {
   // — a real client's copy of the ball and the AI would otherwise run its own
   // physics on its own timing and its own dice, and every device would end up
   // with a different score. A client instead just glides its own ball and
-  // forwards toward whatever the host broadcasts (see applySportSnapshot).
-  const follows = !isLead(c);
-  if (follows) followMatch(c, dt);
-  if (!follows) {
-    const before = { us: c.goals.us, them: c.goals.them };
-    for (const f of c.field) {
-      if (!f.isAI || !f.av) continue;
-      const attackX = PITCH.x + (f.team === 0 ? PITCH.hw : -PITCH.hw);
-      // the two nearest to the ball chase it; the rest hold a shape
-      const dToBall = Math.hypot(f.px - ball.x, f.pz - ball.z);
-      const chasing = c.field.filter(o => o.isAI && o.team === f.team)
-                             .sort((a, b) => Math.hypot(a.px - ball.x, a.pz - ball.z)
-                                           - Math.hypot(b.px - ball.x, b.pz - ball.z))
-                             .slice(0, 2).includes(f);
-      let tx, tz;
-      if (chasing) { tx = ball.x; tz = ball.z; }
-      else { tx = (ball.x + attackX) / 2; tz = PITCH.z + (f.pz - PITCH.z) * 0.8; }
-      const dx = tx - f.px, dz = tz - f.pz, d = Math.hypot(dx, dz) || 1;
-      const sp = (chasing ? 6.2 : 4.4) * f.pace;
-      f.px += (dx / d) * sp * dt;
-      f.pz += (dz / d) * sp * dt;
-      f.px = Math.max(PITCH.x - PITCH.hw, Math.min(PITCH.x + PITCH.hw, f.px));
-      f.pz = Math.max(PITCH.z - PITCH.hd, Math.min(PITCH.z + PITCH.hd, f.pz));
-      f.av.group.position.set(f.px, 0, f.pz);
-      f.av.group.rotation.y = Math.atan2(dx, dz);
-      f.walk = (f.walk || 0) + dt * 8;
-      const swing = Math.sin(f.walk) * 0.5;
-      f.av.legs[0].rotation.x = swing; f.av.legs[1].rotation.x = -swing;
-      // a boot at goal when they get to it
-      f.cool = Math.max(0, (f.cool || 0) - dt);
-      if (dToBall < 1.3 && f.cool <= 0) {
-        f.cool = 0.6;
-        const gx = attackX - ball.x, gz = PITCH.z - ball.z;
-        const gd = Math.hypot(gx, gz) || 1;
-        const power = 9 + compRand() * 7;
-        ball.vx = (gx / gd) * power + (compRand() - 0.5) * 3;
-        ball.vz = (gz / gd) * power + (compRand() - 0.5) * 3;
-      }
-    }
-    updateBall(dt);                                  // the match drives the ball itself
-    // updateBall resets the ball to the centre when it goes in; spot the change
-    if (ball.x === PITCH.x && ball.z === PITCH.z && (ball.vx === 0 && ball.vz === 0)) {
-      if (c.lastBallAt && Math.abs(c.lastBallAt[0] - PITCH.x) > PITCH.hw - 1.5) {
-        if (c.lastBallAt[0] > PITCH.x) c.goals.us++; else c.goals.them++;
-        toast(`⚽ ${c.goals.us} — ${c.goals.them}`);
-      }
-    }
-    c.lastBallAt = [ball.x, ball.z];
-    if (c.goals.us !== before.us || c.goals.them !== before.them) {
-      formUp();
-      c.lastBallAt = [ball.x, ball.z];   // the restart is not another goal
-    }
-  }
-  const reached = c.ev.target && (c.goals.us >= c.ev.target || c.goals.them >= c.ev.target);
-  if (!follows && (reached || c.elapsed >= c.ev.dur)) {
+  // forwards toward whatever the host broadcasts (see followMatch).
+  if (!isLead(c)) { followMatch(c, dt); return; }
+  footMatch(c, dt);
+  const reached = c.goals.us >= c.target || c.goals.them >= c.target;
+  if (reached || c.elapsed >= footTime(c)) {
     const mates = c.field.filter(f => f.team === 0);
     const opp = c.field.filter(f => f.team === 1);
     mates.forEach(f => f.score = c.goals.us);
     opp.forEach(f => f.score = c.goals.them);
     c.results = c.goals.us >= c.goals.them ? [...mates, ...opp] : [...opp, ...mates];
-    toast(`${reached ? 'Full time' : 'Time up'}: ${c.goals.us} — ${c.goals.them}`);
     finishSet();
   }
 }

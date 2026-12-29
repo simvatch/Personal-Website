@@ -137,7 +137,7 @@ const DAY = (() => {
       beams.setMatrixAt(n++, spot.matrix);
     };
     for (const v of vehicles) if (!v.hidden) put(v.mesh.position.x, v.mesh.position.z, Math.cos(v.yaw), -Math.sin(v.yaw), v.yaw);
-    for (const c of worldCars) if (c.driver) put(c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw), c.yaw - Math.PI / 2);
+    for (const c of worldCars) if (c.driver && !c.away) put(c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw), c.yaw - Math.PI / 2);
     beams.count = n;
     beams.instanceMatrix.needsUpdate = true;
     beamM.opacity = day.night * 0.42;
