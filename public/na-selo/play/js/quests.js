@@ -5,17 +5,42 @@
 // ---------- NPCs ----------
 const npcs = [];
 
+const BUBBLE = { font: 42, line: 50, padX: 30, padY: 22, tail: 26, size: 0.010 };
+// A long line is split into two or three of much the same length
+function bubbleLines(text) {
+  const n = Math.min(3, Math.ceil(text.length / 34)), out = [''];
+  for (const word of text.split(' ')) {
+    const i = out.length - 1;
+    if (out[i] && out[i].length + word.length / 2 > text.length / n && out.length < n) out.push(word);
+    else out[i] += (out[i] ? ' ' : '') + word;
+  }
+  return out;
+}
 function makeBubble(text) {
-  const fontSize = 42, padX = 30, padY = 22, tail = 26;
-  const canvas = document.createElement('canvas');
-  let ctx = canvas.getContext('2d');
-  ctx.font = `bold ${fontSize}px Georgia, serif`;
-  const tw = ctx.measureText(text).width;
-  canvas.width = Math.ceil(tw + padX * 2);
-  canvas.height = fontSize + padY * 2 + tail;
-  ctx = canvas.getContext('2d');
+  const { font, line, padX, padY, tail, size: s } = BUBBLE, lines = bubbleLines(text);
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+  ctx.font = `bold ${font}px Georgia, serif`;
+  canvas.width = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width)) + padX * 2);
+  canvas.height = font + (lines.length - 1) * line + padY * 2 + tail;
 
-  const w = canvas.width, bh = fontSize + padY * 2, r = 20;
+  const tex = new THREE.CanvasTexture(canvas);
+  const sprMat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthTest: false });
+  const spr = new THREE.Sprite(sprMat);
+  spr.renderOrder = 999;
+  spr.scale.set(canvas.width * s, canvas.height * s, 1);
+  spr.center.y = 0.5 * (font + padY * 2 + tail) / canvas.height;     // more lines go upwards, off the face
+  spr.userData.lines = lines;
+  drawBubble(spr, 0.5);
+  return spr;
+}
+// `at` is how far along the bottom the tail hangs, from 0 to 1
+function drawBubble(spr, at) {
+  const { font, line, padY, tail } = BUBBLE, lines = spr.userData.lines, tex = spr.material.map, canvas = tex.image;
+  const ctx = canvas.getContext('2d');
+  spr.userData.tail = at;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const w = canvas.width, bh = canvas.height - tail, r = 20, mid = Math.max(r + 18, Math.min(w - r - 18, w * at));
   ctx.fillStyle = 'rgba(255,252,240,0.96)';
   ctx.strokeStyle = 'rgba(74,58,40,0.9)';
   ctx.lineWidth = 5;
@@ -25,9 +50,9 @@ function makeBubble(text) {
   ctx.quadraticCurveTo(w - 3, 3, w - 3, r);
   ctx.lineTo(w - 3, bh - r);
   ctx.quadraticCurveTo(w - 3, bh, w - r, bh);
-  ctx.lineTo(w / 2 + 16, bh);
-  ctx.lineTo(w / 2, bh + tail - 4);
-  ctx.lineTo(w / 2 - 16, bh);
+  ctx.lineTo(mid + 16, bh);
+  ctx.lineTo(mid, bh + tail - 4);
+  ctx.lineTo(mid - 16, bh);
   ctx.lineTo(r, bh);
   ctx.quadraticCurveTo(3, bh, 3, bh - r);
   ctx.lineTo(3, r);
@@ -36,29 +61,31 @@ function makeBubble(text) {
   ctx.fill();
   ctx.stroke();
 
-  ctx.font = `bold ${fontSize}px Georgia, serif`;
+  ctx.font = `bold ${font}px Georgia, serif`;
   ctx.fillStyle = '#3a2c1e';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, w / 2, bh / 2 + 2);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  const sprMat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthTest: false });
-  const spr = new THREE.Sprite(sprMat);
-  spr.renderOrder = 999;
-  const s = 0.010;
-  spr.scale.set(canvas.width * s, canvas.height * s, 1);
-  return spr;
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, padY + font / 2 + i * line + 2));
+  tex.needsUpdate = true;
 }
 
-// Up close a long line is wider than the screen, so shrink it to fit. On a phone
-// held sideways it also has to stay clear of the map in the corner.
-function fitBubble(spr, dist) {
-  const w = spr.material.map.image.width * 0.010, h = spr.material.map.image.height * 0.010;
+// Up close the writing is far bigger than it need be and runs off the screen, so
+// hold it to a size that reads well, and to what fits. On a phone held sideways it
+// also has to stay clear of the map in the corner. Somebody near the edge of the
+// view has their bubble slid back into it, with its tail still over their head.
+const bubbleAt = new THREE.Vector3();
+function fitBubble(spr) {
+  const { width, height } = spr.material.map.image, w = width * BUBBLE.size, h = height * BUBBLE.size;
   const room = document.body.classList.contains('touch') && innerWidth > innerHeight ? 1 - 260 / innerWidth : 0.94;
-  const view = 2 * Math.max(0.5, dist) * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
-  const k = Math.min(1, view * room / w);
+  const v = bubbleAt.copy(spr.position).applyMatrix4(spr.parent.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+  const up = Math.max(0.5, -v.z) * Math.tan(camera.fov * Math.PI / 360), across = up * camera.aspect;   // half the view, out where they stand
+  const letters = Math.min(44, Math.max(17, innerHeight * 0.042));       // tall, in pixels
+  const k = Math.min(1, 2 * across * room / w, letters / innerHeight * 2 * up / (BUBBLE.font * BUBBLE.size));
   spr.scale.set(w * k, h * k, 1);
+  const half = w * k / 2, edge = across * 0.98 - half, off = v.x > edge ? v.x - edge : v.x < -edge ? v.x + edge : 0;
+  const at = v.z > -0.5 ? 0.5 : 0.5 + Math.max(-0.42, Math.min(0.42, off / (w * k)));
+  spr.center.x = at;
+  if (Math.abs(at - spr.userData.tail) > 0.04) drawBubble(spr, at);
 }
 
 function buildNPC(x, z, rotY, phrase, shirtColor, opts = {}) {
@@ -92,7 +119,7 @@ function buildNPC(x, z, rotY, phrase, shirtColor, opts = {}) {
 buildNPC(-12.4, -10.6, Math.PI,       "Lovely morning, isn't it?",     0xa83c3c);
 buildNPC( 16.0, -10.4, Math.PI,       "Fresh bread, just baked!",      0xd9a03c, { look: { wear: 'apron', hat: 'chef', tache: true, hold: 'loaf' } });
 buildNPC(-12.4,  12.6,  0,            "Have you seen my cat?",         0x3c78a8, { look: { wear: 'dress', style: 'bun', hair: 0x8a8078 } });
-buildNPC( 16.6,  12.4,  0,            "Welcome, traveler!",            0x5c9c4a);
+buildNPC( 16.6,  12.1,  0,            "Welcome, traveler!",            0x5c9c4a);
 buildNPC(  2.8,   2.8, -Math.PI*0.75, "The well water is sweet.",      0x8a5ca8, { hairColor: 0x6a5a3a, look: { wear: 'dress', style: 'braid', hold: 'basket' } });
 buildNPC( -6,   -20,    Math.PI*0.2,  "Mind the fences!",              0x4a8a8a, { look: { wear: 'dungarees', hat: 'straw', tache: true } });
 buildNPC( 20,     2,   -Math.PI/2,    "I hear the hills are lovely.",  0xa8703c, { hairColor: 0x8a2a1a, radius: 4, look: { wear: 'shirt', beard: true } });
@@ -105,7 +132,7 @@ buildNPC(  2.4, -55,   -Math.PI*0.3,  "The kids love the new house!",  0xd97a3c,
 buildNPC( 53,    8.6,  Math.PI,      "Everything's fresh today!",       0x3c8a5c, { look: { wear: 'apron', skin: 0xa86c44, hold: 'basket' } });
 buildNPC( 44.8, -7.8,  0,            "Walk-ins welcome!",               0xd95c8a, { look: { wear: 'dress', style: 'bob', skin: 0xf0c8a4, hair: 0xa8522a } });
 buildNPC( 56.6, -7.2,  0,            "Coldest ale in the valley!",      0x8a4a2a, { radius: 1.2, look: { wear: 'apron', beard: true, hair: 0x8a4a22 } }); // clear of the tavern doorway
-buildNPC( 45.6,  6.6, -Math.PI/2,    "Mind the sparks!",                0x555560, { hairColor: 0x1a1a1a, radius: 0.8, look: { wear: 'dungarees', style: 'bald', beard: true, skin: 0xc68a5c, pants: 0x4a3626 } }); // clear of the smithy doorway
+buildNPC( 46.2,  7.9, -Math.PI/2,    "Mind the sparks!",                0x555560, { hairColor: 0x1a1a1a, radius: 0.7, look: { wear: 'dungarees', style: 'bald', beard: true, skin: 0xc68a5c, pants: 0x4a3626 } }); // clear of the smithy doorway, and of the tree
 buildNPC( 59.6,  7.2,  Math.PI/2,    "Try my honey cakes!",             0xe8d8c0, { hairColor: 0x8a5a2a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
 buildNPC( 52,    2,    Math.PI,      "Market day is the best day.",     0xa8a83c, { radius: 5, look: { wear: 'dress', style: 'long', skin: 0x8a5a38, hair: 0x1a1210 } });
 buildNPC(-46,   -7.6,  Math.PI,      "Quiet out west, isn't it?",       0x6a7a9c);
@@ -113,7 +140,7 @@ buildNPC( 10.5,  46,   0,            "The flowers up north are lovely.", 0xc87ab
 
 // Twenty more villagers: a livelier village, and people out along the new
 // avenue and around the sports park.
-buildNPC(-34,   -14,   Math.PI/2,    "Grand day for a walk.",            0x4a6a9c, { radius: 4 });
+buildNPC(-34,   -17,   Math.PI/2,    "Grand day for a walk.",            0x4a6a9c, { radius: 4 });
 buildNPC(-18,   -40,   0,            "I lost a glove out here somewhere.", 0xb06a3c, { radius: 3 });
 buildNPC( 24,   -34,  -Math.PI/2,    "That maze has beaten me twice.",   0x7a9c4a, { radius: 2 });
 buildNPC(-58,    22,   Math.PI/2,    "The west lane needs resurfacing.", 0x9c5a7a, { radius: 3 });
@@ -148,15 +175,15 @@ spN.tennis     = buildNPC(182,  84,  -Math.PI/2,  "Could you run this over? (E)"
 spN.cafe       = buildNPC(158,  20,  Math.PI,     "Refreshments for the coach? (E)",  0xd9a03c, { radius: 2, look: { wear: 'dress', style: 'ponytail', skin: 0xe0ac7e, hair: 0x6a4a2a } });
 
 // Six restaurant-district owners and chefs, round the new north-east courtyard.
+// Each keeps to one side of their door (the board is on the other), out of the way in.
 const rdN = {};
-rdN.italian = buildNPC(36, 58,  Math.PI,      "Table for one? (E)",                0x3c8a48, { radius: 2, look: { wear: 'apron', hat: 'chef', tache: true, hair: 0x1e1612 } });
-rdN.sushi   = buildNPC(60, 58,  Math.PI,      "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0xf6eedc, skin: 0xf0c8a4, hair: 0x1a1210 } });
-rdN.chinese = buildNPC(40, 50,  Math.PI / 2,  "Lucky day for dumplings! (E)",      0xb03028, { radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0xf0c8a4, hair: 0x1a1210 } });
-rdN.indian  = buildNPC(56, 50, -Math.PI / 2,  "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 2, look: { wear: 'apron', hat: 'chef', tache: true, skin: 0x9c6640, hair: 0x1a1210 } });
-rdN.burger  = buildNPC(36, 42,  0,            "Best patty in the valley. (E)",     0x8a4a2a, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0xb03028, skin: 0x744628, hair: 0x1a1210 } });
-rdN.fish    = buildNPC(60, 42,  0,            "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 2, look: { wear: 'apron', hat: 'cap', hatColor: 0x3c6ea0, beard: true, hair: 0x9a9a94 } });
-// Icon board beside each door, plus a themed interior prop and a second
-// member of staff, so every restaurant reads at a glance from the courtyard.
+rdN.italian = buildNPC(38.2, 57.8, Math.PI,     "Table for one? (E)",                0x3c8a48, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, hair: 0x1e1612 } });
+rdN.sushi   = buildNPC(62.2, 57.8, Math.PI,     "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xf6eedc, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.chinese = buildNPC(40.2, 52.2, Math.PI / 2, "Lucky day for dumplings! (E)",      0xb03028, { radius: 0.9, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.indian  = buildNPC(55.8, 47.8, -Math.PI / 2, "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, skin: 0x9c6640, hair: 0x1a1210 } });
+rdN.burger  = buildNPC(33.8, 42.2, 0,           "Best patty in the valley. (E)",     0x8a4a2a, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xb03028, skin: 0x744628, hair: 0x1a1210 } });
+rdN.fish    = buildNPC(57.8, 42.2, 0,           "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0x3c6ea0, beard: true, hair: 0x9a9a94 } });
+// Icon board beside each door, so every restaurant reads at a glance from the courtyard.
 function restaurantIcon(x, z, rotY, kind) {
   const T = houseTransform(x, z, rotY);
   const icon = makeFoodIcon(kind);
@@ -172,121 +199,40 @@ restaurantIcon(60, 50, -Math.PI / 2, 'curry');
 restaurantIcon(36, 38, 0,            'burger');
 restaurantIcon(60, 38, 0,            'fish');
 
-// Trattoria Roma: wood-fired oven glowing at the back, and a second cook.
-{
-  const T = houseTransform(36, 62, Math.PI);
-  const [ox, oz] = T.toWorld(-2.2, -1.5);
-  const oven = new THREE.Group();
-  fbox(oven, 1.3, 1.3, 1.0, mat.stoneD, 0, 0.65, 0);
-  fbox(oven, 1.5, 0.2, 1.2, mat.stoneD, 0, 1.35, 0);
-  const glow = fbox(oven, 0.7, 0.6, 0.1, mat.lamp, 0, 0.55, 0.46);
-  glow.material = new THREE.MeshBasicMaterial({ color: 0xff8a30 });
-  oven.position.set(ox, 0, oz);
-  oven.rotation.y = Math.PI;
-  scene.add(oven);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, 0, "Fresh from the wood oven! (E)", 0xf2f2f0, { hairColor: 0x2a2a2a, radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
+// A second cook behind each counter. The rooms themselves are in restaurants.js.
+const rdC = {};
+function restaurantCook(x, z, rotY, phrase, shirt, opts) {
+  const [nx, nz] = houseTransform(x, z, rotY).toWorld(1.0, -1.86);
+  return buildNPC(nx, nz, rotY, phrase, shirt, { ...opts, radius: 0 });
 }
-// Sakura Sushi: a conveyor belt of coloured plates, and a second chef.
-{
-  const T = houseTransform(60, 62, Math.PI);
-  const [bx, bz] = T.toWorld(-2.2, -1.5);
-  const belt = new THREE.Group();
-  fbox(belt, 2.4, 0.5, 0.6, mat.dark, 0, 0.25, 0);
-  const plateCols = [0xd94848, 0x4878c8, 0x48a848, 0xe8c030];
-  for (let i = 0; i < 4; i++) {
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 12),
-      new THREE.MeshLambertMaterial({ color: plateCols[i] }));
-    plate.position.set(-0.9 + i * 0.6, 0.52, 0);
-    belt.add(plate);
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.12, 10), mat.white);
-    roll.position.set(-0.9 + i * 0.6, 0.6, 0);
-    belt.add(roll);
-  }
-  belt.position.set(bx, 0, bz);
-  belt.rotation.y = Math.PI;
-  scene.add(belt);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, 0, "Omakase today, chef's choice! (E)", 0x2a2a2e, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });
+rdC.italian = restaurantCook(36, 62, Math.PI, "Fresh from the wood oven! (E)", 0xf2f2f0, { hairColor: 0x2a2a2a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });   // Trattoria Roma
+rdC.sushi = restaurantCook(60, 62, Math.PI, "Omakase today, chef's choice! (E)", 0x2a2a2e, { hairColor: 0x1a1a1a, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });   // Sakura Sushi
+rdC.chinese = restaurantCook(36, 50, Math.PI / 2, "Wok's hot — sit anywhere! (E)", 0xb03028, { hairColor: 0x1a1a1a, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });   // Golden Dragon
+rdC.indian = restaurantCook(60, 50, -Math.PI / 2, "Mild, medium, or the fire special? (E)", 0xd97a3c, { hairColor: 0x1a1a1a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0x9c6640 } });   // Taste of Delhi
+rdC.burger = restaurantCook(36, 38, 0, "Flipping fresh, hang tight! (E)", 0x8a4a2a, { hairColor: 0x3a2a1a, look: { wear: 'apron', hat: 'chef', skin: 0xc68a5c } });   // Ranch House Burgers
+rdC.fish = restaurantCook(60, 38, 0, "Battered to order! (E)", 0x3c6ea0, { hairColor: 0xd9d9d9, look: { wear: 'apron', hat: 'chef', tache: true } });   // The Catch
+
+// Something to say when there is no quest business to do, so that a bubble
+// ending in "(E)" always gets an answer. Offered last in nearestInteract.
+function smallTalk(n, who, ...lines) {
+  n.chat = lines.map(l => `${who}: "${l}"`);
+  n.chatNext = 0;
 }
-// Golden Dragon: a hanging red-and-gold lantern, and a second cook at the wok.
-{
-  const T = houseTransform(36, 50, Math.PI / 2);
-  const [lx2, lz2] = T.toWorld(-2.2, -1.5);
-  const lantern = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8),
-    new THREE.MeshLambertMaterial({ color: 0xc03028 }));
-  body.scale.y = 1.3; lantern.add(body);
-  for (const cy of [-0.4, 0.4]) {
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 8),
-      new THREE.MeshLambertMaterial({ color: 0xd9a03c }));
-    cap.position.y = cy; lantern.add(cap);
-  }
-  lantern.position.set(lx2, 1.95, lz2);
-  scene.add(lantern);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, -Math.PI / 2, "Wok's hot — sit anywhere! (E)", 0xb03028, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xf0c8a4 } });
-}
-// Taste of Delhi: a spice rack of little coloured jars, and a second cook.
-{
-  const T = houseTransform(60, 50, -Math.PI / 2);
-  const [rx, rz] = T.toWorld(-2.2, -1.5);
-  const rack = new THREE.Group();
-  fbox(rack, 1.6, 0.06, 0.3, mat.woodD, 0, 0.9, 0);
-  fbox(rack, 1.6, 0.06, 0.3, mat.woodD, 0, 1.3, 0);
-  const spiceCols = [0xc87a1a, 0xd94a2a, 0xd9b93c, 0x8a6a34, 0xb03028, 0xe8a838];
-  for (let i = 0; i < 6; i++) {
-    const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 8),
-      new THREE.MeshLambertMaterial({ color: spiceCols[i] }));
-    jar.position.set(-0.65 + i * 0.26, (i % 2 ? 1.34 : 0.94), 0);
-    rack.add(jar);
-  }
-  rack.position.set(rx, 0, rz);
-  rack.rotation.y = Math.PI / 2;
-  scene.add(rack);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI / 2, "Mild, medium, or the fire special? (E)", 0xd97a3c, { hairColor: 0x1a1a1a, radius: 2, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0x9c6640 } });
-}
-// Ranch House Burgers: a sizzling flat-top grill, and a second cook.
-{
-  const T = houseTransform(36, 38, 0);
-  const [gx, gz] = T.toWorld(-2.2, -1.5);
-  const grill = new THREE.Group();
-  fbox(grill, 1.5, 0.8, 0.9, mat.metal, 0, 0.4, 0);
-  fbox(grill, 1.6, 0.06, 1.0, mat.dark, 0, 0.83, 0);
-  const pattyM = new THREE.MeshLambertMaterial({ color: 0x6a3a22 });
-  for (const [px, pz] of [[-0.4, -0.15], [0, 0.2], [0.4, -0.1]]) {
-    const patty = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.05, 12), pattyM);
-    patty.position.set(px, 0.89, pz);
-    grill.add(patty);
-  }
-  grill.position.set(gx, 0, gz);
-  scene.add(grill);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI, "Flipping fresh, hang tight! (E)", 0x8a4a2a, { hairColor: 0x3a2a1a, radius: 2, look: { wear: 'apron', hat: 'chef', skin: 0xc68a5c } });
-}
-// The Catch: a fryer basket heaped with golden chips, and a second cook.
-{
-  const T = houseTransform(60, 38, 0);
-  const [fx, fz] = T.toWorld(-2.2, -1.5);
-  const fryer = new THREE.Group();
-  fbox(fryer, 1.2, 0.7, 0.8, mat.metal, 0, 0.35, 0);
-  const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.3, 0.3, 10),
-    new THREE.MeshLambertMaterial({ color: 0xaaaaaa, wireframe: false }));
-  basket.position.set(0, 0.85, 0);
-  fryer.add(basket);
-  const chipM = new THREE.MeshLambertMaterial({ color: 0xe8c030 });
-  for (let i = 0; i < 6; i++) {
-    const chip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.3), chipM);
-    chip.position.set((Math.random() - 0.5) * 0.3, 1.02 + i * 0.02, (Math.random() - 0.5) * 0.3);
-    chip.rotation.y = Math.random() * Math.PI;
-    fryer.add(chip);
-  }
-  fryer.position.set(fx, 0, fz);
-  scene.add(fryer);
-  const [nx, nz] = T.toWorld(2.2, -1.5);
-  buildNPC(nx, nz, Math.PI, "Battered to order! (E)", 0x3c6ea0, { hairColor: 0xd9d9d9, radius: 2, look: { wear: 'apron', hat: 'chef', tache: true } });
-}
+smallTalk(rdN.italian, 'Trattoria owner', 'Sit where you like! The best table is whichever one you are at.', 'My nonna wrote the sauce recipe. She also wrote what happens if I change it.');
+smallTalk(rdN.sushi,   'Sushi chef',      'Thirty years with this knife. We are only now on speaking terms.', 'Good rice cannot be hurried. Neither can I.');
+smallTalk(rdN.chinese, 'Dumpling chef',   'Eighteen pleats to a dumpling. I count them in my sleep.', 'Eat them while they are hot, but mind the first bite!');
+smallTalk(rdN.indian,  'Curry chef',      'Start with the mild. Everybody says they need not. Everybody is wrong.', 'If your ears go warm, it is working.');
+smallTalk(rdN.burger,  'Burger chef',     'The secret is a hot pan and leaving it well alone.', 'Two hands, lean forward, and never wear a clean shirt.');
+smallTalk(rdN.fish,    'Chippy owner',    'Salt first, then vinegar. I will not be argued with.', 'Watch the gulls. One of them knows how to open a door.');
+smallTalk(rdC.italian, 'Pizza cook',      'Ninety seconds in the oven, and not a blink longer.', 'Pineapple? Keep your voice down, the owner will hear you.');
+smallTalk(rdC.sushi,   'Sushi cook',      "Chef's choice means you find out when I do.", 'Easy on the wasabi. It has made grown farmers cry.');
+smallTalk(rdC.chinese, 'Wok cook',        'Stand back a little, this wok has had eyebrows before.', 'Any seat you like! The noodles will find you.');
+smallTalk(rdC.indian,  'Curry cook',      'The fire special comes with a jug of water and my apologies.', 'The bread is for the sauce. The second bread is for the rest of the sauce.');
+smallTalk(rdC.burger,  'Burger cook',     'Nearly there! You cannot rush a good onion.', 'Extra pickles? A person of taste, at last.');
+smallTalk(rdC.fish,    'Fish fryer',      'Hear that crackle? That is supper, that is.', 'I save the crispy bits for anyone who asks nicely.');
+// these two send you off to somebody else, and their bubbles never change after it
+smallTalk(spN.tennis,  'Tennis coach',    'Watch the ball, not the scoreboard. It is kinder, too.', 'Nobody ever blames the net. Think on that.');
+smallTalk(spN.cafe,    'Café owner',      'Kettle is always on. It has not had a day off since spring.', 'Swimmers want cake, footballers want tea, golfers want sympathy.');
 
 // ---------- Quest system ----------
 function makeMarker(ch, color) {
@@ -646,13 +592,13 @@ const quests = [
     desc: 'The tennis coach restrung a racket for the groundsman. Run it over to the football pitch.',
     statusReady: 'Take the racket to the groundsman by the pitch.',
     hand: 'spareRacket', handOn: 'active', turninLabel: 'Press E to hand over the racket',
-    bubbleReady: 'He is over by the pitch. (E)', bubbleDone: 'Much obliged!' },
+    bubbleActive: 'He is over by the pitch.', bubbleDone: 'Much obliged!' },
   { id: 'refresh', giver: spN.cafe, turnin: spN.coach, startReady: true, title: 'Refreshments Round',
     desc: 'The park café has a tray ready for the swimming coach, who has not eaten since dawn.',
     statusReady: 'Take the refreshments to the pool.',
     hand: 'tray', handOn: 'active', turninLabel: 'Press E to hand over the refreshments',
-    bubbleReady: 'Straight to the pool, before it goes cold! (E)',
-    bubbleDone: 'She will be glad of that.' },
+    bubbleActive: 'Straight to the pool, before it goes cold!',
+    bubbleDone: 'Just what I needed. Thank you!' },
 ];
 for (const q of quests) { q.state = 'none'; q.progress = 0; q.stage = 0; if (!q.turnin) q.turnin = q.giver; if (!q.total) q.total = 1; }
 const questById = id => quests.find(q => q.id === id);
@@ -1101,14 +1047,14 @@ function makeChipWrapMesh() {
 }
 addPoint('dough', 44, 58, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
 addPoint('dough', 52, 46, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
-addPoint('dough', 48, 60, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
+addPoint('dough', 54.6, 61, 2, 'Press E to pick up the tomato', 'Tomato', makeTomatoMesh());
 addPoint('fortune', 66, 50, 2, 'Press E to pick up the cookie tin', 'Fortune cookie tin', makeCookieTinMesh());
 addPoint('spices', 32, 46, 2, 'Press E to pick up the spice jar', 'Spice jar', makeSpiceJarMesh());
 addPoint('spices', 67, 60, 2, 'Press E to pick up the spice jar', 'Spice jar', makeSpiceJarMesh());
 addPoint('spices', 42, 64, 2, 'Press E to pick up the spice jar', 'Spice jar', makeSpiceJarMesh());
 addPoint('spices', 48, 33, 2, 'Press E to pick up the spice jar', 'Spice jar', makeSpiceJarMesh());
 addPoint('chipwrap', 34, 42, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
-addPoint('chipwrap', 48, 66, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
+addPoint('chipwrap', 48, 67.8, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
 addPoint('chipwrap', 67, 46, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
 addPoint('chipwrap', 48, 28, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
 addPoint('chipwrap', 37, 34, 2, 'Press E to pick up the chip wrap', 'Chip wrap', makeChipWrapMesh());
@@ -1354,7 +1300,7 @@ function startFestival() {
   }
   const glow = new THREE.PointLight(0xffc878, 4, 16, 2);
   glow.position.set(0, 2.6, 0);
-  scene.add(glow);
+  addLamp(glow);
 }
 
 // The festival is lit, the village is out — and so is the man at the back of
@@ -2106,8 +2052,8 @@ function showCarried(key) {
     spare.updateMatrixWorld(true);
     const size = new THREE.Box3().setFromObject(spare).getSize(new THREE.Vector3());
     // clear of the first, towards the middle of the view
-    const step = (size.x + (SPARE_GAP[key] || 0.03)) * (hands[key].position.x > 0 ? -1 : 1);
-    spare.position.copy(hands[key].position);
+    const step = (size.x + (SPARE_GAP[key] || 0.03)) * ((heldHome.get(hands[key]) || hands[key].position).x > 0 ? -1 : 1);
+    spare.position.copy(heldHome.get(hands[key]) || hands[key].position);   // may have been moved aside
     spare.position.x += step * (list.length + 1);
     const [up, near] = SPARE_LIFT[key] || [0, 0];
     spare.position.y += up;
@@ -2126,12 +2072,15 @@ function updateMarkers() {
   for (const q of quests) {
     if (q.state === 'ready') want.set(q.turnin, '?');
     else if (questAvailable(q) && !want.has(q.giver)) want.set(q.giver, q.main ? '!!' : '!');
+    // whoever this step of the quest is about
+    else if (q.state === 'active' && q.stages && questStage(q).who)
+      for (const n of questStage(q).who()) if (!want.has(n)) want.set(n, '▼');
   }
   for (const n of npcs) {
     const sym = want.get(n) || null;
     if (n.markerSym === sym) continue;
     n.markerSym = sym;
-    setMarker(n, sym && sym[0], sym === '?' ? '#a8d8ff' : sym === '!!' ? '#ff4040' : '#ffd435');
+    setMarker(n, sym && sym[0], sym === '?' ? '#a8d8ff' : sym === '!!' ? '#ff4040' : sym === '▼' ? '#ff9440' : '#ffd435');
   }
 }
 
@@ -2200,14 +2149,20 @@ const promptEl = document.getElementById('prompt');
 const toastEl = document.getElementById('toast');
 const questPanel = document.getElementById('quests');
 let toastTimer = null;
+let toastMore = false;     // more news from the same moment: goes under it, not over it
 let questsOpen = false;
 
 function toast(msg) {
   if (spLoading) return;   // replaying a save is not news
-  toastEl.textContent = touchWords(String(msg));
+  const said = toastMore ? toastEl.textContent.split('\n') : [], line = touchWords(String(msg));
+  if (!said.includes(line)) said.push(line);
+  toastEl.textContent = said.slice(-3).join('\n');
   toastEl.style.opacity = 1;
+  toastMore = true;
+  queueMicrotask(() => { toastMore = false; });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.style.opacity = 0; }, 2800);
+  // long enough to read
+  toastTimer = setTimeout(() => { toastEl.style.opacity = 0; }, Math.min(9000, Math.max(2800, 900 + toastEl.textContent.length * 48)));
 }
 
 function renderQuests() {
@@ -2236,6 +2191,7 @@ function renderQuests() {
         .join('');
       if (!extra) extra = '<p class="clue none">No clues yet — ask the three keepers.</p>';
     }
+    if (q.clues && q.state === 'active') extra = q.clues().map(c => `<p class="clue">${c}</p>`).join('');
     return `<div class="quest${q.state === 'done' ? ' done' : ''}"><h3>${q.title}</h3>` +
            `<p>${q.desc}</p>${extra}<p class="status">${status}</p></div>`;
   };
@@ -2265,9 +2221,7 @@ function nearestInteract() {
     return { d: 0, label: 'Press E to park and get out', fn: () => {
       playerCar.speed = 0;
       driving = false;
-      const [ex, ez] = exitSpot(playerCar.x, playerCar.z, playerCar.yaw);
-      pos.set(ex, PLAYER.height, ez);
-      vel.y = 0;
+      stepOff(playerCar.x, playerCar.z, playerCar.yaw);
       freeMyCar(); // the car stays parked here — anyone may take it now
     } };
   }
@@ -2294,10 +2248,15 @@ function nearestInteract() {
   // a minigame demands focus: no talking, quests, buses, or cars until it ends
   if (mg) return null;
   let best = null;
-  // pull: how much nearer a spot counts, so a quest step beats small talk
+  // pull: how much nearer a spot counts, so a quest step beats small talk.
+  // Something behind you counts as further off (up to 2 m), so that of two
+  // people close together E goes to the one you are facing
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
   function cand(x, z, r, label, fn, pull = 0) {
-    const d = Math.hypot(pos.x - x, pos.z - z);
-    if (d < r && (!best || d - pull < best.d)) best = { d: d - pull, label, fn };
+    const dx = x - pos.x, dz = z - pos.z, d = Math.hypot(dx, dz);
+    if (d >= r) return;
+    const far = d - pull + (d > 0.3 ? 1 - (dx * fx + dz * fz) / d : 0);
+    if ((!best || far < best.d) && !sightBlocked(x, z)) best = { d: far, label, fn };
   }
   // NPCs stand at ground level — no talking to them through an upstairs floor
   const feet = pos.y - PLAYER.height;
@@ -2337,6 +2296,7 @@ function nearestInteract() {
   }
   // his three keepers, the strongbox pick, and the rest of the sports-park story
   if (typeof dadInteract === 'function') dadInteract(cand, grounded);
+  if (!inFixture) townInteract(cand, grounded);
   const gq = questById('greet');
   if (grounded && !inFixture && gq.state === 'active') {
     for (const n of npcs) {
@@ -2369,6 +2329,20 @@ function nearestInteract() {
       if (carInGarage && !inGarageBay(pos.x, pos.z)) return;
       cand(c.x, c.z, 2.8, `Press E to drive the ${CAR_TYPES[c.type].name}`, () => claimCar(i));
     });
+  // small talk or a rest on a bench, only when there is nothing else here to press E for
+  if (grounded && !inFixture && !best) {
+    benchInteract(cand);
+    for (const n of npcs) {
+      if (!n.chat || n.raceHidden) continue;
+      cand(n.group.position.x, n.group.position.z, 3, 'Press E to talk', () => {
+        toast(n.chat[n.chatNext]);
+        n.chatNext = (n.chatNext + 1) % n.chat.length;
+        markGreeted(n);
+      });
+    }
+  }
+  if (grounded && !inFixture && !best && hasBow() && wolvesShootable())
+    cand(pos.x, pos.z, 99, 'Press E to loose an arrow', shootArrow);
   return best;
 }
 
@@ -2396,18 +2370,111 @@ addEventListener('keydown', e => {
 });
 
 // Circle-vs-obstacle test used by NPC wandering
-function npcBlocked(x, z) {
+// (a horse's square box is wider than the horse: those who walk round one skip it, see stepRound)
+function npcBlocked(x, z, skipHorses, r = 0.36) {
   for (const o of obstacles) {
+    if (skipHorses && o.horse) continue;
     if (o.minY > 1.5) continue; // above NPC height
     const nx = Math.max(o.minX, Math.min(x, o.maxX));
     const nz = Math.max(o.minZ, Math.min(z, o.maxZ));
     const dx = x - nx, dz = z - nz;
-    if (dx * dx + dz * dz < 0.36 * 0.36) return true;
+    if (dx * dx + dz * dz < r * r) return true;
   }
   return false;
 }
 
+// ---- making way for horses and cars ----
+// Whatever is being ridden or driven, by me or by anyone else, worked out once a frame
+const movers = [];
+function findMovers(dt) {
+  let k = 0;
+  const add = (o, v, front, back, half) => {
+    const m = movers[k] || (movers[k] = {});
+    k++;
+    m.x = o.x; m.z = o.z; m.s = Math.sin(o.yaw); m.c = Math.cos(o.yaw);
+    m.v = v; m.front = v < 0 ? back : front; m.back = v < 0 ? front : back; m.half = half;
+  };
+  for (const h of horses) {
+    if (h !== horse && !h.remote) continue;
+    let v = h.mesh.userData.horse.speed;
+    if (h === horse && inPlay() && moveForward()) v = Math.sign(moveForward()) * Math.max(1, Math.abs(h.speed));   // pressing on, even if somebody is in the way
+    add(h, v, HORSE_BODY.front, -HORSE_BODY.back, HORSE_BODY.r);
+  }
+  for (const c of worldCars) {
+    if (!c.driver && c !== playerCar) { c.wasX = undefined; continue; }
+    const v = c.wasX === undefined ? 0 : ((c.x - c.wasX) * Math.sin(c.yaw) + (c.z - c.wasZ) * Math.cos(c.yaw)) / Math.max(dt, 1e-3);
+    c.wasX = c.x; c.wasZ = c.z;
+    add(c, c === playerCar ? c.speed : v, 1.9, 1.9, 1.35);
+  }
+  movers.length = k;
+}
+// Is one of them coming at this villager? They step off its line, whichever side
+// is nearer, or wait for it to go by. 1 = stepping aside, 2 = waiting, 0 = neither.
+function giveWay(n, dt) {
+  const g = n.group.position;
+  for (const m of movers) {
+    const dx = g.x - m.x, dz = g.z - m.z;
+    if (Math.abs(m.v) < 0.4 || Math.abs(dx) > 18 || Math.abs(dz) > 18) continue;
+    const along = (dx * m.s + dz * m.c) * Math.sign(m.v), side = dx * m.c - dz * m.s, clear = m.half + 0.2;
+    if (along < -m.back - 0.3 || along > m.front + 1 + Math.abs(m.v) * 0.9) continue;
+    if (Math.abs(side) >= clear) { if (Math.abs(side) < clear + 1) return 2; continue; }
+    const near = side < 0 ? -1 : 1, step = 2.8 * dt;
+    for (const s of n.asideT > 0 ? [n.aside] : [near, -near]) {        // one side or the other, no dithering
+      const x = g.x + m.c * s * step, z = g.z - m.s * s * step;
+      if (npcBlocked(x, z)) continue;
+      if (!(n.asideT > 0)) n.aside = s;
+      n.asideT = 0.6;
+      g.x = x; g.z = z;
+      return 1;
+    }
+    n.asideT = 0;
+    return 2;
+  }
+  return 0;
+}
+// How much room there is between (x, z) and the nearest horse, ridden or not
+const spotAt = { group: { position: { x: 0, z: 0 } } };
+function horseRoom(x, z) {
+  let gap = Infinity;
+  spotAt.group.position.x = x; spotAt.group.position.z = z;
+  for (const h of horses)
+    if (Math.abs(h.x - x) < 4 && Math.abs(h.z - z) < 4) gap = Math.min(gap, horseGap(spotAt, h.x, h.z, h.yaw));
+  return gap;
+}
+// A step in the direction (ux, uz), bent round any horse that stands in the way
+const stepTo = { x: 0, z: 0 }, ROUND_TURNS = [0.5, 0.9, 1.3, 1.7, 2.1];
+function stepRound(n, ux, uz, step) {
+  const g = n.group.position, room = 0.95;
+  stepTo.x = g.x + ux * step; stepTo.z = g.z + uz * step;
+  const now = horseRoom(g.x, g.z);
+  if (now > room + 1) return stepTo;
+  const next = horseRoom(stepTo.x, stepTo.z);
+  if (next >= room || next > now) return stepTo;
+  const first = n.round || 1;
+  // (all the way round one side before trying the other, or they dither in the middle)
+  for (const s of [first, -first]) for (const a of ROUND_TURNS) {
+    const c = Math.cos(a * s), k = Math.sin(a * s), x = g.x + (ux * c + uz * k) * step, z = g.z + (uz * c - ux * k) * step;
+    const r = horseRoom(x, z);
+    if ((r < room && r <= now) || npcBlocked(x, z, true)) continue;
+    n.round = s;
+    stepTo.x = x; stepTo.z = z;
+    return stepTo;
+  }
+  stepTo.x = g.x; stepTo.z = g.z;      // no way round: stand still, and the caller gives up on it
+  return stepTo;
+}
+
+// Villagers who potter about keep to where they are not in the way: never
+// stopping in a doorway, and never setting off across a road
+const inDoorway = (x, z) => doors.some(d => Math.hypot(d.x - x, d.z - z) < 1.3);
+function strollSpot(g, x, z) {
+  if (npcBlocked(x, z) || inDoorway(x, z) || STREET.kindAt(x, z) === 1) return false;
+  if (STREET.kindAt(g.x, g.z) === 1) return true;         // stepped aside onto it: any way off will do
+  for (let i = 1; i < 10; i++) if (STREET.kindAt(g.x + (x - g.x) * i / 10, g.z + (z - g.z) * i / 10) === 1) return false;
+  return true;
+}
 function updateNPCs(dt, t) {
+  findMovers(dt);
   for (const n of npcs) {
     if (n.raceHidden) continue;                 // off the course for a fixture, so it stays put
     const g = n.group;
@@ -2415,36 +2482,48 @@ function updateNPCs(dt, t) {
     const dzp = pos.z - g.position.z;
     const dist = Math.hypot(dxp, dzp);
     // during a minigame NPCs keep quiet — no bubbles, no stopping to chat
-    const playerNear = !mg && dist < 5 && Math.abs(pos.y - PLAYER.height) < 2;
+    const playerNear = !mg && dist < (n.near || 5) && !(n.walk && n.walk.busy) && Math.abs(pos.y - PLAYER.height) < 2 && canHear(g.position.x, g.position.z);
 
     // Bubble fade + float
     const target = playerNear ? 1 : 0;
     n.bubble.material.opacity += (target - n.bubble.material.opacity) * Math.min(1, dt * 8);
     n.bubble.position.y = 2.35 + n.lift + Math.sin(t * 2 + n.bobPhase) * 0.05;
-    if (playerNear) fitBubble(n.bubble, dist);
+    if (playerNear) fitBubble(n.bubble);
     if (n.marker) {
       n.marker.visible = !mg; // quest/turn-in markers hidden during minigames too
       n.marker.position.y = (n.markerY || 2.95 + n.lift) + Math.sin(t * 3 + n.bobPhase) * 0.1;
+      // a bubble of several lines stands taller: go up out of its way
+      const over = n.bubble.position.y + n.bubble.scale.y * (1 - n.bubble.center.y) + 0.36 - n.marker.position.y;
+      if (over > 0 && !n.markerY) n.marker.position.y += over * n.bubble.material.opacity;
     }
 
     let walking = false;
     let wantRot = g.rotation.y;
 
-    if (playerNear) {
-      // Stop and face the player
+    if (n.asideT > 0) n.asideT -= dt;
+    const way = movers.length && (n.walk || n.radius > 0) ? giveWay(n, dt) : 0;
+    if (way) {
+      walking = way === 1;
+      n.target = null;
+      n.waitT = 1 + Math.random();
+    } else if (playerNear && !(n.radius > 0 && inDoorway(g.position.x, g.position.z))) {
+      // Stop and face the player (but clear the doorway first)
       n.target = null;
       n.waitT = 0.8 + Math.random();
       wantRot = Math.atan2(dxp, dzp);
+    } else if (n.walk) {                         // out on the pavements (townsfolk.js)
+      walking = walkStep(n, dt);
+      if (n.walk.yaw !== null) wantRot = n.walk.yaw;
     } else if (n.radius > 0) {
       if (!n.target) {
-        n.waitT -= dt;
+        n.waitT -= playerNear ? 9 : dt;           // near and not stopped: in a doorway, so move along
         if (n.waitT <= 0) {
-          for (let tries = 0; tries < 8; tries++) {
+          for (let tries = 0; tries < 12; tries++) {
             const a = Math.random() * Math.PI * 2;
             const r = 0.8 + Math.random() * n.radius;
             const tx = n.home.x + Math.cos(a) * r;
             const tz = n.home.z + Math.sin(a) * r;
-            if (!npcBlocked(tx, tz)) { n.target = { x: tx, z: tz }; break; }
+            if (strollSpot(g.position, tx, tz)) { n.target = { x: tx, z: tz }; break; }
           }
           if (!n.target) n.waitT = 2;
         }
@@ -2458,9 +2537,8 @@ function updateNPCs(dt, t) {
           wantRot = n.homeRot;
         } else {
           const step = Math.min(d, 1.3 * dt);
-          const nx = g.position.x + (dx / d) * step;
-          const nz = g.position.z + (dz / d) * step;
-          if (npcBlocked(nx, nz)) {
+          const { x: nx, z: nz } = stepRound(n, dx / d, dz / d, step);
+          if (npcBlocked(nx, nz, true) || (nx === g.position.x && nz === g.position.z)) {
             n.target = null;
             n.waitT = 1 + Math.random() * 2;
           } else {
@@ -2520,11 +2598,13 @@ function spSave() {
   try {
     localStorage.setItem(SP_KEY, JSON.stringify({
       v: 1,
-      quests: quests.map(q => ({ id: q.id, state: q.state, progress: q.progress, stage: q.stage || 0 })),
+      quests: quests.map(q => ({ id: q.id, state: q.state, progress: q.progress, stage: q.stage || 0, seen: q.seen })),
       points: points.map((p, i) => (p.taken ? i : -1)).filter(i => i >= 0),
       greeted: [...greeted].map(n => npcs.indexOf(n)).filter(i => i >= 0),
       riddle: riddleClueNPCs.map(([n], i) => (riddleHeard.has(n) ? i : -1)).filter(i => i >= 0),
       where: lastFoot,
+      hour: DAY.h,
+      finch: finchSpot(),
       lampProg,
       statue: statuePieces.map(m => m.visible),
       flags: {
@@ -2548,6 +2628,7 @@ function spRestore() {
     q.state = sq.state;
     q.progress = sq.progress || 0;
     q.stage = sq.stage || 0;
+    if (sq.seen) q.seen = sq.seen;
   }
   // world left behind by finished quests (the cat on the doorstep, the festival
   // stage, the lit village) — the same hooks that ran the first time round
@@ -2568,11 +2649,15 @@ function spRestore() {
   // the horses' own state) — that always reads as blocked, so step off to the
   // side the way getting out of a vehicle normally does, instead of giving up
   // on the saved spot entirely and dropping back on the porch.
+  // Somebody an older save left shut in Dad's bungalow, or in a corner with no
+  // way out, is let out here too.
   const w = s.where;
   if (w && isFinite(w.x) && isFinite(w.z)) {
-    let wx = w.x, wz = w.z;
-    if (spotBlocked(wx, wz)) [wx, wz] = exitSpot(w.x, w.z, w.yaw || 0);
-    pos.set(wx, groundHeightAt(wx, wz, w.y - PLAYER.height) + PLAYER.height, wz);
+    let wx = w.x, wz = w.z, feet = groundHeightAt(wx, wz, (isFinite(w.y) ? w.y : 0) - PLAYER.height);
+    if (lockedIn(wx, wz)) { wx = BUNGALOW.x; wz = BUNGALOW.z + 8; feet = 0; }
+    else if (spotBlocked(wx, wz, feet) || ownBoxes(wx, wz).length || (feet < 0.5 && !roomAt(wx, wz) && !canWalkOff(wx, wz, feet)))
+      [wx, wz] = exitSpot(w.x, w.z, w.yaw || 0, feet);
+    pos.set(wx, groundHeightAt(wx, wz, feet) + PLAYER.height, wz);
     if (isFinite(w.yaw)) yaw = w.yaw;
     lastFoot = { x: pos.x, y: pos.y, z: pos.z, yaw };
   }
@@ -2593,11 +2678,14 @@ function spRestore() {
       carry(q.hand, q.id);
     if (q.state === 'done' && q.bubbleDone) setBubble(q.turnin, q.bubbleDone);
     else if (q.state === 'ready' && q.bubbleReady) setBubble(q.turnin, q.bubbleReady);
-    else if (q.state === 'active' && q.bubbleActive) setBubble(q.giver, q.bubbleActive);
+    // an errand is ready from the start: what is said then is whoever sent you saying it
+    else if ((q.state === 'active' || (q.startReady && q.state === 'ready')) && q.bubbleActive) setBubble(q.giver, q.bubbleActive);
   }
 
   if (wellLantern.visible) putDown('lantern', 'festival');   // already hung on the well
   dadRestore();
+  if (isFinite(s.hour)) DAY.h = s.hour;
+  townRestore(s.finch);
   spLoading = false;
   updateMarkers();
   renderQuests();

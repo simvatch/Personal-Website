@@ -24,10 +24,13 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
     text-shadow: 0 1px 3px rgba(0,0,0,0.85); display: none; pointer-events: none; z-index: 6;
   }
   #toast {
-    position: absolute; left: 50%; top: 18%; transform: translateX(-50%);
+    /* below the middle: higher up it covers what the villager in front of you is saying */
+    position: absolute; left: 50%; bottom: calc(14% + 52px); transform: translateX(-50%);
+    box-sizing: border-box; width: max-content; max-width: min(640px, calc(100vw - 480px)); text-align: center;
     color: #ffe9a0; background: rgba(30,22,12,0.85); border: 1px solid rgba(255,230,160,0.6);
     padding: 10px 24px; border-radius: 8px; font-family: Georgia, serif;
     font-size: 1.15rem; opacity: 0; transition: opacity 0.5s; pointer-events: none; z-index: 6;
+    white-space: pre-line;   /* two pieces of news at once go on two lines */
   }
   #quests {
     position: absolute; top: 20px; left: 20px; width: 300px;
@@ -95,33 +98,33 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
     border-radius: 6px; font-family: Georgia, serif; font-size: 0.85rem; padding: 5px 10px;
     pointer-events: none;
   }
-  #wardrobe, #carbox, #salon {
+  #wardrobe, #carbox, #salon, #boutique {
     position: absolute; left: 42%; top: 50%; transform: translate(-50%,-50%); z-index: 20;
     display: none; background: rgba(38,28,16,0.96); border: 2px solid #8a6a3c; border-radius: 10px;
     color: #f0e2c0; font-family: Georgia, serif; padding: 18px 22px; width: 250px;
   }
-  #salon h2, #wardrobe h2, #carbox h2 { margin: 0 0 10px; font-size: 1.2rem; border-bottom: 1px solid #8a6a3c; padding-bottom: 6px; }
-  #salon label, #wardrobe label, #carbox label { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; font-size: 0.95rem; }
-  #salon input[type=color], #wardrobe input[type=color], #carbox input[type=color] { width: 56px; height: 26px; border: none; background: none; cursor: pointer; }
+  #salon h2, #boutique h2, #wardrobe h2, #carbox h2 { margin: 0 0 10px; font-size: 1.2rem; border-bottom: 1px solid #8a6a3c; padding-bottom: 6px; }
+  #salon label, #boutique label, #wardrobe label, #carbox label { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; font-size: 0.95rem; }
+  #salon input[type=color], #boutique input[type=color], #wardrobe input[type=color], #carbox input[type=color] { width: 56px; height: 26px; border: none; background: none; cursor: pointer; }
   #wardrobe input[type=text] {
     width: 130px; background: rgba(255,255,255,0.12); border: 1px solid #8a6a3c;
     color: #fff; border-radius: 4px; padding: 4px 6px; font-family: inherit;
   }
-  #salon > button, #wardrobe button, #carbox button {
+  #salon > button, #boutique > button, #wardrobe button, #carbox button {
     width: 100%; margin-top: 10px; background: #8a6a3c; border: none; color: #fff;
     padding: 9px; border-radius: 6px; font-size: 1rem; cursor: pointer; font-family: inherit;
   }
-  #salon .hint, #wardrobe .hint, #carbox .hint { font-size: 0.75rem; opacity: 0.65; margin: 8px 0 0; }
+  #salon .hint, #boutique .hint, #wardrobe .hint, #carbox .hint { font-size: 0.75rem; opacity: 0.65; margin: 8px 0 0; }
 
 /* hair salon: pick a cut, see it on the mirror preview */
-#salonStyles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px;
+#salonStyles, #outfitList { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px;
   max-height: max(120px, calc(100vh - 240px)); overflow-y: auto; }   /* in a short window the cuts scroll, so Done stays in view */
-#salonStyles button {
+#salonStyles button, #outfitList button {
   background: rgba(255,255,255,0.08); border: 1px solid #8a6a3c; color: #f0e2c0;
   padding: 7px 4px; border-radius: 6px; font-family: inherit; font-size: 0.85rem; cursor: pointer;
 }
-#salonStyles button:hover { background: rgba(255,255,255,0.18); }
-#salonStyles button.on { background: #8a6a3c; color: #fff; border-color: #ffd98a; }
+#salonStyles button:hover, #outfitList button:hover { background: rgba(255,255,255,0.18); }
+#salonStyles button.on, #outfitList button.on { background: #8a6a3c; color: #fff; border-color: #ffd98a; }
 
 /* big, bold friend code shown on the menu while hosting */
 #mpCodeShow {
@@ -190,7 +193,8 @@ body.touch #mgIntro .introQuit, body.touch .mgIntro .introQuit { padding: 10px 1
 
 /* live character/car preview while the wardrobe or toolbox is open */
 #wardrobePreview, #carboxPreview {
-  position: absolute; right: 190px; top: 50%; transform: translateY(-50%);
+  position: absolute; right: 190px; transform: translateY(-50%);
+  top: clamp(203px, calc(100vh - 470px), 50%);   /* on a short screen, up clear of the map and its label */
   z-index: 20; display: none; text-align: center;
   background: rgba(38, 28, 16, 0.96); border: 2px solid #8a6a3c; border-radius: 10px;
   padding: 10px; color: #f0e2c0; font-family: Georgia, serif;
@@ -466,7 +470,7 @@ body.touch #mapWrap {
 body.touch #mapLabel { font-size: 1.15rem; max-width: 216px; box-sizing: border-box; }
 body.touch #mpHud { right: calc(130px + env(safe-area-inset-right)); top: 10px; font-size: 0.75rem; }
 body.touch #prompt { bottom: 88px; pointer-events: auto; max-width: 44vw; text-align: center; font-size: 0.95rem; }
-body.touch #toast { top: 60px; font-size: 0.95rem; padding: 7px 16px; max-width: 52vw; text-align: center; }
+body.touch #toast { bottom: 132px; font-size: 0.95rem; padding: 7px 16px; max-width: calc(100vw - 340px); }   /* between the thumbs */
 body.touch #compBoard { left: calc(12px + env(safe-area-inset-left)); top: 62px; bottom: auto; min-width: 150px; padding: 6px 10px; }
 body.touch #compBoard .row { font-size: 0.78rem; }
 body.touch #healthHud { top: 60px; }
@@ -483,35 +487,34 @@ body.touch .tapRow { display: flex; }
 body.touch .tapOnly { display: block; }
 
 /* small screens: panels never run off the edge, they scroll instead */
-#wardrobe, #carbox, #salon, #scoreboard, #fixtures, #mgIntro, .mgIntro, #statueBuild,
+#wardrobe, #carbox, #salon, #boutique, #scoreboard, #fixtures, #mgIntro, .mgIntro, #statueBuild,
 #lockPick, #springGate, #photoView, #lettersView, #pauseMenu, #resetConfirm {
   box-sizing: content-box; max-width: calc(100vw - 72px); max-height: calc(100vh - 56px); overflow-y: auto;
 }
 body.touch #fixtures, body.touch #scoreboard, body.touch #mgIntro, body.touch .mgIntro, body.touch #wardrobe,
-body.touch #carbox, body.touch #salon, body.touch #pauseMenu, body.touch #statueBuild, body.touch #springGate,
+body.touch #carbox, body.touch #salon, body.touch #boutique, body.touch #pauseMenu, body.touch #statueBuild, body.touch #springGate,
 body.touch #lockPick, body.touch #photoView, body.touch #lettersView { touch-action: pan-y; }
-body.touch #fixList button, body.touch #salonStyles button { padding: 11px 4px; }
+body.touch #fixList button, body.touch #salonStyles button, body.touch #outfitList button { padding: 11px 4px; }
 @media (max-width: 1000px), (max-height: 520px) {
   #overlay { justify-content: flex-start; overflow-y: auto; box-sizing: border-box; padding: 54px 12px 16px; }
   #overlay h1 { font-size: 2rem; margin: 0 0 4px; }
   #overlay p { font-size: 0.92rem; line-height: 1.5; margin: 6px 0; }
   #mpBox { margin-top: 4px; }
   #mpBox input { padding: 9px 8px; font-size: 16px; }
-  #wardrobe, #carbox, #salon { left: 32%; width: 220px; padding: 12px 16px; }
-  #wardrobePreview, #carboxPreview { left: calc(32% + 146px); right: auto; }
+  #wardrobe, #carbox, #salon, #boutique { left: 32%; width: 220px; padding: 12px 16px; }
+  #wardrobePreview, #carboxPreview { left: calc(32% + 146px); right: auto; top: 50%; }
   #previewCanvas { width: 170px !important; height: 222px !important; }
   #carPrevCanvas { width: 200px !important; height: 147px !important; }
   #matchBoard { padding: 4px 12px; gap: 8px; }
   #matchBoard .score { font-size: 1.2rem; }
 }
 @media (max-width: 620px) and (orientation: portrait) {
-  #wardrobe, #carbox, #salon { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }
-  #salonStyles { max-height: max(120px, calc(100vh - 510px)); overflow-y: auto; }   /* the cuts scroll, so the preview above stays clear */
+  #wardrobe, #carbox, #salon, #boutique { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }
+  #salonStyles, #outfitList { max-height: max(120px, calc(100vh - 510px)); overflow-y: auto; }   /* the cuts scroll, so the preview above stays clear */
   #wardrobePreview, #carboxPreview { left: calc(50% - 61px); top: 10px; transform: translateX(-50%); }   /* left of the map */
   #sbCols { gap: 8px; }
   #sbSide, #sbCanvas { width: 120px; }
   body.touch #prompt { bottom: 228px; max-width: 70vw; }
-  body.touch #toast { top: 150px; max-width: 80vw; }
   body.touch #javMeter { right: 12px; bottom: 274px; }
   body.touch #matchBoard { top: 132px; }
 }
@@ -533,4 +536,34 @@ body.touch #overlay { touch-action: pan-y; }
 #mgIntroCanvas { max-width: 100%; height: auto; }
 #mgReadyBtn { position: sticky; bottom: 0; }
 @media (max-height: 520px) { #mgIntroCanvas { width: 200px; } }
-@media (max-width: 620px) and (orientation: portrait) { body.touch #toast { top: 200px; } }
+@media (orientation: portrait) { body.touch #toast { bottom: 276px; max-width: 92vw; } }
+/* the running line of an errand in progress: a clock, a distance (townsfolk.js) */
+#townHud {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: none; z-index: 6; pointer-events: none;
+  max-width: 46vw; text-align: center; color: #fff4d8; background: rgba(30,22,12,0.85); border: 1px solid #ff9440;
+  border-radius: 8px; padding: 6px 16px; font-family: Georgia, serif; font-size: 1.05rem; font-variant-numeric: tabular-nums;
+}
+body.touch #townHud { top: calc(8px + env(safe-area-inset-top)); font-size: 0.85rem; padding: 5px 10px; }
+/* upright, the buttons and the map leave no room between them: go below both */
+@media (max-width: 620px) and (orientation: portrait) {
+  body.touch #townHud { top: calc(146px + env(safe-area-inset-top)); width: max-content; max-width: 90vw; box-sizing: border-box; }
+}
+/* the start screen has "Reset progress" in the corner where a phone keeps the map */
+body.touch #overlay:not([style*="none"]) ~ #mapWrap { visibility: hidden; }
+/* Fixtures in a window too short for the whole list: each place goes on one line
+   where there is width for it, and the way in and out never scrolls away */
+@media (max-height: 1000px) {
+  #fixGo, #fixCancel {
+    position: sticky; bottom: 0; width: calc(50% - 8px); min-height: 38px; font-size: 1rem;
+    box-shadow: 0 0 0 5px rgb(38,28,16), 0 10px 0 5px rgb(38,28,16); vertical-align: top;
+  }
+  #fixCancel { margin-left: 8px; }
+}
+@media (max-height: 1000px) and (min-width: 760px) {
+  #fixtures { width: 660px; padding: 14px 20px; }
+  #fixtures h2 { margin-bottom: 8px; }
+  #fixList { grid-template-columns: 92px repeat(5, 1fr); }
+  #fixList .venue { grid-column: 1; margin: 0; align-self: center; font-size: 0.72rem; }
+  #fixBlurb { margin: 8px 0; min-height: 1.3em; }
+  #fixtures label { margin: 6px 0; }
+}

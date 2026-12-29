@@ -25,6 +25,7 @@ function animate() {
     for (const s of swingers) s.rotation.z = Math.sin(clock.elapsedTime * 1.6 + s.userData.ph) * 0.08;
     updateVehicles(dt, clock.elapsedTime);
     updateHill(dt);
+    lightRoom();
     updateRiver(dt);
     updateSports(dt);
     updateFerries(dt);
@@ -38,6 +39,8 @@ function animate() {
     updateFerries(dt);
     mpUpdate(dt);
   }
+  if (!paused || net.mode) { updateHorseMeshes(dt); updateDay(dt); }
+  if (!paused) updateTown(dt);
   if (GFX.frame % gfx().map === 0) drawMinimap();
   touchTick(dt);
   controlsTick(dt);
@@ -115,6 +118,10 @@ function animate() {
       pos.y = floorY + PLAYER.height;
       vel.y = 0;
       onGround = true;
+    } else if (onGround && vel.y <= 0 && pos.y - floorY - PLAYER.height < 0.5 && !natureClear(pos.x, pos.z)) {
+      // walking down the hill or into the river bed: keep to the slope, no skipping
+      pos.y = floorY + PLAYER.height;
+      vel.y = 0;
     } else if (pos.y > floorY + PLAYER.height + 0.01) {
       onGround = false;
     }
@@ -132,17 +139,14 @@ function animate() {
 
   holdBehindRope();
 
-  // the sun's shadow box follows the player: one 2048 map can't cover a world
-  // this wide at any useful resolution, so it covers wherever you actually are
-  sun.position.set(pos.x + 40, 60, pos.z + 25);
-  sun.target.position.set(pos.x, 0, pos.z);
-  sun.target.updateMatrixWorld();
+  aimSun();
 
   camera.position.copy(pos);
   camera.rotation.set(0, 0, 0);
   camera.rotateY(yaw);
   camera.rotateX(pitch);
 
+  natureTick(dt);
   gfxTick(performance.now());
   renderer.render(scene, camera);
 }

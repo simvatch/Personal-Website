@@ -25,12 +25,13 @@ let dadDoor = null, DOOR_GAP = null, doorBlock = null;
   const t = 0.18, h = 2.9, doorW = 1.4, doorH = 2.2;
   const ix = w / 2 - t, iz = d / 2 - t, fz = d / 2 - t / 2;
   addNoHorses(x, z, w / 2, d / 2);
+  addRoom(x, z, w / 2, d / 2);
   addNoHorses(x, z + fz + 1.25, 2.65, 1.3);     // the veranda
   const segW = (w - 2 * t - doorW) / 2;
 
   const wall = (wid, hei, dep, lx, ly, lz, collide = true, m = dadRed) => {
     const b = fbox(g, wid, hei, dep, m, lx, ly, lz);
-    if (collide) T.addBox(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
+    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
     return b;
   };
   wall(segW, h, t, -(doorW / 2 + segW / 2), h / 2, fz);
@@ -93,7 +94,8 @@ let dadDoor = null, DOOR_GAP = null, doorBlock = null;
   DOOR_GAP = [x, z + fz, doorW / 2, t / 2 + 0.1, doorH];
 
   const sign = makeSign('R. ASHBOURNE');
-  sign.position.set(0, doorH + 0.42, fz + t / 2 + 0.03);
+  sign.position.set(0, 2.63, fz + 2.53);        // along the front of the veranda roof, which would hide it on the wall
+  fbox(g, 2.4, 0.45, 0.04, mat.woodD, 0, 2.63, fz + 2.5);
   g.add(sign);
 
   // --- inside: a life lived out of a kit bag ---
@@ -172,10 +174,12 @@ const dad = buildNPC(DAD_PLAZA[0], DAD_PLAZA[1], -Math.PI / 2,
                      'I know that face... (E)', 0xb03028,
                      { hairColor: 0x9a9a94, radius: 0, look: { wear: 'shirt', beard: true, pants: 0x4e4436 } });
 dad.group.visible = false;      // nobody in the village has seen him in years
+dad.group.position.set(0, 0, -400);   // and nobody can bump into him or greet him either
 
 // Called by festivalNight when Mum's story closes — and again every time a
 // finished game is reloaded, so it has to be safe to run twice.
 function dadArrive() {
+  if (!dad.group.visible) dad.group.position.set(DAD_PLAZA[0], 0, DAD_PLAZA[1]);
   dad.group.visible = true;
   if (questById('reunion').state === 'none')
     toast('A grey-haired stranger is watching from the back of the crowd...');
@@ -279,6 +283,9 @@ function wolvesKillPlayer() {
   playerHealth = PLAYER_MAX_HEALTH;
   wolfHitCooldown = 1.5;
   renderHealthHud();
+  // off the horse or out of the car first, or you would be carried on from there
+  if (horse) dismountHorse();
+  if (driving) { playerCar.speed = 0; driving = false; freeMyCar(); }
   pos.set(BUNGALOW.x, PLAYER.height, BUNGALOW.z + 8);
   vel.y = 0;
   toast('The pack drives you off. Five wolves again — the hunt starts over from your father\'s door.');
@@ -1616,7 +1623,7 @@ stagePoint('wolfhunt', 1, spN.archer.group.position.x + 1.2, spN.archer.group.po
            'Press E to ask for a bow', null, null,
            q => { toast('"Take mine. Bring it back strung, or not at all."'); stageHit(q); });
 stagePoint('wolfhunt', 3, 110, -28.4, 2.6, 'Press E to open the paddock gate', null, null,
-           q => { toast('Ten horses go out at a trot and do not stop until they reach the rail.'); stageHit(q); return 'keep'; });
+           q => { toast('The gate swings open. Ten heads come up: they can smell the grass from here.'); stageHit(q); return 'keep'; });
 
 // -- 7. stablewatch: saddle, rail posts, the Derby --
 stagePoint('stablewatch', 0, BUNGALOW.x + 3.0, BUNGALOW.z - 2.9, 2.0,
@@ -1654,6 +1661,11 @@ stagePoint('letters', 2, BUNGALOW.x + 1.2, BUNGALOW.z + 1.5, 2.2,
            'Press E to sit and read the letters', null, null,
            q => { toast('Four years of a man explaining himself to a child who never got them.'); stageHit(q); return 'keep'; });
 
+// The summit isn't a flat disc — the ground within reach of these points dips
+// as much as 3m off the true peak height, so a tight minY here silently
+// dropped the prompt the moment you stood anywhere but the exact high point.
+const SUMMIT_MIN_Y = HILL.height - 3.5;
+
 // -- 11. dryspring: the spring, the dry bed, the gate --
 stagePoint('dryspring', 0, RIVER.spring[0], RIVER.spring[1] + 3.2, 3.4,
            'Press E to look into the dry spring', null, null,
@@ -1663,19 +1675,15 @@ stagePoints('dryspring', 1, [[-43, 79], [-18, 95], [40, 108]], 4.5,
 stagePoint('dryspring', 2, RIVER.gate[0], RIVER.gate[1] + 1.6, 3.4,
            'Press E to examine the founder\'s sluice gate', null, null,
            q => { toast('Nine iron stones, jammed solid, with a snapped bar still wedged in them.'); stageHit(q); return 'keep'; },
-           HILL.height).minY = HILL.height - 0.6;
+           HILL.height).minY = SUMMIT_MIN_Y;
 
 // -- 12. springgate: clear the rock, work the gate, watch it run --
-// The summit isn't a flat disc — the ground within reach of these points dips
-// as much as 3m off the true peak height, so a tight minY here silently
-// dropped the prompt the moment you stood anywhere but the exact high point.
-const SUMMIT_MIN_Y = HILL.height - 3.5;
 for (const [dx, dz] of [[-2.6, 1.2], [2.4, 1.6], [0.4, 3.2]]) {
   const p = addPoint('springgate', RIVER.gate[0] + dx, RIVER.gate[1] + dz, 2.2,
                      'Press E to heave the fallen rock clear', 'Rock cleared', makeRockProp(),
                      undefined, HILL.height);
   p.stage = 0;
-  p.minY = SUMMIT_MIN_Y;
+  p.minY = HILL.height - 7.5;   // the rocks lie on the slope, the lowest of them well below the top
 }
 stagePoint('springgate', 1, RIVER.gate[0], RIVER.gate[1], 3.2,
            "Press E to work the founder's sluice gate", null, null,
@@ -1685,10 +1693,12 @@ stagePoint('springgate', 2, RIVER.spring[0], RIVER.spring[1] + 3.2, 4.0,
            q => { toast('It comes out of the stone mouth hard enough to hear from the village.'); stageHit(q); return 'keep'; });
 
 // -- 13. followwater: upper reaches, lower reaches, the cox --
-stagePoints('followwater', 0, [[-43, 79], [-18, 98], [40, 112]], 4.5,
+stagePoints('followwater', 0, [[-43, 79], [-18, 95], [40, 108]], 4.5,   // on the near bank, as dryspring's are
             'Press E to follow the water', 'Reach walked', null);
 stagePoints('followwater', 1, [[150, 156], [232, 60], [212, -80]], 4.5,
             'Press E to follow the water', 'Reach walked', null);
+// the last two lie in midstream: a longer reach, so either bank will do once it is full
+for (const p of points) if (p.questId === 'followwater' && p.stage === 1 && p.x > 200) p.r = 6.5;
 stagePoint('followwater', 2, spN.cox.group.position.x + 1.2, spN.cox.group.position.z + 1.2, 2.8,
            'Press E to tell the cox about the river', null, null,
            q => { toast('"Three feet up since Tuesday. We can put the eight out at last."'); stageHit(q); return 'keep'; });
@@ -1751,6 +1761,8 @@ function dadRestore() {
     const s = q.state === 'active' ? q.stage : q.state === 'ready' ? 98 : q.state === 'done' ? 99 : -1;
     return s >= from && s < to;
   };
+  // the wolves already brought down stay down
+  if (at('wolfhunt', 2, 3)) for (const w of wolves.slice(0, questById('wolfhunt').progress)) w.alive = false;
   if (at('mumsword', 1, 99)) carry('letter', 'mumsword');
   if (at('threeplates', 2, 3)) carry('bread', 'threeplates');
   if (at('threeplates', 3, 99)) carry('tableFlowers', 'threeplates');
@@ -1772,7 +1784,7 @@ function familyEnding() {
   // belongs to the plaza; this is only the two of them, home.
   const glow = new THREE.PointLight(0xffc878, 4, 12, 2);
   glow.position.set(-45.4, 2.2, -31.8);
-  scene.add(glow);
+  addLamp(glow);
 }
 
 // ---------- the three accounts, which are people rather than places ----------

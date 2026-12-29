@@ -4,126 +4,22 @@
 
 // ---------- Player car types (garage sports car + the car-park fleet) ----------
 // All types share the same footprint physics; forward is +z (matches driving math).
+// What they look like is in cars.js.
 // eyeY sits just ABOVE each car's tallest roof piece (like the sports car's
-// 1.15 over its 0.83 cabin) so the view is never inside glass or roof panels
+// 1.22 over its 1.07 roof) so the view is never inside glass or roof panels
 const CAR_TYPES = {
-  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.15 },
+  sports:    { name: 'sports car',   body: '#e02020', eyeY: 1.22 },
   family:    { name: 'family car',   body: '#3c78c8', eyeY: 1.4 },
   suv:       { name: 'SUV',          body: '#3c8a50', eyeY: 2.0 },
   van:       { name: 'van',          body: '#d9a03c', eyeY: 1.85 },
   pickup:    { name: 'pickup truck', body: '#8a5ca8', eyeY: 1.7 },
-  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 1.4 },
-  limo:      { name: 'limousine',    body: '#141418', eyeY: 1.4 },
+  taxi:      { name: 'taxi',         body: '#f0c020', eyeY: 1.55 },
+  limo:      { name: 'limousine',    body: '#1a1a20', eyeY: 1.4 },
   jeep:      { name: 'jeep',         body: '#5a6a34', eyeY: 1.65 },
-  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 1.25 },
-  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.05 },
+  hatchback: { name: 'hatchback',    body: '#d94a7a', eyeY: 1.32 },
+  buggy:     { name: 'dune buggy',   body: '#ff7a1a', eyeY: 1.25 },
 };
 function carEyeY(type) { return (CAR_TYPES[type] || CAR_TYPES.sports).eyeY; }
-
-function makeCarMesh(type = 'sports', cols = {}) {
-  const def = CAR_TYPES[type] || CAR_TYPES.sports;
-  const bodyM = new THREE.MeshLambertMaterial({ color: cols.body || def.body });
-  const trimM = new THREE.MeshLambertMaterial({ color: cols.trim || '#f2f2f0' });
-  const wheelM = new THREE.MeshLambertMaterial({ color: cols.wheel || '#232323' });
-  const g = new THREE.Group();
-  const box = (m2, w, h, d, x, y, z) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m2);
-    b.position.set(x, y, z);
-    b.castShadow = true;
-    g.add(b);
-    return b;
-  };
-  const wheel = (x, z, r) => {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.18, 12), wheelM);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(x, r, z);
-    g.add(w);
-  };
-  const lights = (y, z) => {
-    for (const hx of [-0.4, 0.4]) box(mat.lamp, 0.18, 0.07, 0.05, hx, y, z);
-  };
-  if (type === 'family') {
-    box(bodyM, 1.35, 0.5, 2.9, 0, 0.5, 0);
-    box(mat.glass, 1.15, 0.36, 1.4, 0, 0.92, -0.15);
-    box(trimM, 1.2, 0.06, 1.5, 0, 1.13, -0.15);
-    for (const [wx, wz] of [[-0.7, -1], [0.7, -1], [-0.7, 1], [0.7, 1]]) wheel(wx, wz, 0.26);
-    lights(0.55, 1.47);
-  } else if (type === 'suv') {
-    box(bodyM, 1.5, 0.75, 2.9, 0, 0.75, 0);
-    box(mat.glass, 1.35, 0.5, 2.0, 0, 1.35, -0.2);
-    box(bodyM, 1.4, 0.1, 2.1, 0, 1.63, -0.2);
-    for (const rx of [-0.55, 0.55]) box(trimM, 0.07, 0.07, 1.9, rx, 1.72, -0.2);
-    for (const [wx, wz] of [[-0.78, -1], [0.78, -1], [-0.78, 1], [0.78, 1]]) wheel(wx, wz, 0.3);
-    lights(0.85, 1.47);
-  } else if (type === 'van') {
-    box(bodyM, 1.5, 1.1, 3.3, 0, 0.95, 0);
-    box(mat.glass, 1.3, 0.5, 0.08, 0, 1.3, 1.66);
-    box(mat.glass, 1.52, 0.4, 1.6, 0, 1.3, 0.2);
-    box(trimM, 1.52, 0.1, 3.3, 0, 1.55, 0);
-    for (const [wx, wz] of [[-0.78, -1.15], [0.78, -1.15], [-0.78, 1.15], [0.78, 1.15]]) wheel(wx, wz, 0.28);
-    lights(0.65, 1.67);
-  } else if (type === 'pickup') {
-    box(bodyM, 1.4, 0.85, 1.3, 0, 0.8, 0.7);
-    box(bodyM, 1.4, 0.45, 0.8, 0, 0.6, 1.5);
-    box(mat.glass, 1.25, 0.35, 0.9, 0, 1.3, 0.6);
-    // the bed runs right up to the back of the cab — one connected truck
-    box(bodyM, 1.4, 0.12, 1.85, 0, 0.5, -0.85);
-    for (const sx of [-0.66, 0.66]) box(trimM, 0.08, 0.35, 1.85, sx, 0.72, -0.85);
-    box(trimM, 1.4, 0.35, 0.08, 0, 0.72, -1.74);
-    for (const [wx, wz] of [[-0.75, -1.1], [0.75, -1.1], [-0.75, 1.1], [0.75, 1.1]]) wheel(wx, wz, 0.28);
-    lights(0.65, 1.87);
-  } else if (type === 'taxi') {
-    box(bodyM, 1.35, 0.5, 2.9, 0, 0.5, 0);
-    box(mat.glass, 1.15, 0.36, 1.4, 0, 0.92, -0.15);
-    box(trimM, 1.2, 0.06, 1.5, 0, 1.13, -0.15);
-    box(mat.dark, 0.36, 0.12, 0.24, 0, 1.19, -0.15);           // roof light box
-    for (const [wx, wz] of [[-0.7, -1], [0.7, -1], [-0.7, 1], [0.7, 1]]) wheel(wx, wz, 0.26);
-    lights(0.55, 1.47);
-  } else if (type === 'limo') {
-    box(bodyM, 1.4, 0.48, 4.2, 0, 0.5, 0);
-    box(mat.glass, 1.2, 0.32, 3.0, 0, 0.9, -0.1);
-    box(trimM, 1.25, 0.06, 3.1, 0, 1.09, -0.1);
-    for (const [wx, wz] of [[-0.72, -1.7], [0.72, -1.7], [-0.72, -0.2], [0.72, -0.2],
-                            [-0.72, 1.3], [0.72, 1.3]]) wheel(wx, wz, 0.27);
-    lights(0.55, 2.17);
-  } else if (type === 'jeep') {
-    box(bodyM, 1.4, 0.55, 2.6, 0, 0.62, 0);
-    box(bodyM, 1.3, 0.3, 0.5, 0, 0.95, 1.15);                  // low windscreen frame
-    box(mat.glass, 1.1, 0.32, 0.06, 0, 0.98, 1.0);
-    for (const rx of [-0.58, 0.58])                            // roll bar
-      box(trimM, 0.08, 0.65, 0.08, rx, 1.15, 0.2);
-    box(trimM, 1.2, 0.08, 0.08, 0, 1.45, 0.2);
-    box(mat.dark, 0.4, 0.4, 0.1, 0, 0.65, -1.35);              // spare wheel on the back
-    for (const [wx, wz] of [[-0.72, -1.0], [0.72, -1.0], [-0.72, 1.0], [0.72, 1.0]]) wheel(wx, wz, 0.32);
-    lights(0.55, 1.35);
-  } else if (type === 'hatchback') {
-    box(bodyM, 1.25, 0.48, 2.1, 0, 0.48, 0);
-    box(mat.glass, 1.08, 0.32, 1.2, 0, 0.86, -0.05);
-    box(trimM, 1.1, 0.05, 1.3, 0, 1.03, -0.05);
-    for (const [wx, wz] of [[-0.65, -0.72], [0.65, -0.72], [-0.65, 0.72], [0.65, 0.72]]) wheel(wx, wz, 0.24);
-    lights(0.5, 1.07);
-  } else if (type === 'buggy') {
-    box(bodyM, 1.15, 0.28, 1.9, 0, 0.34, 0);                   // low open tub, no roof
-    for (const rx of [-0.5, 0.5]) {                            // tube roll cage
-      box(trimM, 0.06, 0.55, 0.06, rx, 0.66, 0.35);
-      box(trimM, 0.06, 0.55, 0.06, rx, 0.66, -0.55);
-    }
-    box(trimM, 1.05, 0.06, 0.06, 0, 0.93, 0.35);
-    box(trimM, 1.05, 0.06, 0.06, 0, 0.93, -0.55);
-    for (const [wx, wz] of [[-0.66, -0.82], [0.66, -0.82], [-0.66, 0.82], [0.66, 0.82]]) wheel(wx, wz, 0.3);
-    lights(0.34, 0.97);
-  } else { // sports
-    box(bodyM, 1.3, 0.34, 2.6, 0, 0.37, 0);
-    box(bodyM, 1.24, 0.2, 0.8, 0, 0.3, 1.65);
-    box(mat.glass, 1.05, 0.3, 1.15, 0, 0.68, -0.1);
-    box(trimM, 1.25, 0.05, 0.3, 0, 0.78, -1.25);
-    for (const spx of [-0.45, 0.45])
-      fbox(g, 0.06, 0.2, 0.08, mat.dark, spx, 0.63, -1.25);
-    for (const [wx, wz] of [[-0.68, -0.95], [0.68, -0.95], [-0.68, 0.95], [0.68, 0.95]]) wheel(wx, wz, 0.24);
-    lights(0.36, 2.03);
-  }
-  return g;
-}
 
 // ---------- Drivable cars (shared world objects) ----------
 // Every drivable car is one shared entity: whoever claims it first drives it,
@@ -134,8 +30,10 @@ let playerCar = null;
 let driving = false;
 
 function syncCar(c) {
-  c.mesh.position.set(c.x, 0, c.z);
-  c.mesh.rotation.y = c.yaw;
+  const off = c.off;                // still easing into where it was left (multiplayer.js)
+  c.mesh.position.set(c.x + (off ? off.x : 0), 0, c.z + (off ? off.z : 0));
+  c.mesh.rotation.y = c.yaw + (off ? off.yaw : 0);
+  rollWheels(c.mesh);
   // keep the walk-blocking obstacle under the car (AABB of the rotated body)
   const s = Math.abs(Math.sin(c.yaw)), co = Math.abs(Math.cos(c.yaw));
   const hx = 0.78 * co + 1.75 * s, hz = 0.78 * s + 1.75 * co;
@@ -164,9 +62,7 @@ function removeWorldCar(c) {
 }
 
 function rebuildCarMesh(c) {
-  scene.remove(c.mesh);
-  c.mesh = makeCarMesh(c.type, c.cols);
-  scene.add(c.mesh);
+  paintCar(c.mesh, c.cols);
   syncCar(c);
 }
 
@@ -218,6 +114,23 @@ function hitsWorldCars(x, z, except) {
   return false;
 }
 
+// Nor over people: they step out of the way, but it takes them a moment. Moving
+// off again from somebody is always allowed. Races are run without them.
+function carHitsPerson(c, x, z) {
+  if (mg || COMP.on) return false;
+  const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+  const gap = (g, px, pz) => {
+    const dx = g.x - px, dz = g.z - pz;
+    return Math.hypot(Math.max(0, Math.abs(dx * co - dz * s) - 0.8), Math.max(0, Math.abs(dx * s + dz * co) - 1.8));
+  };
+  for (const n of npcs) {
+    const g = n.group.position;
+    if (n.raceHidden || !n.group.visible || Math.abs(g.x - x) > 4 || Math.abs(g.z - z) > 4) continue;
+    const to = gap(g, x, z);
+    if (to < 0.35 && Math.hypot(g.x - x, g.z - z) < Math.hypot(g.x - c.x, g.z - c.z)) return true;
+  }
+  return false;
+}
 function updateDriving(dt) {
   const c = playerCar;
   const throttle = moveForward();
@@ -230,7 +143,7 @@ function updateDriving(dt) {
   const offRoad = !carOnRoad(c.x, c.z, c.yaw);
   const inTraffic = hitsTraffic(c.x, c.z) || hitsWorldCars(c.x, c.z, c);
   const blocked = (px, pz) => hitsTraffic(px, pz) || hitsWorldCars(px, pz, c);
-  const ok = (px, pz, py) => (offRoad || carOnRoad(px, pz, py)) && (inTraffic || !blocked(px, pz));
+  const ok = (px, pz, py) => (offRoad || carOnRoad(px, pz, py)) && (inTraffic || !blocked(px, pz)) && !carHitsPerson(c, px, pz);
 
   let dy = 0;
   if (steer && Math.abs(c.speed) > 0.1)
@@ -279,7 +192,7 @@ function buildGarage(x, z) {
   const fz2 = d / 2 - t / 2;
   function wallBox(wid, hei, dep, lx, ly, lz, collide = true) {
     const b = fbox(g, wid, hei, dep, pWallMat, lx, ly, lz);
-    if (collide) T.addBox(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
+    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
     return b;
   }
   // front wall with a wide garage opening
@@ -371,25 +284,11 @@ addPath(-42.6, -25, 6.5, 2.2);
 }
 
 // ---------- Trees ----------
+// Only the trunk's footprint is laid down here. landscape.js grows the tree once
+// everything is standing, so it can pick a kind that has room for its branches.
 function buildTree(x, z, s = 1) {
-  const g = new THREE.Group();
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.3 * s, 2.2 * s, 7), mat.wood);
-  trunk.position.y = 1.1 * s;
-  trunk.castShadow = true;
-  g.add(trunk);
-  const leafMat = Math.random() > 0.5 ? mat.leaf : mat.leaf2;
-  const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4 * s, 0), leafMat);
-  c1.position.y = 3.0 * s;
-  c1.castShadow = true;
-  g.add(c1);
-  const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0 * s, 0), leafMat);
-  c2.position.set(0.7 * s, 2.4 * s, 0.4 * s);
-  c2.castShadow = true;
-  g.add(c2);
-  g.position.set(x, 0, z);
-  g.rotation.y = Math.random() * Math.PI * 2;
-  scene.add(g);
-  addObstacle(x, z, 0.45 * s, 0.45 * s);
+  NATURE.trees.push([x, z, s]);
+  addObstacle(x, z, 0.45 * s, 0.45 * s).tree = true;
 }
 const treeSpots = [
   [-22, -6], [-24, 7], [22, -7], [24, 8], [-7, -24], [8, -22], [-8, 24], [7, 22],
@@ -399,7 +298,9 @@ const treeSpots = [
   [70, 14], [79, -16], [68, -18], [80, 6], [36, -18],
   [-6, 66], [7, 68], [-18, 64], [-66, 6], [-68, -8], [-54, 18],
 ];
-for (const [x, z] of treeSpots) buildTree(x, z, 0.85 + Math.random() * 0.5);
+// The same trunks every time and on every screen: people walk round them, so a
+// thicker one here or there changes which pavements join up
+for (const [x, z] of treeSpots) buildTree(x, z, 0.85 + NATURE.hash(x, z, 1) * 0.5);
 
 // ---------- Fences ----------
 function buildFence(x1, z1, x2, z2) {
@@ -483,64 +384,6 @@ function ringPos(route, s) {
   if (s < L1) return { x: R.x1 - s, z: R.z1, dx: -1, dz: 0 };
   s -= L1;
   return { x: R.x0, z: R.z1 - s, dx: 0, dz: -1 };
-}
-
-function makeCar(color) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 0.95),
-                              new THREE.MeshLambertMaterial({ color }));
-  body.position.y = 0.55;
-  body.castShadow = true;
-  g.add(body);
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.45, 0.85), mat.glass);
-  cabin.position.set(-0.15, 1.0, 0);
-  cabin.castShadow = true;
-  g.add(cabin);
-  for (const [wx, wz] of [[-0.6, -0.45], [-0.6, 0.45], [0.6, -0.45], [0.6, 0.45]]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10), mat.dark);
-    wheel.rotation.x = Math.PI / 2;
-    wheel.position.set(wx, 0.22, wz);
-    g.add(wheel);
-  }
-  for (const hz of [-0.28, 0.28]) {
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.14), mat.lamp);
-    light.position.set(0.96, 0.55, hz);
-    g.add(light);
-  }
-  return g;
-}
-
-function makeBus(color) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.6, 1.15),
-                              new THREE.MeshLambertMaterial({ color }));
-  body.position.y = 1.05;
-  body.castShadow = true;
-  g.add(body);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(4.62, 0.25, 1.17), mat.white);
-  roof.position.y = 1.95;
-  g.add(roof);
-  const windows = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.5, 1.17), mat.glass);
-  windows.position.set(-0.3, 1.45, 0);
-  g.add(windows);
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.95), mat.glass);
-  windshield.position.set(2.31, 1.45, 0);
-  g.add(windshield);
-  const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.6), mat.white);
-  board.position.set(2.32, 1.85, 0);
-  g.add(board);
-  for (const [wx, wz] of [[-1.6, -0.55], [-1.6, 0.55], [1.6, -0.55], [1.6, 0.55]]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.18, 10), mat.dark);
-    wheel.rotation.x = Math.PI / 2;
-    wheel.position.set(wx, 0.3, wz);
-    g.add(wheel);
-  }
-  for (const hz of [-0.35, 0.35]) {
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.16), mat.lamp);
-    light.position.set(2.32, 0.7, hz);
-    g.add(light);
-  }
-  return g;
 }
 
 const vehicles = [];
@@ -636,9 +479,10 @@ function updateVehicles(dt, t) {
         const fx = p0.dx * v.dir, fz = p0.dz * v.dir;
         const targets = [];
         for (const wc of worldCars) targets.push([wc.x, wc.z]);
+        for (const h of horses) if (h !== horse && !h.rider) targets.push([h.x, h.z]);   // left standing in the road
         if (!riding && !driving) targets.push([pos.x, pos.z]);
         for (const rp of remotePlayers.values())
-          if (!rp.tgt || rp.tgt.m === 0) targets.push([rp.cur.x, rp.cur.z]);
+          if (!rp.tgt || rp.tgt.m === 0 || rp.tgt.m === 3) targets.push([rp.cur.x, rp.cur.z]);
         for (const [tx, tz] of targets) {
           const rx = tx - v.mesh.position.x, rz = tz - v.mesh.position.z;
           const ahead = rx * fx + rz * fz;
@@ -670,6 +514,7 @@ function placeVehicle(v, dt) {
   dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
   v.yaw += dyaw * Math.min(1, dt * 5);
   v.mesh.rotation.y = v.yaw;
+  rollWheels(v.mesh);
 }
 
 // ---------- Bus stops ----------
@@ -687,8 +532,8 @@ function makeBusSignHead() {
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillText('BUS', 64, 34);
-  return new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.28),
-    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide }));
+  return bothSides(new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.28),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) })), 0.02);
 }
 
 const busShelters = []; // { x, z, group } — the poster quest pins to the ring-road ones
@@ -728,7 +573,7 @@ function buildBusStop(x, z, rotY) {
   g.add(pole);
   T.addBox(1.7, 0.35, 0.07, 0.07);
   const head = makeBusSignHead();
-  head.position.set(1.7, 2.5, 0.35);
+  head.position.set(1.7, 2.74, 0.35);       // on top of the pole, not behind it
   g.add(head);
   busShelters.push({ x, z, group: g });
 }
@@ -776,7 +621,7 @@ buildToolbox(-40.3, -59.2, Math.PI / 2);
   // sign at the entrance
   const bg = new THREE.Group();
   fbox(bg, 0.12, 2.6, 0.12, mat.woodD, 0, 1.3, 0);
-  const sign = makeSign('CAR PARK');
+  const sign = bothSides(makeSign('CAR PARK'), 0.02);
   sign.position.set(0, 2.85, 0);
   bg.add(sign);
   bg.position.set(-26.2, 0, -56.8);
@@ -803,7 +648,7 @@ function buildFieldCarPark(cx, cz, spur, fleet, label) {
   toolboxSpots.push([cx + 4.5, cz + 15, false]);
   const bg = new THREE.Group();
   fbox(bg, 0.12, 2.6, 0.12, mat.woodD, 0, 1.3, 0);
-  const sign = makeSign(label);
+  const sign = bothSides(makeSign(label), 0.02);
   sign.position.set(0, 2.85, 0);
   bg.add(sign);
   bg.position.set(cx, 0, cz - 18);
@@ -839,75 +684,16 @@ function carLotInteract(cand, grounded) {
 }
 
 // ---------- Boulder Hill (north-west field) ----------
-// A stepped hill you can actually walk up: each terrace is a walkable platform,
-// and every riser is 0.42m — just under the 0.45m the player steps up
-// automatically — so you climb by walking at it. Boulders come down it.
-// 28 terraces, so the summit is 11.8m up — the footprint stays inside the clear
-// north-west field, the extra height comes from a steeper 0.46m terrace.
+// A hill you can walk straight up from any side, with boulders coming down it.
+// Its measurements are still those of the 28 terraces it was first built from;
+// landscape.js shapes it, dresses it in rock and grass and sets the stones on it.
 const HILL = { x: -46, z: 52, tiers: 28, step: 0.42, inset: 0.46, topHalf: 3.0 };
 HILL.height = HILL.tiers * HILL.step;                    // 11.76m to the summit
 HILL.baseHalf = HILL.topHalf + HILL.tiers * HILL.inset;  // 15.88m from centre to foot
 HILL.foot = [HILL.x, HILL.z - HILL.baseHalf - 6];        // where climbers start, village side
 
 // Height of the hill's walkable surface at a point (0 = off the hill).
-function hillHeightAt(x, z) {
-  const d = Math.max(Math.abs(x - HILL.x), Math.abs(z - HILL.z)); // square terraces
-  if (d >= HILL.baseHalf) return 0;
-  return Math.min(HILL.tiers, Math.floor((HILL.baseHalf - d) / HILL.inset)) * HILL.step;
-}
-{
-  const rockM = new THREE.MeshLambertMaterial({ color: 0x8d9481 });
-  const grassM = new THREE.MeshLambertMaterial({ color: 0x74a25a });
-  for (let t = 1; t <= HILL.tiers; t++) {
-    const half = HILL.baseHalf - t * HILL.inset;
-    const top = t * HILL.step;
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(half * 2, top, half * 2),
-                                t % 3 === 0 ? rockM : grassM);
-    slab.position.set(HILL.x, top / 2, HILL.z);
-    // the summit wears the same lawn as the village
-    if (t === HILL.tiers) {
-      const uv = slab.geometry.attributes.uv, p = slab.geometry.attributes.position;
-      for (let i = 8; i < 12; i++) uv.setXY(i, HILL.x + p.getX(i), -HILL.z - p.getZ(i));
-      slab.material = [grassM, grassM, lawnMat, grassM, grassM, grassM];
-    }
-    slab.receiveShadow = true;
-    slab.castShadow = true;
-    scene.add(slab);
-    addPlatform(HILL.x, HILL.z, half, half, top);
-  }
-  // Standing stones wedged into the terraces: cover you have to weave around
-  // while the loose rock comes down. The layout is fixed, not random, so every
-  // player is climbing exactly the same slope. The low ones can be hurdled; the
-  // tallest stand 1.65m above their terrace, past the 1.56m jump, so those are
-  // walls you have to go around.
-  for (let t = 2; t < HILL.tiers - 1; t += 2) {
-    const band = HILL.baseHalf - t * HILL.inset - HILL.inset / 2; // middle of this terrace
-    const n = 3 + (t % 3);
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + t * 0.9;
-      const cs = Math.cos(a), sn = Math.sin(a);
-      const m = Math.max(Math.abs(cs), Math.abs(sn));   // project onto the square terrace
-      const sx = HILL.x + (cs / m) * band, sz = HILL.z + (sn / m) * band;
-      const r = 0.42 + ((t * 7 + i * 3) % 5) * 0.17;    // 0.42 .. 1.1
-      const top = t * HILL.step;
-      const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockM);
-      stone.position.set(sx, top + r * 0.6, sz);
-      stone.rotation.set(t * 0.7, i * 1.3, t * 0.4);
-      stone.castShadow = true;
-      scene.add(stone);
-      addObstacle(sx, sz, r * 0.85, r * 0.85, top, top + r * 1.5);
-    }
-  }
-  // a few boulders resting at the foot, so the hill reads as what it is
-  for (const [bx, bz, br] of [[-0.8, -1.06, 0.7], [1.05, -0.9, 0.5], [-1.1, 0.95, 0.6], [0.9, 1.1, 0.45]]) {
-    const r = new THREE.Mesh(new THREE.IcosahedronGeometry(br, 0), rockM);
-    r.position.set(HILL.x + bx * (HILL.baseHalf + 2), br * 0.7, HILL.z + bz * (HILL.baseHalf + 2));
-    r.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-    r.castShadow = true;
-    scene.add(r);
-    addObstacle(r.position.x, r.position.z, br * 0.9, br * 0.9, 0, br * 1.4);
-  }
-}
+function hillHeightAt(x, z) { return Math.max(0, natureGround(x, z)); }
 
 // ---- boulders: spawned at the summit, roll straight down the fall line ----
 // Turn the whole slope's difficulty up or down from here: `every` is the gap
@@ -916,21 +702,40 @@ function hillHeightAt(x, z) {
 // 15 of them coming down at any moment.
 const BOULDER = { every: 0.13, jitter: 0.12, burst: 2, max: 44, speed: 6.5, speedVar: 3.5 };
 const boulders = [];
-const boulderMat = new THREE.MeshLambertMaterial({ color: 0x7a6a58 });
 let boulderT = 0;
-function spawnBoulder() {
-  const a = Math.random() * Math.PI * 2;
-  const r = 0.5 + Math.random() * 0.5;
-  const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), boulderMat);
-  mesh.castShadow = true;
-  scene.add(mesh);
-  boulders.push({ a, r, d: HILL.topHalf * 0.6, mesh,
-                  spd: BOULDER.speed + Math.random() * BOULDER.speedVar,
-                  sx: Math.random() * 2 - 1, sz: Math.random() * 2 - 1 });
+// `rnd` rolls the dice. In a race `age` says how long ago this one set off.
+function spawnBoulder(rnd = Math.random, age) {
+  const a = rnd() * Math.PI * 2;
+  const r = 0.5 + rnd() * 0.5;
+  const b = { a, r, d: HILL.topHalf * 0.6, shape: rnd(),
+              spd: BOULDER.speed + rnd() * BOULDER.speedVar,
+              sx: rnd() * 2 - 1, sz: rnd() * 2 - 1, age };
+  if (age * b.spd > HILL.baseHalf + 2) return;      // been and gone already
+  b.mesh = NATURE.stone(r, b.shape);
+  scene.add(b.mesh);
+  boulders.push(b);
 }
+// The first boulder ever drawn holds the picture up while its shader is prepared,
+// so have that done while everybody is still reading the rules
+function warmBoulders() { renderer.compile(NATURE.stone(1), camera, scene); }
 function clearBoulders() {
   for (const b of boulders) scene.remove(b.mesh);
   boulders.length = 0;
+}
+// In the Boulder Climb everyone has to meet the same boulders at the same moment.
+// They all come from the game's own seed, and where each one is follows from the
+// time since the start and not from frames, so a hitch on one screen changes nothing.
+const hillRace = { g: null, rng: null, next: 0, t: 0 };
+function raceBoulders(g) {
+  const h = hillRace;
+  if (h.g !== g) { clearBoulders(); h.g = g; h.rng = mulberry(g.seed ^ 0x5eed); h.next = h.t = 0; }
+  const t = Math.max(0, performance.now() - g.goAt) / 1000;
+  for (const b of boulders) b.age += t - h.t;
+  h.t = t;
+  while (h.next <= t) {
+    for (let n = 0; n < BOULDER.burst; n++) spawnBoulder(h.rng, t - h.next);
+    h.next += BOULDER.every + h.rng() * BOULDER.jitter;
+  }
 }
 // true while something wants boulders rolling: the climb minigame, the
 // watchfire quest, or dad's own climb to find the spring later in the story.
@@ -947,7 +752,10 @@ function hillDanger() {
 function updateHill(dt) {
   // no point rolling rocks down an empty hill on the far side of the village
   const live = hillDanger() && Math.hypot(pos.x - HILL.x, pos.z - HILL.z) < 70;
-  if (live) {
+  const race = typeof mg !== 'undefined' && mg && mg.def.hill && mg.phase === 'run' ? mg : null;
+  if (race) raceBoulders(race);
+  else if (hillRace.g) { hillRace.g = null; clearBoulders(); }
+  else if (live) {
     boulderT -= dt;
     if (boulderT <= 0) {
       boulderT = BOULDER.every + Math.random() * BOULDER.jitter;
@@ -957,18 +765,23 @@ function updateHill(dt) {
     clearBoulders();
   }
   const feet = pos.y - PLAYER.height;
+  // Up on the crown, where they only just set off, there is no dodging them. The
+  // way over to the sluice gate is safe there; a race is run to the old rules.
+  const onTop = !race && Math.hypot(pos.x - HILL.x, pos.z - HILL.z) < 4;
   for (let i = boulders.length - 1; i >= 0; i--) {
     const b = boulders[i];
-    b.d += b.spd * dt;
+    const was = b.d;
+    if (race) b.d = HILL.topHalf * 0.6 + b.spd * b.age;
+    else b.d += b.spd * dt;
     const bx = HILL.x + Math.cos(b.a) * b.d, bz = HILL.z + Math.sin(b.a) * b.d;
     const by = hillHeightAt(bx, bz) + b.r;
     b.mesh.position.set(bx, by, bz);
-    const roll = (b.spd * dt) / b.r;   // tumbling, about an axis across its path
+    const roll = (b.d - was) / b.r;   // tumbling, about an axis across its path
     b.mesh.rotateOnWorldAxis(new THREE.Vector3(b.sz, 0, -b.sx).normalize(), roll);
     // they come to rest at the foot of the slope, short of where climbers start
     if (b.d > HILL.baseHalf + 2) { scene.remove(b.mesh); boulders.splice(i, 1); continue; }
     // squashed by a boulder: only while you are actually up on the hill
-    if (live && !driving && !riding &&
+    if (live && !onTop && !driving && !riding &&
         Math.hypot(pos.x - bx, pos.z - bz) < b.r + PLAYER.radius + 0.15 &&
         feet < by + b.r + 0.6 && feet > by - b.r - 1.8) {
       boulderHitPlayer();
@@ -1024,12 +837,12 @@ const curryWall       = new THREE.MeshLambertMaterial({ color: 0xd97a3c });   //
 const dinerRoof       = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });   // burger: dark tin
 const chippyWall      = new THREE.MeshLambertMaterial({ color: 0x3c74a0 });   // fish & chips: seaside blue
 const chippyRoof      = new THREE.MeshLambertMaterial({ color: 0xd8d8d4 });   // fish & chips: pale slate
-buildHouse(36, 62, Math.PI,      7, 6, 3.1, mat.wall2,       mat.roof,   'dining', 'TRATTORIA ROMA');
-buildHouse(60, 62, Math.PI,      7, 6, 3.1, restaurantWall,  restaurantRoof, 'dining', 'SAKURA SUSHI');
-buildHouse(36, 50, Math.PI / 2,  7, 6, 3.1, dragonWall,      dragonRoof, 'dining', 'GOLDEN DRAGON');
-buildHouse(60, 50, -Math.PI / 2, 7, 6, 3.1, curryWall,       mat.roof2, 'dining', 'TASTE OF DELHI');
-buildHouse(36, 38, 0,            7, 6, 3.1, mat.brick,       dinerRoof, 'dining', 'RANCH HOUSE BURGERS');
-buildHouse(60, 38, 0,            7, 6, 3.1, chippyWall,      chippyRoof, 'dining', 'THE CATCH');
+buildHouse(36, 62, Math.PI,      7, 6, 3.1, mat.wall2,       mat.roof,   null, 'TRATTORIA ROMA');
+buildHouse(60, 62, Math.PI,      7, 6, 3.1, restaurantWall,  restaurantRoof, null, 'SAKURA SUSHI');
+buildHouse(36, 50, Math.PI / 2,  7, 6, 3.1, dragonWall,      dragonRoof, null, 'GOLDEN DRAGON');
+buildHouse(60, 50, -Math.PI / 2, 7, 6, 3.1, curryWall,       mat.roof2, null, 'TASTE OF DELHI');
+buildHouse(36, 38, 0,            7, 6, 3.1, mat.brick,       dinerRoof, null, 'RANCH HOUSE BURGERS');
+buildHouse(60, 38, 0,            7, 6, 3.1, chippyWall,      chippyRoof, null, 'THE CATCH');
 
 // ---------- Distant hills / clouds ----------
 for (let i = 0; i < 14; i++) {

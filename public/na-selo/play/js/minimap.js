@@ -70,6 +70,7 @@ function drawMinimap() {
   rect(0, 53, 40, 4, '#57503c');
   rect(32.5, 59, 7, 6, '#3c8a48');   // trattoria roma
   rect(56.5, 59, 7, 6, '#2a2a2e');   // sakura sushi
+  rect(43, 59, 10, 7, '#c85a8a');   // the outfit shop
   rect(33, 46.5, 6, 7, '#b03028');   // golden dragon
   rect(57, 46.5, 6, 7, '#d97a3c');   // taste of delhi
   rect(32.5, 35, 7, 6, '#8a4a2a');   // ranch house burgers
@@ -96,7 +97,8 @@ function drawMinimap() {
   rect(POOL.x - POOL.hw, POOL.z - POOL.hd, POOL.hw * 2, POOL.hd * 2, '#2f9ec4');
   for (const [tx, tz] of TENNIS) rect(tx - 10, tz - 17, 20, 34, '#b0653c');
   for (const h of GOLF) oval(h.cup[0], h.cup[1], 3, 3, '#3f7d34');
-  // roads
+  // roads, each with its pavements
+  for (const r of STREET.ways) rect(r.minX - 2.4, r.minZ - 2.4, r.maxX - r.minX + 4.8, r.maxZ - r.minZ + 4.8, '#a89f8a');
   mmCtx.fillStyle = '#71717a';
   for (const r of roadRects)
     mmCtx.fillRect(toX(r.minX), toY(r.maxZ), (r.maxX - r.minX) * s, (r.maxZ - r.minZ) * s);
@@ -113,6 +115,7 @@ function drawMinimap() {
       mmCtx.fillRect(toX(st.jx) - 2, toY(st.jz) - 2, 4, 4);
     }
     for (const f of FERRY.boats) {            // and wherever the launches are
+      if (!f.mesh.visible) continue;          // the water has not reached it yet
       mmCtx.fillStyle = '#48a848';
       mmCtx.beginPath();
       mmCtx.arc(toX(f.x), toY(f.z), 2.2, 0, Math.PI * 2);
@@ -150,6 +153,13 @@ function drawMinimap() {
     }
   }
   mpMapDots(toX, toY);
+  townMapDots(toX, toY);
+  // the time, in the corner the river leaves empty
+  mmCtx.font = 'bold 13px Georgia, serif';
+  mmCtx.textAlign = 'left';
+  mmCtx.textBaseline = 'alphabetic';
+  mmCtx.fillStyle = DAY.night > 0.5 ? '#b9c8ff' : '#ffe9a0';
+  mmCtx.fillText(DAY.label(), 8, mmCanvas.height - 9);
   // the player, as a heading arrow
   mmCtx.save();
   mmCtx.translate(px, py);

@@ -27,36 +27,21 @@ const RIVER = {
   flowing: false,
   bridgeBuilt: false,
 };
-// The bed sits in a shallow trough: the banks stand a little proud of the ground,
-// the bed a little below them, and the water fills the dip between the two. The
-// water plane has to sit above the (wider) bank plane or the bank simply paints
-// over it — the whole river would render as a strip of dry sand.
-RIVER.bankY = 0.10;
-RIVER.bedY = 0.02;
-RIVER.waterY = 0.14;
 RIVER.spring = [HILL.x, HILL.z + HILL.baseHalf + 1.5];   // the mouth of the spring
 RIVER.gate = [HILL.x, HILL.z + 2.4];                     // the sluice stones at the summit
 
 // ---------- materials ----------
 const riverMat = {
-  bed:   new THREE.MeshLambertMaterial({ color: 0xa8813f }),   // yellow-brown silt, sunk below the banks
-  bank:  new THREE.MeshLambertMaterial({ color: 0xc2b48a }),
-  // A flat lit color this dark still reads as pale grey-blue under the strong
-  // hemisphere + sun lighting outdoors, so a touch of emissive keeps it reading
-  // as deep water rather than washing out to a puddle colour.
-  water: new THREE.MeshLambertMaterial({ color: 0x123a5c, emissive: 0x0a1f33 }),   // deep, dark and not for wading
-  foam:  new THREE.MeshLambertMaterial({ color: 0xbfe0ef }),
   stone: new THREE.MeshLambertMaterial({ color: 0x8f8f8f }),
 };
 
-const riverWater = [];      // every wet surface: hidden until the spring is cleared
 const riverBlocks = [];     // collision boxes, only in the obstacle list while it flows
 // The eastern crossing is a hole in that wall — but an open hole would let you
 // walk over the water and make the footbridge pondless, so it is filled with
 // water like everywhere else until the bridge is actually standing on it.
 const crossingBlocks = [];
 
-// Every wet surface and collision box also carries a `_flowDist`: how far along
+// Every collision box carries a `_flowDist` (and the water a distance to match): how far along
 // the course, from the summit gate down to the river's mouth, it sits. Opening
 // the gate does not switch the whole river on at once — the water runs down
 // the hill and out along the bed, reaching each of these in turn (updateRiver,
@@ -68,21 +53,6 @@ function markFlow(x, dist) { x._flowDist = dist; return x; }
 const CASCADE_STEP = 6;                                // "distance" per hill tier
 const CASCADE_DIST = (HILL.tiers + 1) * CASCADE_STEP;   // summit gate to foot
 const SPRING_DIST = CASCADE_DIST + 4;                   // the basin itself
-let bedFlowLen = 0;   // cumulative bed length as the path loop below walks it
-
-// A flat strip laid along a segment. `slab` in sports.js takes a rotation in the
-// ground plane; the same trick works here, worked out from the segment's own
-// direction so a diagonal reach of river is not a staircase of squares.
-function riverStrip(ax, az, bx, bz, w, material, y) {
-  const len = Math.hypot(bx - ax, bz - az);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(len + w * 0.9, w), material);
-  m.rotation.x = -Math.PI / 2;
-  m.rotation.z = -Math.atan2(bz - az, bx - ax);
-  m.position.set((ax + bx) / 2, y, (az + bz) / 2);
-  m.receiveShadow = true;
-  scene.add(m);
-  return m;
-}
 
 // Is this point in the mouth of a crossing, where the bed runs under a bridge?
 function inCrossing(x, z) {
@@ -91,7 +61,8 @@ function inCrossing(x, z) {
   return null;
 }
 
-// ---------- the bed, laid the length of the course ----------
+// ---------- what stops you walking into it ----------
+// The bed, the banks, the water and the cascade are drawn by landscape.js.
 {
   const P = RIVER.path, W = RIVER.width;
   // Distance-along-flow at each path vertex, so both loops below (segments,
@@ -102,9 +73,6 @@ function inCrossing(x, z) {
   const boxHalf = W / 2 - 0.4;   // collision square half-width, scaled with the channel
   for (let i = 0; i < P.length - 1; i++) {
     const [ax, az] = P[i], [bx, bz] = P[i + 1];
-    riverStrip(ax, az, bx, bz, W + 3.0, riverMat.bank, RIVER.bankY);   // sandy margin
-    riverStrip(ax, az, bx, bz, W, riverMat.bed, RIVER.bedY);           // the silted bed
-    riverWater.push(markFlow(riverStrip(ax, az, bx, bz, W - 0.6, riverMat.water, RIVER.waterY), cum[i]));
     // Collision, stepped along the segment so a diagonal reach blocks the way
     // it looks. Left out at the crossings, and in the lake, where the water is
     // already somebody else's problem.
@@ -124,99 +92,19 @@ function inCrossing(x, z) {
         markFlow({ minX: x - boxHalf, maxX: x + boxHalf, minZ: z - boxHalf, maxZ: z + boxHalf, minY: 0, maxY: 1.8 }, cum[i] + len * t));
     }
   }
-  // rounded joints, so the corners are not notched
-  for (let i = 1; i < P.length - 1; i++) {
-    const [x, z] = P[i];
-    for (const [r, m, y] of [[(W + 3) / 2, riverMat.bank, 0.046], [W / 2, riverMat.bed, 0.051]]) {
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 16), m);
-      disc.rotation.x = -Math.PI / 2;
-      disc.position.set(x, y, z);
-      scene.add(disc);
-    }
-    const wet = new THREE.Mesh(new THREE.CircleGeometry((W - 0.6) / 2, 16), riverMat.water);
-    wet.rotation.x = -Math.PI / 2;
-    wet.position.set(x, RIVER.waterY + 0.001, z);
-    scene.add(wet);
-    riverWater.push(markFlow(wet, cum[i]));
-  }
-  // boulders strewn along the banks, so the bed reads as a watercourse even dry
-  for (let i = 0; i < P.length - 1; i++) {
-    const [ax, az] = P[i], [bx, bz] = P[i + 1];
-    const len = Math.hypot(bx - ax, bz - az);
-    const dx = (bx - ax) / len, dz = (bz - az) / len;
-    for (let d = 6; d < len; d += 11) {
-      const side = ((i + d) % 2) ? 1 : -1;
-      const off = (W / 2 + 1.1) * side;
-      const rx = ax + dx * d - dz * off, rz = az + dz * d + dx * off;
-      if (inCrossing(rx, rz) || inLake(rx, rz)) continue;
-      const r = 0.4 + ((i * 5 + d) % 4) * 0.14;
-      const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), riverMat.stone);
-      rock.position.set(rx, r * 0.55, rz);
-      rock.rotation.set(d, i, d * 0.5);
-      rock.castShadow = true;
-      scene.add(rock);
-    }
-  }
 }
 
-// ---------- the cascade down the hill's north face ----------
-// One ribbon of water per terrace, dropping from the summit gate to the spring
-// at the foot. Hidden with the rest of the river until the gate is opened.
-for (let t = HILL.tiers; t >= 0; t--) {
-  const half = HILL.baseHalf - t * HILL.inset;
-  const top = t * HILL.step;
-  const dist = (HILL.tiers - t) * CASCADE_STEP;   // 0 at the summit gate, growing downhill
-  const fall = new THREE.Mesh(new THREE.PlaneGeometry(2.6, HILL.inset + 0.35), riverMat.foam);
-  fall.rotation.x = -Math.PI / 2;
-  fall.position.set(HILL.x, top + 0.02, HILL.z + half - HILL.inset / 2);
-  riverWater.push(markFlow(fall, dist));
-  scene.add(fall);
-  if (t > 0) {  // the drop over the lip of each terrace
-    const lip = new THREE.Mesh(new THREE.PlaneGeometry(2.6, HILL.step + 0.06), riverMat.water);
-    lip.position.set(HILL.x, top - HILL.step / 2, HILL.z + half + 0.03);
-    riverWater.push(markFlow(lip, dist + CASCADE_STEP / 2));
-    scene.add(lip);
-  }
-}
-
-// ---------- the spring itself: a stone mouth at the foot of the north face ----------
-{
-  const g = new THREE.Group();
-  for (let i = 0; i < 7; i++) {          // a horseshoe of kerbstones
-    const a = -Math.PI * 0.15 + (i / 6) * Math.PI * 1.3;
-    const s = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 0.5), riverMat.stone);
-    s.position.set(Math.cos(a) * 2.0, 0.27, Math.sin(a) * 2.0);
-    s.rotation.y = -a;
-    s.castShadow = true;
-    g.add(s);
-  }
-  const basin = new THREE.Mesh(new THREE.CircleGeometry(1.9, 18), riverMat.water);
-  basin.rotation.x = -Math.PI / 2;
-  basin.position.y = RIVER.waterY + 0.015;
-  riverWater.push(markFlow(basin, SPRING_DIST));
-  g.add(basin);
-  g.position.set(RIVER.spring[0], 0, RIVER.spring[1]);
-  scene.add(g);
-  addObstacle(RIVER.spring[0], RIVER.spring[1], 2.4, 2.4, 0, 0.6);
-}
+addObstacle(RIVER.spring[0], RIVER.spring[1] - 0.9, 2.4, 1.5, 0, 0.6);   // the stone mouth of the spring, up to the bridge wall
 
 // ---------- the old road bridge on the ring road ----------
 // It has stood since the founder's day, which is why the ring road never had to
 // care that the river was there. Parapets sit outside the asphalt.
 {
   const c = RIVER.crossings[0];
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(11, 0.18, 9), riverMat.stone);
-  deck.position.set(c.x, 0.09, c.z);
-  deck.receiveShadow = true;
-  scene.add(deck);
   for (const sz of [-4.1, 4.1]) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(11, 0.75, 0.5), riverMat.stone);
-    wall.position.set(c.x, 0.55, c.z + sz);
-    wall.castShadow = true;
-    scene.add(wall);
-    addObstacle(c.x, c.z + sz, 5.5, 0.3, 0, 0.95);
+    addObstacle(c.x, c.z + sz, 5.86, 0.3, 0, 0.95);
   }
-  addPlatform(c.x, c.z, 5.5, 4.5, 0.18);
+  for (const sz of [-3.43, 3.43]) addPlatform(c.x, c.z + sz, 6.4, 0.43, 0.12);   // the footways; bridges.js draws it all
   // the asphalt already runs over it; this keeps the deck drivable in its own right
   roadRects.push({ minX: c.x - 5.4, maxX: c.x + 5.4, minZ: c.z - 3.2, maxZ: c.z + 3.2 });
 }
@@ -233,49 +121,14 @@ const footbridge = new THREE.Group();
 {
   const c = RIVER.crossings[1];
   // the piers of the bridge that washed away, left standing in the bed
-  for (const sx of [-3.4, 3.4])
+  for (const sx of [-3.85, 3.85])   // clear of the launches either side of the middle
     for (const sz of [-1.6, 1.6]) {
-      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.8, 8), riverMat.stone);
-      pier.position.set(c.x + sx, 0.4, c.z + sz);
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, 1.5, 10), NATURE.stoneMat);
+      pier.position.set(c.x + sx, 0.05, c.z + sz);
       pier.castShadow = true;
       scene.add(pier);
     }
-  // the span, carried on trestles standing on those piers
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(FOOT.span, 0.24, FOOT.width), mat.woodL);
-  deck.position.set(0, FOOT.deck, 0);
-  deck.castShadow = deck.receiveShadow = true;
-  footbridge.add(deck);
-  for (const sx of [-3.4, 3.4])
-    for (const sz of [-1.7, 1.7]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, FOOT.deck, 0.24), mat.woodD);
-      leg.position.set(sx, FOOT.deck / 2, sz);
-      leg.castShadow = true;
-      footbridge.add(leg);
-    }
-  // a stepped approach up each bank
-  for (const dir of [-1, 1])
-    for (let i = 0; i < FOOT.steps; i++) {
-      const top = FOOT.top - (i + 1) * FOOT.rise;
-      const x = dir * (FOOT.span / 2 + (i + 0.5) * FOOT.tread);
-      const step = new THREE.Mesh(new THREE.BoxGeometry(FOOT.tread, top, FOOT.width), mat.woodL);
-      step.position.set(x, top / 2, 0);
-      step.castShadow = step.receiveShadow = true;
-      footbridge.add(step);
-    }
-  // handrail the whole way over, dropping with the steps at each end
-  for (const sz of [-2.1, 2.1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(FOOT.span, 0.12, 0.12), mat.wood);
-    rail.position.set(0, FOOT.top + 1.05, sz);
-    footbridge.add(rail);
-    for (let x = -FOOT.run + 1; x <= FOOT.run; x += 2.2) {
-      const down = Math.max(0, (Math.abs(x) - FOOT.span / 2) / FOOT.tread);
-      const h = Math.max(0.6, FOOT.top - down * FOOT.rise);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 0.14), mat.woodD);
-      post.position.set(x, h + 0.5, sz);
-      post.castShadow = true;
-      footbridge.add(post);
-    }
-  }
+  // the timber that stands on them is put together in bridges.js
   footbridge.position.set(c.x, 0, c.z);
   footbridge.visible = false;
   scene.add(footbridge);
@@ -288,7 +141,7 @@ const footbridge = new THREE.Group();
 // `_flowDist` above) — the whole course is a couple of hundred units long, so
 // this takes the better part of a minute to reach the lake.
 const RIVER_FILL_RATE = 5.5;
-const flowUnits = riverWater.concat(riverBlocks, crossingBlocks);
+const flowUnits = riverBlocks.concat(crossingBlocks);
 function startRiver() {
   if (RIVER.flowing) return;
   // Loading a save where the gate is already cleared should show a full river,
@@ -296,7 +149,6 @@ function startRiver() {
   if (typeof spLoading !== 'undefined' && spLoading) { fillRiverInstantly(); return; }
   RIVER.flowing = true;
   RIVER.fillDist = 0;
-  for (const m of riverWater) m.visible = false;
   toast('Water! The spring gate is open — listen, it\'s running again.');
 }
 // Replaying a finished save should not re-run the multi-minute animation —
@@ -304,7 +156,6 @@ function startRiver() {
 function fillRiverInstantly() {
   RIVER.flowing = true;
   RIVER.fillDist = Infinity;
-  for (const m of riverWater) m.visible = true;
   for (const b of riverBlocks) if (!obstacles.includes(b)) obstacles.push(b);
   for (const b of crossingBlocks) if (!obstacles.includes(b)) obstacles.push(b);
 }
@@ -314,8 +165,7 @@ function updateRiver(dt) {
   let reachedEnd = true;
   for (const u of flowUnits) {
     if (u._flowDist > RIVER.fillDist) { reachedEnd = false; continue; }
-    if (u instanceof THREE.Object3D) u.visible = true;
-    else if (!obstacles.includes(u)) obstacles.push(u);   // riverBlocks / crossingBlocks entries
+    if (!obstacles.includes(u)) obstacles.push(u);   // riverBlocks / crossingBlocks entries
   }
   if (reachedEnd) {
     RIVER.fillDist = Infinity;
@@ -335,10 +185,9 @@ function buildFootbridge() {
                   FOOT.tread / 2, 2.2, top);
   }
   for (const sz of [-2.15, 2.15])   // the handrails are solid, so nobody walks off the side
-    addObstacle(c.x, c.z + sz, FOOT.run, 0.14, 0.3, FOOT.top + 1.3);
+    addObstacle(c.x, c.z + sz, FOOT.run, 0.14, 0.3, FOOT.top + 1.8);   // out of reach of a jump, as the river's edge is
   toast('The eastern crossing is open again!');
 }
-for (const m of riverWater) m.visible = false;   // dry until the gate is opened
 
 // True when a point is in the running water — used to keep the wolves, and
 // anything else that wanders, out of the river.

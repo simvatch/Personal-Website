@@ -22,21 +22,29 @@ addEventListener('pagehide', () => {
   else netSend({ t: 'bye' });
   net.peer.destroy();
 });
-let beatAt = 0;
+// How long silence may last. A computer that is only busy goes quiet too, but its
+// connection still answers for it, so that one is given a good while longer.
+function silenceLimit(conn) {
+  const pc = conn && conn.peerConnection, s = pc && pc.iceConnectionState;
+  return s === 'disconnected' || s === 'failed' || s === 'closed' ? 6000 : 15000;
+}
+let beatAt = 0, beats = 0;
 setInterval(() => {
-  const now = performance.now(), slept = now - beatAt > 6000;
+  const now = performance.now(), slept = now - beatAt > 5000, say = beats++ % 2 === 0;
   beatAt = now;
   if (net.mode === 'host') {
-    hostBroadcast({ t: 'hb' });
+    if (say) hostBroadcast({ t: 'hb' });
     // a crash or a dead connection says nothing, so silence counts as leaving
     for (const c of net.conns.slice())
       if (slept) c.heard = now;          // it was this computer that went quiet, not them
-      else if (now - c.heard > 15000) { hostDrop(c); c.close(); }
+      else if (now - c.heard > silenceLimit(c)) { hostDrop(c); c.close(); }
     return;
   }
-  if (net.mode === 'client' && !HAND.on && net.host && net.host.open) net.host.send({ t: 'hb' });
-  if (net.mode === 'client' && !HAND.on && performance.now() - HAND.heard > 15000) hostLost();
-}, 2000);
+  if (net.mode !== 'client' || HAND.on) return;
+  if (say && net.host && net.host.open) net.host.send({ t: 'hb' });
+  if (slept) HAND.heard = now;           // the same here: read what has come in meanwhile first
+  else if (now - HAND.heard > silenceLimit(net.host)) hostLost();
+}, 1000);
 
 // ---- finding the new host, or becoming it ----
 function hostLost() {
@@ -98,7 +106,7 @@ function handJoin() {
     settled = true;
     net.host = conn;
     wireToHost(conn);
-    conn.send({ t: 'hi', back: 1, ap: myAp, scores: myScores, pairs: myPairs, pose: { ...snapPose(), b: myActivity() }, ses: gameCard() });
+    conn.send({ t: 'hi', back: 1, ap: myAp, scores: myScores, pairs: myPairs, pose: { ...myPose(), ts: poseTime() }, ses: gameCard() });
   });
   conn.on('error', fail);
 }
@@ -185,7 +193,8 @@ function handBack(conn, d) {
   if (!HAND.expect || !HAND.expect.delete(conn.peer) || !rp) return false;
   net.conns.push(conn);
   rp.pairs = d.pairs || {};
-  rp.tgt = { ...rp.tgt, ...d.pose };
+  heardPose(rp, d.pose && d.pose.m !== undefined ? d.pose : { ...rp.tgt, fr: undefined, ts: undefined, ...d.pose });
+  rp.fresh = true;
   remoteScores.set(conn.peer, d.scores || null);
   if (d.ses) { d.ses.party = d.ses.party.map(handId); d.ses.lead = handId(d.ses.lead); keepGame(d.ses); }
   conn.send({ t: 'moved', was: HAND.was });

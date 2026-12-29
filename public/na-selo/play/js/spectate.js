@@ -151,18 +151,27 @@ function sendShow(dt) {
   const c = COMP.on;
   if (!c || !isLead(c) || c.phase === 'intro' || playerCount() <= (c.party ? c.party.length : 1)) { SPEC.fx.length = 0; return; }
   if ((SPEC.t -= dt) > 0) return;
-  SPEC.t = 0.1;
-  const d = { t: 'show', k: myActivity(), id: c.ev.id, n: c.field.length,
+  SPEC.t = Math.max(0, SPEC.t + 0.1);
+  const d = { t: 'show', ts: poseTime(), k: myActivity(), id: c.ev.id, n: c.field.length,
     ai: c.field.filter(f => f.isAI).map(f => {
       const o = f.mesh || f.av.group, w = f.av ? [...f.av.legs, ...f.av.arms].map(m => r2(m.rotation.x)) : [];
       return { i: f.no, tm: f.team, p: [r2(o.position.x), r2(o.position.y), r2(o.position.z), r2(o.rotation.y)], w,
                b: f.ball ? [r2(f.bx), r2(f.bz)] : undefined };
     }) };
+  if (SPEC.last) d.end = 1;
   if (c.goals) d.ball = [r2(ball.x), r2(ball.z)];
   if (c.rally) { const r = c.rally; d.rally = [r.x, r.z, r.tx, r.tz, r.t, r.flight].map(r2); }
   if (SPEC.fx.length) { d.fx = SPEC.fx.slice(0, 8); SPEC.fx.length = 0; }
   if (SPEC.n++ % 5 === 0) d.sc = boardRows(c);
   if (net.mode === 'host') hostShow('host', d); else netSend(d);
+}
+// The last picture before a fixture closes has everybody's result on the board
+function showLast(c) {
+  renderStandings(c);
+  SPEC.t = SPEC.n = 0;
+  SPEC.last = 1;
+  sendShow(0);
+  SPEC.last = 0;
 }
 // The host passes it on to whoever is free and near enough to be looking
 function hostShow(from, d) {
@@ -196,6 +205,7 @@ function onShow(from, d) {
   }
   s.k = d.k;
   s.at = performance.now();
+  s.stay = d.end ? 6000 : 2500;       // the final board stays up long enough to read
   if (d.sc) s.sc = d.sc;
   s.kick = d.ball || null;
   if (d.rally) { if (!s.rally || s.rally[0] !== d.rally[0] || s.rally[2] !== d.rally[2]) s.rally = d.rally.slice(); }
@@ -205,6 +215,7 @@ function onShow(from, d) {
     if (!a) {
       a = makeAIRacer(e.i, s.ev, typeof e.tm === 'number' ? e.tm : undefined);
       a.at = null;
+      a.track = newTrack();
       if (s.ev.kind === 'rally') {
         const rk = makeRacketMesh();
         rk.position.set(0, -0.62, 0.02);
@@ -222,6 +233,7 @@ function onShow(from, d) {
       s.ai.set(e.i, a);
     }
     a.to = e;
+    trackAdd(a.track, { ts: d.ts, v: [...e.p, ...(e.w && e.w.length ? e.w : [0, 0, 0, 0])], veh: 0, p: e }, s.at);
   }
   for (const m of d.fx || []) spawnRemoteFx(m);
 }
@@ -251,18 +263,17 @@ function specTick(dt) {
   for (const key of [...ropes.keys()]) if (!live.has(key)) takeDownRope(key);
   // the matches
   const now = performance.now();
-  for (const [from, s] of [...shows]) if (COMP.on || !net.mode || now - s.at > 2500) dropShow(from);
+  for (const [from, s] of [...shows]) if (COMP.on || !net.mode || now - s.at > s.stay) dropShow(from);
   const k = Math.min(1, dt * 10);
   for (const s of shows.values()) {
     for (const a of s.ai.values()) {
-      const o = a.mesh || a.av.group, [x, y, z, w] = a.to.p;
-      const far = !a.seen || Math.hypot(o.position.x - x, o.position.z - z) > 8;   // sent back to the start
-      const j = far ? 1 : k;
+      const o = a.mesh || a.av.group, j = a.seen ? k : 1;
       a.seen = true;
-      o.position.set(o.position.x + (x - o.position.x) * j, o.position.y + (y - o.position.y) * j, o.position.z + (z - o.position.z) * j);
-      const d = w - o.rotation.y;
-      o.rotation.y += Math.atan2(Math.sin(d), Math.cos(d)) * j;
-      if (a.av) [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x += ((a.to.w[i] || 0) - m.rotation.x) * j; });
+      trackPlay(a.track, clock.oldTime, dt);
+      const at = a.track.out;
+      o.position.set(at[0], at[1], at[2]);
+      o.rotation.y = at[3];
+      if (a.av) [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x = at[4 + i]; });
       if (a.av) clearHead(a.av);
       if (a.ball && a.to.b) a.ball.position.set(a.ball.position.x + (a.to.b[0] - a.ball.position.x) * j, 0.16, a.ball.position.z + (a.to.b[1] - a.ball.position.z) * j);
     }

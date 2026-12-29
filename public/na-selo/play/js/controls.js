@@ -16,6 +16,7 @@ const NAV = [
   ['fixtures', 'fixCancel', null],
   ['wardrobe', 'wDone', 'wSkin'],
   ['salon', 'sSit', null],
+  ['boutique', 'oDone', null],
   ['carbox', 'cDone', null],
   ['scoreboard', 'sbDone', 'sbDone'],
   ['resetConfirm', 'resetNo', 'resetNo'],

@@ -35,8 +35,8 @@ const EVENTS = [
     path: [[POOL_WATER.x0 + 1.5, POOL.z], [POOL_WATER.x1 - 1.5, POOL.z]], laps: 2, lanes: 2.4,
     blurb: 'Two lengths of the pool. Everyone in the water.' },
   { id: 'regatta', venue: 'Rowing', name: 'Regatta', kind: 'race', mode: 'boat', aiPool: 3,
-    path: [[LAKE.x - 20, LAKE.z + 6], [LAKE.x + 20, LAKE.z + 6]], laps: 1, lanes: 5,
-    blurb: 'The length of the lake and back to the line.' },
+    path: [[LAKE.x - ROW.half, LAKE.z], [LAKE.x + ROW.half, LAKE.z]], laps: 1, lanes: ROW.gap, marked: ROW.lanes,
+    blurb: 'The length of the lake, a marked lane each.' },
   { id: 'derby', venue: 'Racecourse', name: 'The Park Derby', kind: 'race', mode: 'horse', aiPool: 3,
     oval: { x: HTRACK.x, z: HTRACK.z, rx: HTRACK.rx, rz: HTRACK.rz, w: HTRACK.w }, laps: 1, lanes: 4,
     blurb: 'One circuit of the turf. Take a horse from the stables first.' },
@@ -262,6 +262,7 @@ function riggedBoat(ap) {
   rider.legs[1].rotation.x = -1.45;
   rider.arms[0].rotation.x = -1.1;                 // hands out on the oars
   rider.arms[1].rotation.x = -1.1;
+  fitSkirt(rider);
   mesh.add(rider.group);
   scene.add(mesh);
   return { mesh, rider };
@@ -303,6 +304,7 @@ function makeAIRacer(i, ev, team, diff) {
     c.rider.arms[0].rotation.x = -0.9;             // hands down on the reins
     c.rider.arms[1].rotation.x = -0.9;
     c.mesh.add(c.rider.group);
+    c.mesh.userData.horse.rider = c.rider.group;   // rises and falls with the saddle
     scene.add(c.mesh);
   } else if (ev && ev.mode === 'boat') {
     const rig = riggedBoat(ap);
@@ -405,6 +407,25 @@ function pathAt(path, d) {
     }
     left -= len;
   }
+}
+// The same for the field: a lap is drawn in 48 straight pieces, and whoever follows
+// those turns in jerks. So on an oval this gives the true curve and its direction.
+// Up and down a pool "sideways" stays put, or everyone would change lanes at the turn.
+function raceLine(ev, path, d) {
+  if (!ev.oval) {
+    const p = pathAt(path, d), [[ax, az], [bx, bz]] = path, len = Math.hypot(bx - ax, bz - az) || 1;
+    return { ...p, nx: -(bz - az) / len, nz: (bx - ax) / len };
+  }
+  const n = path.length - 1;
+  let left = Math.max(0, d), i = 0, u = 0;
+  for (; i < n; i++) {
+    const len = Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]);
+    if (left <= len || i === n - 1) { u = Math.min(1, left / len); break; }
+    left -= len;
+  }
+  const a = ((i + u) / n) * Math.PI * 2 - Math.PI / 2, { x, z, rx, rz } = ev.oval;
+  const tx = -Math.sin(a) * rx, tz = Math.cos(a) * rz, l = Math.hypot(tx, tz);
+  return { x: x + Math.cos(a) * rx, z: z + Math.sin(a) * rz, dx: tx / l, dz: tz / l, nx: -tz / l, nz: tx / l };
 }
 // How far along the course a competitor has got, so we can rank the field.
 // `prev` matters: on a lap or an out-and-back leg the same point on the ground
@@ -567,6 +588,8 @@ function buildField() {
 // How far apart the field can line up without anyone straying off the track.
 function laneSpacing(ev, n) {
   const want = ev.lanes || 2.2;
+  // more boats than lanes: close up, so the outside ones still clear the quay
+  if (ev.marked && n > ev.marked) return want * (ev.marked - 1) / (n - 1);
   if (!ev.oval || !ev.oval.w || n < 2) return want;
   const usable = ev.oval.w - 1.4;              // leave a margin inside each edge
   return Math.min(want, usable / (n - 1));
@@ -576,7 +599,7 @@ function placeOnStartLine() {
   const path = eventPath(ev);
   c.path = path;
   c.dist = ev.raceDist || pathLen(path) * (ev.laps && ev.oval ? ev.laps : 1);
-  const start = pathAt(path, 0);
+  const start = raceLine(ev, path, 0);
   if (horse) keepSpot(horse);
   // the entrant needs the right craft too — take a horse or the boat for them
   if (ev.mode === 'horse' && horse && c.horses) dismountHorse();   // everyone takes the mount they are given
@@ -606,29 +629,34 @@ function placeOnStartLine() {
   const nx = -start.dz, nz = start.dx;
   const lanes = laneSpacing(ev, c.field.length);
   c.field.forEach((f, i) => {
-    const off = (i - (c.field.length - 1) / 2) * lanes;
+    // where lanes are marked on the water everyone starts in the middle of one,
+    // filling them from the centre outwards; otherwise the field is centred
+    const n = c.field.length, slot = ev.marked && n <= ev.marked ? i + Math.floor((ev.marked - n) / 2) - (ev.marked - 1) / 2 : i - (n - 1) / 2;
+    const off = slot * lanes;
     f.lane = off;
     f.startX = start.x + nx * off;
     f.startZ = start.z + nz * off;
     f.progress = 0;
+    f.heading = Math.atan2(start.dx, start.dz);
     if (f.isMe) {
       const facing = Math.atan2(start.dx, start.dz);
       if (ev.mode === 'horse' && horse) {
         horse.x = f.startX; horse.z = f.startZ; horse.yaw = facing; horse.speed = 0;
         syncHorse(horse);
-        pos.set(f.startX, 2.55, f.startZ);
+        pos.set(f.startX, RIDE_EYE + horse.mesh.position.y, f.startZ);
       } else if (ev.mode === 'boat' && rowing) {
         boat.x = f.startX; boat.z = f.startZ; boat.yaw = facing; boat.speed = 0;
         syncBoat();
-        pos.set(f.startX, 1.5, f.startZ);
+        pos.set(f.startX, BOAT_EYE, f.startZ);
       } else {
         pos.set(f.startX, PLAYER.height, f.startZ);
       }
       yaw = Math.atan2(-start.dx, -start.dz);
       vel.y = 0;
     } else if (f.mesh) {
-      f.mesh.position.set(f.startX, ev.mode === 'boat' ? BOAT_Y : 0, f.startZ);
-      f.mesh.rotation.y = Math.atan2(start.dx, start.dz) + (f.yawOff || 0);
+      const facing = Math.atan2(start.dx, start.dz);
+      if (ev.mode === 'horse') placeHorse(f.mesh, f.startX, 0, f.startZ, facing);
+      else { f.mesh.position.set(f.startX, BOAT_Y, f.startZ); f.mesh.rotation.y = facing + (f.yawOff || 0); }
     } else if (f.av) {
       f.av.group.position.set(f.startX, 0, f.startZ);
       f.av.group.rotation.y = Math.atan2(start.dx, start.dz);
@@ -729,6 +757,88 @@ function stowCarried() {
     for (const item of [hands[k], ...(spares[k] || [])]) if (item.parent !== carried) carried.add(item);
   }
   carried.visible = !COMP.on;
+  if (carried.visible) arrangeCarried();
+}
+
+// ---- nothing in your hands sits inside anything else ----
+// Every item has a place of its own, but there are more items than places. When
+// what you hold changes, whatever was there first stays put and each newcomer
+// takes the nearest clear spot to its usual one.
+const heldHome = new Map();   // item -> its usual place
+const heldBox = new Map();    // item -> its bounds, measured from that place
+let heldOrder = [], heldTag = '';
+function measureHeld(item) {
+  if (heldHome.has(item)) return;
+  heldHome.set(item, item.position.clone());
+  const copy = item.clone(true);
+  copy.position.set(0, 0, 0);
+  copy.updateMatrixWorld(true);
+  heldBox.set(item, new THREE.Box3().setFromObject(copy, true));
+}
+function arrangeCarried() {
+  const held = [];
+  for (const k in hands) {
+    measureHeld(hands[k]);
+    if (!hands[k].visible || SPORT_KIT.includes(hands[k])) continue;
+    held.push(hands[k], ...(spares[k] || []));
+  }
+  const kit = SPORT_KIT.filter(k => k.visible);
+  const tag = [...kit, ...held].map(o => o.id).join() + '|' + camera.fov.toFixed(1) + '|' + camera.aspect.toFixed(2);
+  if (tag === heldTag) return;
+  heldTag = tag;
+  held.forEach(measureHeld);
+  for (const item of heldHome.keys())           // forget spares that were handed over
+    if (!item.parent) { heldHome.delete(item); heldBox.delete(item); }
+  heldOrder = [...heldOrder.filter(o => held.includes(o)), ...held.filter(o => !heldOrder.includes(o))];
+
+  const tall = Math.tan(camera.fov * Math.PI / 360), wide = tall * camera.aspect;
+  // how much of the screen a box covers: left, right, bottom, top
+  const onScreen = b => {
+    const near = Math.max(0.1, -b.max.z), far = Math.max(0.1, -b.min.z);
+    return [Math.min(b.min.x / near, b.min.x / far), Math.max(b.max.x / near, b.max.x / far),
+            Math.min(b.min.y / near, b.min.y / far), Math.max(b.max.y / near, b.max.y / far)];
+  };
+  const shared = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+  const GAP = 0.015;
+  const placed = kit.map(k => {
+    const box = heldBox.get(k).clone().translate(heldHome.get(k));
+    return { box, scr: onScreen(box) };
+  });
+  const box = new THREE.Box3(), at = new THREE.Vector3(), best = new THREE.Vector3();
+  for (const item of heldOrder) {
+    const home = heldHome.get(item);
+    let bestCost = Infinity;
+    const attempt = (x, y, z) => {
+      at.set(x, y, z);
+      box.copy(heldBox.get(item)).translate(at);
+      const s = onScreen(box), area = (s[1] - s[0]) * (s[3] - s[2]);
+      let cost = 0;
+      if (!at.equals(home)) {
+        // near its usual place, on the screen, and out of the middle of the view
+        cost = Math.abs(x - home.x) + Math.abs(y - home.y) * 1.5 + Math.abs(z - home.z) * 1.2;
+        cost += 3 * (1 - shared(s[0], s[1], -wide, wide) / (s[1] - s[0]));
+        cost += 3 * Math.max(0, s[3] + 0.2);
+      }
+      for (const p of placed) {
+        const dx = shared(box.min.x - GAP, box.max.x + GAP, p.box.min.x, p.box.max.x);
+        const dy = shared(box.min.y - GAP, box.max.y + GAP, p.box.min.y, p.box.max.y);
+        const dz = shared(box.min.z - GAP, box.max.z + GAP, p.box.min.z, p.box.max.z);
+        if (dx && dy && dz) cost += 10 + 100 * Math.min(dx, dy, dz);   // inside each other
+        const o = p.scr;                                              // one hiding the other
+        cost += shared(s[0], s[1], o[0], o[1]) * shared(s[2], s[3], o[2], o[3]) /
+                Math.min(area, (o[1] - o[0]) * (o[3] - o[2]));
+      }
+      if (cost < bestCost) { bestCost = cost; best.copy(at); }
+    };
+    attempt(home.x, home.y, home.z);
+    if (bestCost > 0)
+      for (let x = -0.96; x <= 0.97; x += 0.04)
+        for (let y = -0.54; y <= -0.2; y += 0.04)
+          for (let z = -0.95; z <= -0.5; z += 0.09) attempt(x, y, z);
+    item.position.copy(best);
+    const b = heldBox.get(item).clone().translate(best);
+    placed.push({ box: b, scr: onScreen(b) });
+  }
 }
 
 // ---- per-frame ----
@@ -749,7 +859,7 @@ function updateCompetition(dt) {
     // particular device happened to get the message
     c.t = c.goAt ? (c.goAt - Date.now()) / 1000 : c.t - dt;
     const now = Math.ceil(c.t);
-    if (now !== was && now > 0) toast(`${now}...`);
+    if (now !== was && now > 0) toast(c.said ? `${c.said} Set ${c.setNo} of ${c.sets} in ${now}...` : `${now}...`);
     if (c.t <= 0) {
       c.phase = 'run'; c.elapsed = 0;
       if (c.ev.id === 'javelin') javelinHand.visible = true;   // one in hand to throw
@@ -861,26 +971,19 @@ function updateRace(dt) {
       // their own device calls the finish (see applyCompUp)
       f.progress = Math.min(c.dist - 0.1,
         Math.max(f.progress, pathProgress(path, f.rp.cur.x, f.rp.cur.z, f.progress)));
-      // their own boat, wherever they have actually rowed it to — not their
-      // head position, which the general pose sync already renders separately
-      if (f.mesh && ev.mode === 'boat' && f.rp.boat) {
-        f.mesh.position.set(f.rp.boat.x, BOAT_Y, f.rp.boat.z);
-        f.mesh.rotation.y = f.rp.boat.yaw;
-        // their normal standing avatar would otherwise float alongside the
-        // boat it's now sat inside — the dedicated rider stands in for them
-        if (f.rp.av) f.rp.av.group.visible = false;
-      }
+      // (their boat is moved by mpUpdate, with everything else of theirs)
     } else {
       // AI runs the line at its own pace, with a little ebb and flow
       const wobble = 1 + Math.sin(c.elapsed * 1.3 + f.pace * 9) * 0.06;
       f.progress += base * f.racePace * wobble * dt;
-      const p = pathAt(path, f.progress);
-      const nx = -p.dz, nz = p.dx;
-      let px = p.x + nx * f.lane, pz = p.z + nz * f.lane;
+      const p = raceLine(ev, path, f.progress);
+      let px = p.x + p.nx * f.lane, pz = p.z + p.nz * f.lane;
       [px, pz] = keepOnOval(ev, px, pz);
-      const heading = Math.atan2(p.dx, p.dz);
-      if (f.mesh) {
-        f.mesh.position.set(px, ev.mode === 'boat' ? BOAT_Y : 0, pz);
+      const turn = turnBy(Math.atan2(p.dx, p.dz) - f.heading);          // half a second to turn at the wall
+      const heading = f.heading += Math.max(-6 * dt, Math.min(6 * dt, turn));
+      if (ev.mode === 'horse') placeHorse(f.mesh, px, 0, pz, heading);
+      else if (f.mesh) {
+        f.mesh.position.set(px, BOAT_Y, pz);
         f.mesh.rotation.y = heading + (f.yawOff || 0);
       } else if (ev.mode === 'swim') {
         f.av.group.position.set(px, 0, pz);
@@ -901,7 +1004,13 @@ function updateRace(dt) {
       c.results.push(f);
       if (f.isMe) {
         sendCompUp();
-        toast(`Finished ${ordinal(c.results.filter(o => o.done < f.done).length + 1)} in ${c.elapsed.toFixed(1)}s`);
+        const set = c.setNo, at = f.done, crossed = () => {
+          if (COMP.on !== c || c.setNo !== set) return;    // all over already: the result says it
+          const ahead = c.field.filter(o => o !== f && o.done !== null && o.done < at).length;
+          toast(`Finished ${ordinal(ahead + 1)} in ${at.toFixed(1)}s`);
+        };
+        // neck and neck, somebody else's finish may still be on its way here
+        if (c.shared) setTimeout(crossed, 700); else crossed();
         // your father sets times to beat; see dad.js
         if (typeof questSportResult === 'function') questSportResult(ev.id, 'time', c.elapsed);
       }
@@ -923,10 +1032,11 @@ function finishSet() {
   if (!isLead(c)) return;
   let order = c.results.length ? c.results : rankByScore();
   if (c.ev.kind === 'race')
-    order = [...c.field].sort((a, b) => (a.done ?? Infinity) - (b.done ?? Infinity) || b.progress - a.progress);
+    order = rankRace(c);
   const d = { t: 'compSet', s: c.setNo, order: order.filter(f => !f.gone).map(f => c.field.indexOf(f)),
               goals: c.goals ? [c.goals.us, c.goals.them] : null };
   sesSend(c, d);
+  if (net.mode && c.setNo >= c.sets) showLast(c);
   applySet(d);
 }
 function applySet(d) {
@@ -943,7 +1053,7 @@ function applySet(d) {
     add(1, d.goals[1] > d.goals[0] ? 2 : drawn ? 1 : 0);
     if (d.goals[1] > d.goals[0]) d.order = [1, 0]; else d.order = [0, 1];
   } else d.order.forEach((k, i) => add(k, d.order.length - i));
-  toast(drawn ? `Set ${c.setNo}: a draw.` : `Set ${c.setNo}: ${nameFor(d.order[0])} ${teamGame ? 'take' : 'takes'} it.`);
+  c.said = drawn ? `Set ${c.setNo}: a draw.` : `Set ${c.setNo}: ${nameFor(d.order[0])} ${teamGame ? 'take' : 'takes'} it.`;
   if (c.setNo >= c.sets) {
     const table = Object.entries(c.standings).sort((a, b) => b[1] - a[1]);
     const champ = +table[0][0];
@@ -977,7 +1087,12 @@ function applySet(d) {
   if (c.ev.id === 'javelin') clearJavelins();
   if (c.ev.id === 'longjump') { clearJump(); gaugeReset(); }
   if (c.ev.id === 'archery') clearAiArrows();
-  toast(`Set ${c.setNo} of ${c.sets}`);
+  toast(`${c.said} Now for set ${c.setNo} of ${c.sets}...`);
+}
+// Those who are home by their times, then the rest by how far they have got
+function rankRace(c) {
+  return [...c.field].sort((a, b) => a.done !== null && b.done !== null ? a.done - b.done
+    : a.done !== null ? -1 : b.done !== null ? 1 : (b.progress || 0) - (a.progress || 0));
 }
 function rankByScore() {
   const c = COMP.on;
@@ -1279,7 +1394,7 @@ function renderStandings(c) {
     return;
   }
   if (ev.kind === 'race') {
-    rows = [...c.field].sort((a, b) => (b.progress || 0) - (a.progress || 0)).map((f, i) => {
+    rows = rankRace(c).map((f, i) => {
       const pct = Math.min(100, Math.round((f.progress / c.dist) * 100));
       const state = f.done !== null ? `${f.done.toFixed(1)}s` : `${pct}%`;
       return `<div class="row${f.isMe ? ' me' : ''}"><span>${i + 1}. ${esc(f.name)}</span><span>${state}</span></div>`;
@@ -1648,6 +1763,7 @@ function updateAIJump(f, dt) {
   f.av.arms[0].rotation.x = -1.8 * tuck;
   f.av.arms[1].rotation.x = -1.8 * tuck;
   clearHead(f.av);
+  fitSkirt(f.av);
 }
 
 // ---- footprints in the pit ----
@@ -1790,6 +1906,7 @@ function competeInteract(cand, grounded) {
     return;
   }
   cand(BOOTH.x, BOOTH.z, 3.2, 'Press E: enter a competition', openFixtures);
+  cand(steward.group.position.x, steward.group.position.z, 3.2, 'Press E: enter a competition', openFixtures);
 }
 
 // ==================== five-a-side football ====================

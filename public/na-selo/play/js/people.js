@@ -64,13 +64,19 @@ function weldBody(part) {
 // look: { skin, shirt, pants, hair, eye, style, wear, hat, hatColor, beard, tache, lashes, hold }
 //   wear  'shirt' | 'dress' | 'apron' | 'dungarees'
 //   hat   'chef' | 'straw' | 'cap'          hold  'loaf' | 'basket' | 'rake'
+//   outfit  players only: what they picked at the outfit shop (see OUTFITS in outfits.js)
+//   plain   a shop dummy: no face
 function makePerson(look) {
-  const B = BODY, R = B.head, { wear = 'shirt', hat, hold, style = 'short' } = look;
+  const cut = OUTFITS.find(o => o.id === look.outfit) || {};
+  const B = BODY, R = B.head, { hat, hold, style = 'short' } = look, wear = cut.wear || look.wear || 'shirt';
   const paint = c => (c && c.isColor ? c : new THREE.Color(c));
   const skin = paint(look.skin), shirt = paint(look.shirt), pants = paint(look.pants), hair = paint(look.hair);
   const cream = paint(0xf6eedc), gold = paint(0xd9a03c), leather = paint(0x4a2f1c);
   const blush = skin.clone().lerp(paint(0xe0503c), 0.32), nose = skin.clone().lerp(paint(0xd86a50), 0.18);
-  const dress = wear === 'dress', top = dress ? cream : shirt;
+  const dress = wear === 'dress', top = cut.top ? { cream, skin }[cut.top] : dress ? cream : shirt;
+  const soft = look.lashes || (dress && !look.outfit);            // clothes from the shop leave a player's face alone
+  const trim = look.outfit ? pants : gold;
+  const legwear = cut.legs || (dress ? 'bare' : 'long'), sleeve = cut.sleeve || (wear === 'apron' ? 'rolled' : 'long');
 
   const node = (par, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.position.set(x, y, z); par.add(g); return g; };
   const put = (geo, col, par, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => {
@@ -94,6 +100,9 @@ function makePerson(look) {
   const body = node(group);
   body.userData.pivot = true;
   const trunk = node(body, 0, B.hipY, 0);
+  // a player's skirt or coat tails come off to sit down, so they are a mesh of their own
+  const hang = look.outfit ? node(group, 0, B.hipY, 0) : trunk;
+  if (look.outfit) hang.userData.pivot = true;
 
   // ---- the trunk, and clothes wrapped round it ----
   const belly = wear === 'apron' ? 0.05 : 0;
@@ -107,9 +116,9 @@ function makePerson(look) {
     }
     return r + belly * Math.max(0, 1 - ((y - 0.35) / 0.45) ** 2);
   };
-  const turn = (pts, col, from = -Math.PI, arc = Math.PI * 2) => {
+  const turn = (pts, col, from = -Math.PI, arc = Math.PI * 2, par = trunk) => {
     const m = put(new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(Math.max(1e-4, p[0]), p[1])),
-                                          Math.max(3, Math.round(18 * arc / (Math.PI * 2))), from, arc), col, trunk);
+                                          Math.max(3, Math.round(18 * arc / (Math.PI * 2))), from, arc), col, par);
     m.scale.z = B.deep;
     return m;
   };
@@ -119,14 +128,17 @@ function makePerson(look) {
     return turn(pts, col, from, arc);
   };
   wrap(0, 1, 0, top, undefined, undefined, true);
-  wrap(0.93, 1, 0.018, dress ? gold : wear === 'apron' ? cream : top);
-  if (!dress) { wrap(-0.04, 0.2, 0.008, pants, undefined, undefined, true); wrap(0.17, 0.23, 0.014, leather); }
+  if (cut.top !== 'skin') wrap(0.93, 1, 0.018, dress ? trim : wear === 'apron' ? cream : top);
+  // under a player's skirt the hips match it, as they show when it comes off to sit or ride
+  const hips = cut.skirt === 'shirt' ? shirt : pants;
+  if (dress && cut.skirt) wrap(-0.04, 0.35, 0.008, hips, undefined, undefined, true);
+  if (!dress) { wrap(-0.04, 0.2, 0.008, hips, undefined, undefined, true); if (!cut.noBelt) wrap(0.17, 0.23, 0.014, leather); }
   if (dress) {
     const H = B.hipY, w = 0.37, fall = t => w + (girth(0.1) - w) * t;
     turn([[w, -H * 0.66], [w * 1.02, -H * 0.62], [fall(0.3), -H * 0.35], [fall(0.68), -H * 0.08],
-          [girth(0.2) + 0.02, 0.2 * B.torso], [girth(0.36) + 0.012, 0.36 * B.torso]], shirt);
-    turn([[w + 0.013, -H * 0.605], [w * 0.985 + 0.013, -H * 0.54]], gold);
-    wrap(0.33, 0.4, 0.02, gold);
+          [girth(0.2) + 0.02, 0.2 * B.torso], [girth(0.36) + 0.012, 0.36 * B.torso]], shirt, undefined, undefined, hang);
+    turn([[w + 0.013, -H * 0.605], [w * 0.985 + 0.013, -H * 0.54]], trim, undefined, undefined, hang);
+    wrap(0.33, 0.4, 0.02, trim);
     wrap(0.4, 0.86, 0.014, shirt.clone().multiplyScalar(0.55), 0.42, Math.PI * 2 - 0.84);
   }
   if (wear === 'apron') {
@@ -146,14 +158,18 @@ function makePerson(look) {
     }
   }
 
+  if (cut.trim) cut.trim({ B, shirt, pants, skin, cream, gold, leather, paint, trunk, hang, node, put, ball, turn, wrap, girth });
+
   // ---- legs ----
   const legs = [], arms = [];
   for (const s of [-1, 1]) {
     const hip = node(group, s * B.hipX, B.hipY, 0), len = B.hipY - B.shoe * 0.6;
     hip.userData.pivot = true;
-    tube(B.leg, B.leg * 0.76, len - B.shoe * 0.5, dress ? skin : pants, hip);
-    if (!dress) tube(B.leg * 0.88, B.leg * 0.92, B.shoe * 0.7, 0x5a3a22, hip, -len + B.shoe * 1.2);
-    ball(B.shoe, dress ? 0x6a2a22 : leather, hip, 0, -len + B.shoe * 0.1, B.shoe * 0.45, 0.85, 0.62, 1.5);
+    tube(B.leg, B.leg * 0.76, len - B.shoe * 0.5, legwear === 'long' ? pants : skin, hip);
+    if (legwear !== 'long' && look.outfit) tube(B.leg * 1.16, B.leg * 1.22, legwear === 'shorts' ? 0.27 : 0.18, cut.skirt === 'shirt' ? shirt : pants, hip);
+    if (cut.socks) tube(B.leg * 0.9, B.leg * 0.86, 0.2, shirt, hip, -len + 0.27);
+    if (legwear === 'long' && !cut.shoe) tube(B.leg * 0.88, B.leg * 0.92, B.shoe * 0.7, 0x5a3a22, hip, -len + B.shoe * 1.2);
+    ball(B.shoe, cut.shoe || (dress ? 0x6a2a22 : leather), hip, 0, -len + B.shoe * 0.1, B.shoe * 0.45, 0.85, 0.62, 1.5);
     legs.push(hip);
   }
 
@@ -165,12 +181,17 @@ function makePerson(look) {
     const arm = node(socket);
     arm.userData.pivot = true;
     const carries = hold && s > 0;
-    tube(B.arm * 1.12, B.arm * 0.95, 0.275, top, arm);
+    const upper = sleeve === 'none' || sleeve === 'puff' ? skin : cut.sleeveCol === 'shirt' ? shirt : top;
+    const lower = sleeve === 'long' ? upper : skin;
+    tube(B.arm * 1.12, B.arm * 0.95, 0.275, sleeve === 'short' ? skin : upper, arm);
+    if (sleeve === 'short') tube(B.arm * 1.24, B.arm * 1.3, 0.13, upper, arm);
+    if (sleeve === 'puff') ball(B.arm * 1.75, shirt, arm, 0, -0.03, 0, 1, 0.95, 1);
     const elbow = node(arm, 0, -0.275, 0);
     if (carries) elbow.rotation.x = hold === 'basket' ? -1.25 : -1.45;
-    tube(B.arm * 0.9, B.arm * 0.75, 0.24, wear === 'apron' ? skin : top, elbow);
-    if (wear === 'apron') tube(B.arm * 1.08, B.arm * 1.08, 0.04, top, elbow);
-    else tube(B.arm * 0.92, B.arm * 0.92, 0.025, dress ? gold : top, elbow, -0.21);
+    tube(B.arm * 0.9, B.arm * 0.75, 0.24, lower, elbow);
+    if (sleeve === 'rolled') tube(B.arm * 1.08, B.arm * 1.08, 0.04, top, elbow);
+    else if (sleeve === 'long') tube(B.arm * 0.92, B.arm * 0.92, 0.025, dress ? trim : upper, elbow, -0.21);
+    if (cut.arm) cut.arm({ B, shirt, pants, cream, paint, arm, elbow, put, tube, ball, s });
     const fist = node(elbow, 0, -0.293, 0);
     ball(B.hand, skin, fist, 0, 0, 0, 0.8, 1.1, 0.95);
     ball(B.hand * 0.42, skin, fist, -s * B.hand * 0.6, B.hand * 0.2, B.hand * 0.5, 0.9, 1.4, 0.9);
@@ -197,6 +218,7 @@ function makePerson(look) {
     n.rotation.set(-up * 0.8, across, 0, 'YXZ');
     return n;
   };
+  if (!look.plain) {
   const brows = look.brows || (hair.getHSL({}).l > 0.6 ? hair.clone().multiplyScalar(0.8) : hair);
   const er = R * 0.125, iris = paint(look.eye || 0x3a2416).clone();
   for (const s of [-1, 1]) {
@@ -204,7 +226,7 @@ function makePerson(look) {
     ball(er, 0x1e1612, e, 0, 0, 0, 0.78, 1.15, 0.45);
     ball(er * 0.62, iris, e, 0, -er * 0.36, er * 0.25, 0.85, 0.9, 0.42);   // your eye colour, low in the dark of the eye
     ball(er * 0.3, 0xffffff, e, -er * 0.2, er * 0.45, er * 0.4, 1, 1, 0.5);
-    if (look.lashes || dress) for (const k of [0, 1]) {
+    if (soft) for (const k of [0, 1]) {
       const l = put(new THREE.CapsuleGeometry(er * 0.09, er * 0.5, 1, 5), 0x1e1612, e, s * er * (0.8 + k * 0.08), er * (0.72 - k * 0.42), er * 0.1);
       l.rotation.z = -s * (0.75 + k * 0.4);
     }
@@ -217,7 +239,7 @@ function makePerson(look) {
   ball(R * 0.1, nose, face(0, -0.09, -0.02), 0, -R * 0.03, R * 0.035, 1, 0.85, 0.9);
   if (!look.beard) {
     const w = look.tache ? 0.17 : 0.2, m = put(new THREE.TorusGeometry(R * w, R * 0.026, 5, 9, Math.PI * 0.72),
-      dress || look.lashes ? 0xa03038 : 0x7a2f28, face(0, look.tache ? -0.56 : -0.5, 0.005), 0, R * w * 0.8, 0);
+      soft ? 0xa03038 : 0x7a2f28, face(0, look.tache ? -0.56 : -0.5, 0.005), 0, R * w * 0.8, 0);
     m.rotation.z = Math.PI * 1.14;
   }
   if (look.tache || look.beard) for (const s of [-1, 1])
@@ -230,14 +252,16 @@ function makePerson(look) {
       ball(R * (0.17 + t * 0.15), hair, face(s * (1.38 - t * t * 0.45), 0.04 - t * 0.74, -0.01), 0, 0, 0, 1, 1.1, 0.42);
     }
   }
+  }
   let crown = B.hipY + B.headY + hy * 1.07;
   crown = Math.max(crown, bodyHair(hat && !['bob', 'long', 'braid', 'bald'].includes(style) ? 'short' : style,
-    style === 'buzz' ? hair.clone().lerp(skin, 0.35) : hair, head, put, ball, face, !!hat, dress || look.lashes));
+    style === 'buzz' ? hair.clone().lerp(skin, 0.35) : hair, head, put, ball, face, !!hat, soft));
   if (hat) crown = Math.max(crown, bodyHat(hat, paint(look.hatColor || (hat === 'straw' ? 0xe0bd6a : 0xf6eedc)), head, put, ball));
 
-  for (const part of [body, ...legs, ...arms]) weldBody(part);
-  return { group, legs, arms, top: crown,
-           stride: dress || wear === 'apron' ? 0.6 : 1,      // long clothes, shorter steps
+  const skirt = hang !== trunk && hang.children.length ? hang : null;
+  for (const part of [body, ...legs, ...arms, ...(skirt ? [skirt] : [])]) weldBody(part);
+  return { group, legs, arms, skirt, top: crown,
+           stride: cut.stride || (legwear === 'bare' || wear === 'apron' ? 0.6 : 1),      // long clothes, shorter steps
            carries: !!hold };
 }
 
@@ -426,10 +450,10 @@ function bodyProp(kind, g, put, ball, fistY) {
     put(new THREE.CylinderGeometry(0.15, 0.11, 0.14, 12), 0x9a6a38, g, 0, -0.24, 0.02);
     put(new THREE.TorusGeometry(0.135, 0.014, 5, 12, Math.PI), 0x7a4f28, g, 0, -0.17, 0.02);
     for (const [x, z, c] of [[-0.06, 0.03, 0xc8382c], [0.06, 0.04, 0xd9552c], [0, -0.05, 0xb82f2f], [0.01, 0.08, 0x8fae3a]]) ball(0.052, c, g, x, -0.15, z);
-  } else {                                 // 'rake', its foot on the ground
-    put(new THREE.CylinderGeometry(0.018, 0.02, fistY + 0.55, 6), 0x8a5f36, g, 0, (0.55 - fistY) / 2, 0.03);
-    put(new THREE.BoxGeometry(0.34, 0.035, 0.035), 0x6e4a2e, g, 0, 0.55, 0.03);
-    for (let i = 0; i < 6; i++) put(new THREE.CylinderGeometry(0.01, 0.007, 0.1, 5), 0x6e4a2e, g, -0.14 + i * 0.056, 0.61, 0.03);
+  } else {                                 // 'rake', teeth on the ground: held the other way up they hide the face
+    put(new THREE.CylinderGeometry(0.018, 0.02, fistY + 0.12, 6), 0x8a5f36, g, 0, (0.32 - fistY) / 2, 0.03);
+    put(new THREE.BoxGeometry(0.34, 0.035, 0.035), 0x6e4a2e, g, 0, 0.1 - fistY, 0.03);
+    for (let i = 0; i < 6; i++) put(new THREE.CylinderGeometry(0.01, 0.007, 0.1, 5), 0x6e4a2e, g, -0.14 + i * 0.056, 0.05 - fistY, 0.03);
   }
 }
 
@@ -437,6 +461,11 @@ function bodyProp(kind, g, put, ball, fistY) {
 // Call it after turning the arms: hanging or level arms are left straight.
 function clearHead(av) {
   av.arms.forEach((arm, i) => { arm.rotation.z = (i ? 1 : -1) * Math.max(0, -Math.cos(arm.rotation.x)); });
+}
+
+// Sitting, riding and jumping lift the knees, which a skirt or coat tails would not follow
+function fitSkirt(av) {
+  if (av.skirt) av.skirt.visible = av.legs.every(l => Math.abs(l.rotation.x) < 0.7 && !l.rotation.z);
 }
 
 // Every body has shapes of its own, so throw them away with it. What it was

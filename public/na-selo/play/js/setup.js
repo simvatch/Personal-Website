@@ -73,6 +73,16 @@ const obstacles = [];
 const platforms = [];
 // Whole footprints of buildings people can walk into but horses cannot
 const noHorses = [];
+// The solid walls of buildings, and the floor plan inside them: nobody is seen,
+// heard or spoken to through these (see sightBlocked in player.js)
+const walls = [], rooms = [];
+function addRoom(cx, cz, halfX, halfZ) {
+  rooms.push({ minX: cx - halfX, maxX: cx + halfX, minZ: cz - halfZ, maxZ: cz + halfZ });
+}
+// Which building (x, z) is inside, if any
+function roomAt(x, z) {
+  return rooms.find(r => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ);
+}
 function addNoHorses(cx, cz, halfX, halfZ) {
   noHorses.push({ minX: cx - halfX, maxX: cx + halfX, minZ: cz - halfZ, maxZ: cz + halfZ, minY: 0, maxY: 1e9 });
 }
@@ -114,6 +124,7 @@ function houseTransform(x, z, rotY) {
       const [wx, wz] = this.toWorld(lx, lz);
       return addObstacle(wx, wz, swap ? hz : hx, swap ? hx : hz, minY, maxY);
     },
+    addWall(...box) { walls.push(this.addBox(...box)); },
     addPlat(lx, lz, hx, hz, topY) {
       const [wx, wz] = this.toWorld(lx, lz);
       addPlatform(wx, wz, swap ? hz : hx, swap ? hx : hz, topY);

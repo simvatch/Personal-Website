@@ -18,14 +18,16 @@ const grassTufts = [];
       }
   };
   scene.traverse(o => {
-    if (!o.isMesh || o === ground) return;
+    if (!o.isMesh || o === ground || o.userData.nature) return;   // the hill, the river and the trees answer for themselves
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
     if (box.min.y < 0.5 && box.max.y > -1) mark(box);
   });
+  for (const r of roadRects) mark({ min: { x: r.minX, z: r.minZ }, max: { x: r.maxX, z: r.maxZ } });
+  for (const [x0, x1, z0, z1] of STREET.pave) mark({ min: { x: x0, z: z0 }, max: { x: x1, z: z1 } });
   for (const o of obstacles)
     if (o.minY < 0.5) mark({ min: { x: o.minX, z: o.minZ }, max: { x: o.maxX, z: o.maxZ } });
-  const clear = (x, z) => !(taken.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) || [])
+  const clear = (x, z) => natureClear(x, z) && !(taken.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) || [])
     .some(b => x > b[0] - 0.25 && x < b[1] + 0.25 && z > b[2] - 0.25 && z < b[3] + 0.25);
 
   // One tuft: seven leaning blades

@@ -247,6 +247,33 @@ function makeSign(text) {
   );
 }
 
+// The same picture on the back too, readable from there: the two faces stand
+// `gap` apart, with room for a post between them
+function bothSides(sign, gap) {
+  const g = sign.geometry, z = gap / 2, copy = a => new THREE.Float32BufferAttribute([...a.array, ...a.array], a.itemSize);
+  for (const k of ['position', 'normal', 'uv']) g.setAttribute(k, copy(g.attributes[k]));
+  const p = g.attributes.position, n = g.attributes.normal;
+  for (let i = 0; i < 4; i++) {
+    p.setZ(i, z);
+    p.setXYZ(i + 4, -p.getX(i), p.getY(i), -z);
+    n.setZ(i + 4, -1);
+  }
+  const at = [...g.index.array];
+  g.setIndex([...at, ...at.map(i => i + 4)]);
+  return sign;
+}
+// A board on a post, to be read from in front and from behind
+function signPost(text, x, z, rotY = 0) {
+  const s = bothSides(makeSign(text), 0.22), g = new THREE.Group();
+  fbox(g, 0.16, 3.2, 0.16, mat.woodD, 0, 1.6, 0);
+  fbox(g, 2.4, 0.45, 0.2, mat.woodD, 0, 3.2, 0);
+  s.position.y = 3.2;
+  g.add(s);
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  scene.add(g);
+}
+
 // ---------- Restaurant-front icon boards ----------
 // A square painted board, mounted either side of the door, so each restaurant
 // reads at a glance from outside without anyone having to walk up and read text.
@@ -351,10 +378,11 @@ function buildHouse(x, z, rotY, w, d, h, wallMat, roofMat, variant, signText) {
   const ix = w / 2 - t, iz = d / 2 - t; // interior half-extents
   const side = Math.round(Math.sin(rotY)) !== 0;
   addNoHorses(x, z, (side ? d : w) / 2, (side ? w : d) / 2);
+  addRoom(x, z, (side ? d : w) / 2, (side ? w : d) / 2);
 
   function wallBox(wid, hei, dep, lx, ly, lz, collide = true) {
     const m = fbox(g, wid, hei, dep, wallMat, lx, ly, lz);
-    if (collide) T.addBox(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
+    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, h); // capped so the roof above is walkable
     return m;
   }
 
@@ -827,7 +855,9 @@ function buildHouse(x, z, rotY, w, d, h, wallMat, roofMat, variant, signText) {
 
   if (signText) {
     const sign = makeSign(signText);
-    sign.position.set(0, doorH + 0.5, fz + t / 2 + 0.03);
+    // the market has a painted band over its door, so there the name goes on that
+    if (variant === 'market') sign.position.set(0, h - 0.27, fz + t / 2 + 0.08);
+    else sign.position.set(0, doorH + 0.5, fz + t / 2 + 0.03);
     g.add(sign);
   }
 }
@@ -878,6 +908,7 @@ function buildBigHouse(x, z) {
   scene.add(g);
 
   const w = 9, d = 8, t = 0.18, H = 5.7;
+  addRoom(x, z, w / 2, d / 2);
   const doorW = 1.4, doorH = 2.2;
   const slabTop = 3.05, slabTh = 0.18;
   const ix = w / 2 - t, iz = d / 2 - t;
@@ -885,7 +916,7 @@ function buildBigHouse(x, z) {
 
   function wallBox(wid, hei, dep, lx, ly, lz, collide = true, m = mat.wall) {
     const b = fbox(g, wid, hei, dep, m, lx, ly, lz);
-    if (collide) T.addBox(lx, lz, wid / 2, dep / 2, 0, H); // capped so the roof above is walkable
+    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, H); // capped so the roof above is walkable
     return b;
   }
 
@@ -895,7 +926,7 @@ function buildBigHouse(x, z) {
   wallBox(segW, H, t, -(doorW / 2 + segW / 2), H / 2, fz);
   wallBox(segW, H, t,  (doorW / 2 + segW / 2), H / 2, fz);
   wallBox(doorW, H - doorH, t, 0, doorH + (H - doorH) / 2, fz, false);
-  T.addBox(0, fz, doorW / 2, t / 2, doorH, H); // wall above the door is solid on upper floors
+  T.addWall(0, fz, doorW / 2, t / 2, doorH, H); // wall above the door is solid on upper floors
   wallBox(w - 2 * t, H, t, 0, H / 2, -fz);
   wallBox(t, H, d, -(w / 2 - t / 2), H / 2, 0);
   wallBox(t, H, d,  (w / 2 - t / 2), H / 2, 0);
@@ -969,9 +1000,9 @@ function buildBigHouse(x, z) {
   const pH = H - slabTop;
   // left segment stops at the stairwell (x -3.15) so it no longer hangs over the stairs
   fbox(g, 4.05, pH, 0.14, mat.wall2, -1.125, slabTop + pH / 2, 1.2);
-  T.addBox(-1.125, 1.2, 2.025, 0.07, slabTop - 0.05, H);
+  T.addWall(-1.125, 1.2, 2.025, 0.07, slabTop - 0.05, H);
   fbox(g, 2.42, pH, 0.14, mat.wall2, 3.11, slabTop + pH / 2, 1.2);
-  T.addBox(3.11, 1.2, 1.21, 0.07, slabTop - 0.05, H);
+  T.addWall(3.11, 1.2, 1.21, 0.07, slabTop - 0.05, H);
   fbox(g, 1.0, pH - 2.0, 0.14, mat.wall2, 1.4, slabTop + 2.0 + (pH - 2.0) / 2, 1.2);
 
   // --- Ground floor: kitchen + living + dining ---
@@ -1070,6 +1101,7 @@ function buildPlayerHouse(x, z) {
   scene.add(g);
 
   const w = 9, d = 8, t = 0.18, H = 5.9;
+  addRoom(x, z, w / 2, d / 2);
   const doorW = 1.4, doorH = 2.2;
   const slabTop = 3.05, slabTh = 0.18;
   const atticTop = 5.9;
@@ -1080,7 +1112,7 @@ function buildPlayerHouse(x, z) {
 
   function wallBox(wid, hei, dep, lx, ly, lz, collide = true, m = pWallMat) {
     const b = fbox(g, wid, hei, dep, m, lx, ly, lz);
-    if (collide) T.addBox(lx, lz, wid / 2, dep / 2, 0, H + knee); // capped so the roof above is walkable
+    if (collide) T.addWall(lx, lz, wid / 2, dep / 2, 0, H + knee); // capped so the roof above is walkable
     return b;
   }
 
@@ -1089,7 +1121,7 @@ function buildPlayerHouse(x, z) {
   wallBox(segW, H, t, -(doorW / 2 + segW / 2), H / 2, fz);
   wallBox(segW, H, t,  (doorW / 2 + segW / 2), H / 2, fz);
   wallBox(doorW, H - doorH, t, 0, doorH + (H - doorH) / 2, fz, false);
-  T.addBox(0, fz, doorW / 2, t / 2, doorH, H + knee); // wall above the door is solid on upper floors
+  T.addWall(0, fz, doorW / 2, t / 2, doorH, H + knee); // wall above the door is solid on upper floors
   wallBox(w - 2 * t, H, t, 0, H / 2, -fz);
   wallBox(t, H, d, -(w / 2 - t / 2), H / 2, 0);
   wallBox(t, H, d,  (w / 2 - t / 2), H / 2, 0);
@@ -1256,9 +1288,9 @@ function buildPlayerHouse(x, z) {
   // --- Second floor: bedroom (back) + bathroom (front), partition at z 1.2 ---
   const pH = H - slabTop - slabTh;
   fbox(g, 3.55, pH, 0.14, mat.wall, -1.375, slabTop + pH / 2, 1.2);
-  T.addBox(-1.375, 1.2, 1.775, 0.07, slabTop - 0.05, H);
+  T.addWall(-1.375, 1.2, 1.775, 0.07, slabTop - 0.05, H);
   fbox(g, 1.85, pH, 0.14, mat.wall, 2.225, slabTop + pH / 2, 1.2);
-  T.addBox(2.225, 1.2, 0.925, 0.07, slabTop - 0.05, H);
+  T.addWall(2.225, 1.2, 0.925, 0.07, slabTop - 0.05, H);
   fbox(g, 0.9, pH - 2.0, 0.14, mat.wall, 0.85, slabTop + 2.0 + (pH - 2.0) / 2, 1.2);
   // double bed with teal blanket — on the east side, well clear of the stair landing
   fbox(g, 1.7, 0.32, 2.1, mat.wood, 1.3, UP + 0.16, -2.5);

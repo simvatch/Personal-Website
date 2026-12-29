@@ -93,7 +93,7 @@
   <label>Shirt <input type="color" id="wShirt"></label>
   <label>Trousers <input type="color" id="wPants"></label>
   <button id="wDone">Done</button>
-  <p class="hint">Other players see your look and name above your head.</p>
+  <p class="hint">Other players see your look and name above your head. New outfits are at the shop on Restaurant Row.</p>
 </div>
 <div id="fixtures">
   <h2>Sports Fixtures</h2>
@@ -125,6 +125,12 @@
   <label>Colour <input type="color" id="sHair"></label>
   <button id="sSit">Done</button>
   <p class="hint">Pick a style — the chair mirror shows the result.</p>
+</div>
+<div id="boutique">
+  <h2>The Outfit Shop</h2>
+  <div id="outfitList"></div>
+  <button id="oDone">Done</button>
+  <p class="hint">Your colours stay the same. Change those at the wardrobe in your house.</p>
 </div>
 <div id="wardrobePreview">
   <canvas id="previewCanvas" width="260" height="340"></canvas>
@@ -245,7 +251,7 @@
 // also work when the game is opened straight from disk (file://).
 import * as THREE from 'three';
 window.THREE = THREE;
-for (const src of ['js/setup.js', 'js/buildings.js', 'js/world.js', 'js/people.js', 'js/quests.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/grass.js', 'js/player.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js']) {
+for (const src of ['js/setup.js', 'js/nature.js', 'js/buildings.js', 'js/cars.js', 'js/world.js', 'js/restaurants.js', 'js/outfits.js', 'js/people.js', 'js/horses.js', 'js/quests.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/boutique.js', 'js/landscape.js', 'js/streets.js', 'js/bridges.js', 'js/grass.js', 'js/player.js', 'js/daynight.js', 'js/townsfolk.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js']) {
   await new Promise((ok, err) => {
     const s = document.createElement('script');
     s.src = src;

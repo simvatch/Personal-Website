@@ -78,7 +78,7 @@ function batchObserve() {
 }
 function batchKey(m) {
   const t = m.material;
-  if (m.isInstancedMesh || t.vertexColors || Array.isArray(t) || t.map || t.transparent || t.isShaderMaterial || !m.geometry.attributes.normal) return null;
+  if (t.userData?.nature || m.userData.nature || m.isInstancedMesh || t.vertexColors || Array.isArray(t) || t.map || t.transparent || t.isShaderMaterial || !m.geometry.attributes.normal) return null;
   if (!t.isMeshLambertMaterial && !t.isMeshBasicMaterial) return null;
   if (t.emissive && t.emissive.getHex()) return null;
   return [t.type, t.side, t.flatShading, t.fog, m.castShadow, m.receiveShadow, m.layers.mask, m.renderOrder].join();
@@ -166,10 +166,10 @@ function batchScenery() {
 // Level 0 is the full picture and what every capable device keeps. The others
 // are only ever used where the test below finds the device cannot keep up.
 const GFX_LEVELS = [
-  { name: 'full',   ratio: 2,    shadow: 2048, every: 1, far: 600, fog: [110, 420], people: Infinity, map: 1, mirror: 1 },
-  { name: 'light',  ratio: 1.25, shadow: 1024, every: 2, far: 600, fog: [110, 420], people: 160, map: 3, mirror: 0.7 },
-  { name: 'lower',  ratio: 1,    shadow: 1024, every: 4, far: 340, fog: [80, 320],  people: 90,  map: 6, mirror: 0.5 },
-  { name: 'lowest', ratio: 0.75, shadow: 0,    every: 1, far: 230, fog: [55, 215],  people: 60,  map: 10, mirror: 0.35 },
+  { name: 'full',   ratio: 2,    shadow: 2048, every: 1, far: 600, fog: [110, 420], people: Infinity, cars: 32, map: 1, mirror: 1 },
+  { name: 'light',  ratio: 1.25, shadow: 1024, every: 2, far: 600, fog: [110, 420], people: 160, cars: 26, map: 3, mirror: 0.7 },
+  { name: 'lower',  ratio: 1,    shadow: 1024, every: 4, far: 340, fog: [80, 320],  people: 90,  cars: 18, map: 6, mirror: 0.5 },
+  { name: 'lowest', ratio: 0.75, shadow: 0,    every: 1, far: 230, fog: [55, 215],  people: 60,  cars: 12, map: 10, mirror: 0.35 },
 ];
 const GFX_KEY = 'villagewalk_gfx';
 const GFX = { level: 0, choice: 'auto', frame: 0, sum: 0, n: 0, last: 0, warm: 0, before: 0, good: 0, ups: 0, settled: false };
@@ -200,6 +200,7 @@ function setGfx(level) {
   renderer.shadowMap.autoUpdate = g.every === 1;
   renderer.shadowMap.needsUpdate = true;
   sizeMirrorRT();
+  if (GFX.frame) warmShaders();
   GFX.sum = GFX.n = 0;
   GFX.warm = 0.8;            // ignore the hitch of the change itself
 }
@@ -217,18 +218,50 @@ function gfxTest(tries = 7) {
   }
   return ms.sort((a, b) => a - b)[ms.length >> 1];
 }
+// Have the graphics card build every shader now, all at once and in the background.
+// Left alone, each is built the moment something is first seen, and the game
+// stands still until it is ready.
+function warmShaders() { renderer.compile(scene, camera); }
+// One more lamp in the world means a new version of every shader. They are built
+// first, one at a time so that the game runs on, and then the lamp comes on.
+function addLamp(light) {
+  if (!GFX.frame) { scene.add(light); return; }   // still loading: nothing is built yet
+  const programs = renderer.info.programs, seen = new Set(), todo = [];
+  scene.traverse(o => {
+    if (!o.material) return;
+    const key = [].concat(o.material).map(m => m.uuid) + (o.isInstancedMesh ? 'i' : '');
+    if (!seen.has(key)) { seen.add(key); todo.push(o); }
+  });
+  let built = [];
+  const step = () => {
+    const had = programs.length;
+    scene.add(light);
+    while (todo.length && programs.length === had) {
+      const o = todo.pop();
+      renderer.compile({ traverseVisible() {}, traverse(f) { f(o); } }, camera, scene);
+    }
+    scene.remove(light);
+    built = built.concat(programs.slice(had));
+    if (built.length && built[0].isReady()) built.shift().getUniforms();
+    if (todo.length || built.length) setTimeout(step, 30); else scene.add(light);
+  };
+  step();
+}
 function gfxStart() {
   renderer.debug.checkShaderErrors = false;   // a slow check that only helps while writing shaders
   batchObserve();
   if (GFX.choice === 'best') { setGfx(0); GFX.settled = true; }
   else if (GFX.choice === 'fast') { setGfx(3); GFX.settled = true; }
+  warmShaders();
 }
 // Called every frame, before the picture is drawn
 function gfxTick(now) {
   GFX.frame++;
   showGrass();
+  carDetail(gfx().cars);
   if (GFX.frame === 40) {
     batchScenery();
+    warmShaders();
     if (!GFX.settled) {
       const ms = gfxTest();
       if (ms > 24) setGfx(ms > 70 ? 3 : ms > 42 ? 2 : 1);

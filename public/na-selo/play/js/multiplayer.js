@@ -220,9 +220,7 @@ function applyJoinCars(cars) {
 function loseCar(c) {
   driving = false;
   playerCar = null;
-  [pos.x, pos.z] = exitSpot(c.x, c.z, c.yaw);
-  pos.y = PLAYER.height;
-  vel.y = 0;
+  stepOff(c.x, c.z, c.yaw);
   toast('Someone else got there first!');
 }
 
@@ -255,7 +253,7 @@ function freeMyCar() {
 }
 
 // ---- shared horses: claimed and released like the cars (host is the referee) ----
-function horseSpot(h) { return { x: +h.x.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3) }; }
+function horseSpot(h) { return { x: +h.x.toFixed(3), z: +h.z.toFixed(3), yaw: +h.yaw.toFixed(3) }; }
 function horseMsg(i) { return { t: 'horseSt', i, rdr: horses[i].rider, ...horseSpot(horses[i]) }; }
 function inDerby() { return !!COMP.on && COMP.on.ev.mode === 'horse'; }
 function claimHorse(h) {
@@ -290,6 +288,7 @@ function setHorse(d) {
   }
   h.rider = d.rdr || null;
   if (mine && (d.rdr === myId() || inDerby())) return;   // the derby swaps horses at the start line
+  if (!d.rdr && !mine) easeInto(h, d.x, d.z, d.yaw);
   h.x = d.x; h.z = d.z; h.yaw = d.yaw; h.y = 0;
   syncHorse(h);
   if (sportSnap.h && sportSnap.h[d.i]) sportSnap.h[d.i] = [d.x, d.z, d.yaw];
@@ -316,6 +315,126 @@ function nameOf(pid) {
   if (pid === myId()) return myAp.name;
   const rp = remotePlayers.get(pid);
   return rp ? rp.name : 'Player';
+}
+
+// ---- where the others are: a short timeline for each of them ----
+// Reports come some fourteen times a second, and never evenly. Each says when it
+// was made, so what moves is drawn a moment late, gliding from one report to the
+// next at the speed it really had. Position, heading and jump height come off
+// the same timeline, so they stay in step. A sample is { ts, v, veh, p }: v holds
+// x, y, z and heading, then the same for a horse, car or boat; p is the report.
+const POSE_GAP = 70;                 // ms between reports while anything changes
+const TRACK_REACH = 100;             // ms a track may run on past the last report
+const TRACK_SNAP = 5;                // metres: anything further was not travelled, but put there
+const trackA = [0, 0, 0, 0, 0, 0, 0, 0], trackB = [0, 0, 0, 0, 0, 0, 0, 0];
+function newTrack() {
+  return { q: [], back: 0, want: 0, at: 0, era: 0, out: [0, 0, 0, 0, 0, 0, 0, 0], err: [0, 0, 0, 0, 0, 0, 0, 0] };
+}
+function turnBy(d) { return Math.atan2(Math.sin(d), Math.cos(d)); }
+function trackAdd(tr, s, now) {
+  const q = tr.q;
+  let last = q[q.length - 1];
+  if (s.ts === undefined) s.ts = now;             // from an older version: when it got here
+  // the first of them, or the sender's clock started again
+  if (!last || s.ts < last.ts - 1000 || s.ts > last.ts + 300000) {
+    tr.q = [s]; s.era = ++tr.era;
+    tr.back = tr.want = now - s.ts + POSE_GAP + 15;
+    tr.at = 0; tr.fresh = true;
+    return;
+  }
+  if (s.ts <= last.ts) return;
+  const late = tr.at > last.ts;                   // already running on past the last report
+  if (late) trackAt(tr, tr.at, trackA);
+  let gap = s.ts - last.ts;
+  if (gap < 300) {                                // how far back it has to be, for this one to have come in time
+    const need = Math.min(tr.want + 120, now - last.ts + 4);    // one long hitch is not the rule
+    tr.want += (need - tr.want) * (need > tr.want ? 0.3 : 0.05);
+  } else {                                        // nothing is sent while nobody moves, so it stood there until now
+    last = { ts: s.ts - POSE_GAP, v: last.v, veh: last.veh, p: last.p, era: last.era };
+    q.push(last);
+    gap = POSE_GAP;
+  }
+  const far = Math.hypot(s.v[0] - last.v[0], s.v[2] - last.v[2]);
+  const cut = s.veh !== last.veh || (far > 1.5 && far / gap > 0.03);
+  s.era = cut ? ++tr.era : last.era;
+  q.push(s);
+  if (q.length > 40) q.shift();
+  if (late) {                                     // it was not where I had guessed: ease that away
+    trackAt(tr, tr.at, trackB);
+    trackEase(tr, trackA, trackB);
+  }
+}
+function trackEase(tr, a, b) {
+  for (let i = 0; i < 8; i += 4) {
+    if (Math.hypot(a[i] - b[i], a[i + 2] - b[i + 2]) > TRACK_SNAP) { tr.err.fill(0, i, i + 4); continue; }
+    for (let j = i; j < i + 3; j++) tr.err[j] += a[j] - b[j];
+    tr.err[i + 3] += turnBy(a[i + 3] - b[i + 3]);
+  }
+}
+// The track at time t, written into `out`. Returns the report that holds then.
+function trackAt(tr, t, out) {
+  const q = tr.q;
+  let i = q.length - 1;
+  while (i > 0 && q[i].ts > t) i--;
+  const a = q[i], b = q[i + 1];
+  let u = 0, from = a, to = a;
+  if (b) { if (b.era === a.era && t > a.ts) { to = b; u = (t - a.ts) / (b.ts - a.ts); } }
+  else if (i && q[i - 1].era === a.era && t > a.ts) {   // run on a little, but not up or down
+    from = q[i - 1]; to = a;
+    u = 1 + Math.min(TRACK_REACH, t - a.ts) / Math.max(POSE_GAP / 2, a.ts - from.ts);
+  }
+  for (let k = 0; k < 8; k++) {
+    const d = to.v[k] - from.v[k];
+    out[k] = from.v[k] + (k % 4 === 3 ? turnBy(d) : d) * (k % 4 === 1 ? Math.min(1, u) : u);
+  }
+  return a;
+}
+// Move a track on to now. tr.out is where to draw it.
+function trackPlay(tr, now, dt) {
+  const off = tr.want - tr.back, room = dt * 80;        // speeding up or slowing down by 8% does not show
+  tr.back = Math.abs(off) > 400 ? tr.want : tr.back + Math.max(-room, Math.min(room, off));
+  tr.at = Math.max(tr.at, now - tr.back);
+  const s = trackAt(tr, tr.at, trackB);
+  if (tr.fresh || tr.shown === undefined) { tr.fresh = false; tr.err.fill(0); }
+  else if (s.era !== tr.shown.era) {                    // got on, got off, or was put somewhere else
+    tr.err.fill(0);
+    trackEase(tr, tr.out, trackB);
+    if (s.veh !== tr.shown.veh) tr.err.fill(0, 4);
+  }
+  tr.shown = s;
+  const k = Math.exp(-dt * 9);
+  for (let i = 0; i < 8; i++) { tr.err[i] *= k; tr.out[i] = trackB[i] + tr.err[i]; }
+  while (tr.q.length > 2 && tr.q[1].ts < tr.at) tr.q.shift();
+  return s.p;
+}
+// A player's own report
+function heardPose(rp, d) {
+  rp.tgt = d;
+  const m = d.m, x = d.x, z = d.z;
+  if (!isFinite(x) || !isFinite(d.y) || !isFinite(z)) return;
+  const v = [x, d.y, z, d.yaw || 0, x, 0, z, 0];
+  const ride = (px, h, pz, a) => { if (isFinite(px) && isFinite(pz)) { v[4] = px; v[5] = h || 0; v[6] = pz; v[7] = a || 0; } };
+  if (m === 3) ride(d.hx, d.hj, d.hz, d.hy);
+  else if (m === 1) ride(d.cx, 0, d.cz, d.cy);
+  else if (m === 4) ride(d.bx, 0, d.bz, d.by);
+  const veh = m === 3 ? 'h' + d.hi : m === 1 ? 'c' + (d.rc ? 'r' : d.ci) : m || 0;
+  trackAdd(rp.track, { ts: d.ts, v, veh, p: d }, performance.now());
+}
+// Something let go of on the move is already where it was left, while its track is
+// still a moment behind. So it is drawn easing over the last of the way.
+function easeInto(o, x, z, yaw) {
+  const p = o.mesh.position, dx = p.x - x, dz = p.z - z;
+  const far = Math.hypot(dx, dz);
+  o.off = far > 0.02 && far < TRACK_SNAP ? { x: dx, z: dz, yaw: turnBy((o.off ? o.off.yaw : 0) + o.yaw - yaw) } : null;
+}
+function easeTick(list, sync, dt) {
+  const k = Math.exp(-dt * 7);
+  for (const o of list) {
+    if (!o.off) continue;
+    o.off.x *= k; o.off.z *= k; o.off.yaw *= k;
+    if (Math.abs(o.off.x) + Math.abs(o.off.z) + Math.abs(o.off.yaw) < 0.01) o.off = null;
+    sync(o);
+  }
 }
 
 // ---- avatars for remote players ----
@@ -362,7 +481,7 @@ const HAIR_STYLES = [
   { id: 'bald',     name: 'Clean shave' },
 ];
 function makeAvatar(ap) {
-  const p = makePerson({ skin: ap.skin, shirt: ap.shirt, pants: ap.pants, hair: ap.hair, eye: ap.eye, style: ap.style });
+  const p = makePerson({ skin: ap.skin, shirt: ap.shirt, pants: ap.pants, hair: ap.hair, eye: ap.eye, style: ap.style, outfit: ap.outfit || 'classic' });
   const nameSpr = makeNameSprite(ap.name || 'Player');
   nameSpr.position.y = p.top + 0.2;
   p.group.add(nameSpr);
@@ -447,8 +566,8 @@ function addRemote(id, ap, pose) {
   const av = makeAvatar(ap);
   scene.add(av.group);
   const rp = { id, name: ap.name, ap, av, walk: 0, held: [], heldTag: '',
-               cur: { x: -46, y: PLAYER.height, z: -22, yaw: 0 }, tgt: pose || null };
-  if (pose) Object.assign(rp.cur, pose);
+               cur: { x: -46, y: PLAYER.height, z: -22, yaw: 0 }, tgt: null, track: newTrack() };
+  if (pose) { Object.assign(rp.cur, { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw || 0 }); heardPose(rp, pose); }
   rp.ballMesh = golfBallMesh(typeof ap.ball === 'number' ? ap.ball : GOLF_BALL_COLOURS[0]);
   rp.ballMesh.visible = false;             // only shown once they have played a shot
   scene.add(rp.ballMesh);
@@ -550,16 +669,48 @@ function hostGame() {
   });
 }
 
-// Everyone's latest position in one message a tick, rather than one each
+// Everyone's latest position in one message a tick, rather than one each. What the
+// others send is passed on without waiting for my own next one.
+let relayT = 0;
 function hostSendPoses(mine) {
+  relayT = 0.04;
   const p = mine ? [{ ...mine, id: 'host' }] : [];
   for (const rp of remotePlayers.values()) if (rp.fresh) { p.push({ ...rp.tgt, id: rp.id }); rp.fresh = false; }
   if (p.length) hostBroadcast({ t: 'poses', p });
 }
 function snapPose() {
-  return { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2), yaw: +yaw.toFixed(3),
-           gx: +golf.x.toFixed(2), gz: +golf.z.toFixed(2) };
+  const p = { x: +pos.x.toFixed(3), y: +pos.y.toFixed(3), z: +pos.z.toFixed(3), yaw: +yaw.toFixed(3),
+              gx: +golf.x.toFixed(2), gz: +golf.z.toFixed(2) };
+  if (ferry) p.fr = FERRY.boats.indexOf(ferry);   // which launch I am on (see ferryOf)
+  return p;
 }
+// All there is to say about where I am and what I am on
+function myPose() {
+  const msg = { ...snapPose(), b: myActivity(),
+                m: driving ? 1 : riding ? 2 : horse ? 3 : rowing ? 4 : swimming ? 5 : 0 };
+  const [held, ...more] = heldKeys();
+  if (held) { msg.h = held; msg.hw = heldWater(); }
+  if (more.length) msg.h2 = more;
+  // how far into the stroke or the draw I am, so it plays out for anyone
+  // watching rather than just jumping the ball or the arrow
+  if (typeof swingT !== 'undefined' && swingT > 0) msg.sw = +(1 - swingT / SWING_TIME).toFixed(2);
+  if (typeof drawT !== 'undefined' && drawT > 0) msg.dr = +(1 - drawT / 0.4).toFixed(2);
+  if (riding) msg.bi = vehicles.indexOf(riding);
+  if (horse) {   // carry the horse with the rider, so it is not left in its stall
+    msg.hi = horses.indexOf(horse);
+    msg.hx = +horse.x.toFixed(3); msg.hz = +horse.z.toFixed(3);
+    msg.hy = +horse.yaw.toFixed(3); msg.hj = +(horse.y || 0).toFixed(3);
+  }
+  if (rowing) {
+    msg.bx = +boat.x.toFixed(3); msg.bz = +boat.z.toFixed(3); msg.by = +boat.yaw.toFixed(3);
+  }
+  if (driving && playerCar) {
+    if (playerCar.temp) msg.rc = 1; else msg.ci = worldCars.indexOf(playerCar);
+    msg.cx = +playerCar.x.toFixed(3); msg.cz = +playerCar.z.toFixed(3); msg.cy = +playerCar.yaw.toFixed(3);
+  }
+  return msg;
+}
+function poseTime() { return Math.round(clock.oldTime); }   // when this frame was, by my own clock
 
 function hostOnData(conn, d) {
   switch (d.t) {
@@ -576,11 +727,11 @@ function hostOnData(conn, d) {
       hostBroadcast({ t: 'rivals', who: [{ uid: d.ap && d.ap.uid, name: d.ap && d.ap.name, scores: d.scores }] }, conn);
       hostBroadcastBoard();
       hostSendOrder();
-      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), horses: horses.map((h, i) => horseMsg(i)), crew: boat.crew, board: sessionBoard,
+      conn.send({ t: 'welcome', you: conn.peer, mp: mpSnapshot(), cars: carsSnapshot(), horses: horses.map((h, i) => horseMsg(i)), crew: boat.crew, board: sessionBoard, fer: ferrySnapshot(),
         rivals: [{ uid: myAp.uid, name: myAp.name, scores: myScores },
                  ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
                     .map(r => ({ uid: uidOf(r), name: r.name, scores: remoteScores.get(r.id) }))],
-        players: [{ id: 'host', ap: myAp, pose: snapPose() },
+        players: [{ id: 'host', ap: myAp, pose: { ...myPose(), ts: poseTime() } },
                   ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
                      .map(r => ({ id: r.id, ap: r.ap, pose: r.tgt }))] });
       hostBroadcast({ t: 'join', id: conn.peer, ap: d.ap }, conn);
@@ -592,7 +743,7 @@ function hostOnData(conn, d) {
     case 'pose': {
       const rp = remotePlayers.get(conn.peer);
       if (!rp) break;
-      rp.tgt = d; rp.fresh = true;
+      heardPose(rp, d); rp.fresh = true;
       if (document.hidden) hostSendPoses();   // no frames run in a tab nobody can see
       break;
     }
@@ -636,6 +787,7 @@ function hostOnData(conn, d) {
       const c = worldCars[d.i];
       if (!c || c.driver !== conn.peer) break;
       c.driver = null;
+      easeInto(c, d.x, d.z, d.yaw);
       c.x = d.x; c.z = d.z; c.yaw = d.yaw;
       syncCar(c);
       hostBroadcast({ t: 'carSt', i: d.i, drv: null, x: d.x, z: d.z, yaw: d.yaw }, conn);
@@ -650,6 +802,7 @@ function hostOnData(conn, d) {
       break;
     }
     case 'mpReq': startMpQuest(); break;
+    case 'rest': if (!DAY.resting) restOnBench(); break;   // a guest on a bench
     case 'mpHit': hostMpHit(conn.peer, d.i); break;
     // a casual kick: clients ask, the host kicks (not while a match has the ball)
     case 'kick': if (ownBall() && !(COMP.on && COMP.on.goals)) { ball.vx = d.vx; ball.vz = d.vz; } break;
@@ -745,6 +898,7 @@ function clientOnData(d) {
       applyJoinCars(d.cars); // cars sit where the host says they are
       applyHorsesSnapshot(d.horses);
       setCrew(d.crew || []);
+      ferryNews(d.fer);
       if (rowing) joinCrew();
       sessionBoard = d.board || null;
       for (const r of d.rivals || []) rememberScores(r.uid, r.name, r.scores);
@@ -762,6 +916,7 @@ function clientOnData(d) {
       const wasMine = playerCar === c;
       c.driver = d.drv || null;
       if (d.x !== undefined && !(wasMine && d.drv === myId())) {
+        if (!d.drv && !wasMine) easeInto(c, d.x, d.z, d.yaw);
         c.x = d.x; c.z = d.z; c.yaw = d.yaw;
         syncCar(c);
       }
@@ -778,16 +933,18 @@ function clientOnData(d) {
     case 'veh': {
       vehNet.on = true;
       vehNet.cyc = d.cyc;
+      daySync(d.hr);
       for (let i = 0; i < vehicles.length; i++) {
         vehicles[i].sT = d.s[i];
         vehicles[i].waitT = d.w[i];
       }
       break;
     }
+    case 'fer': ferryNews(d.b); break;
     case 'join': addRemote(d.id, d.ap, null); break;
     case 'leave': removeRemote(d.id); break;
     case 'poses':
-      for (const p of d.p) { const rp = remotePlayers.get(p.id); if (rp) rp.tgt = p; }
+      for (const p of d.p) { const rp = remotePlayers.get(p.id); if (rp) heardPose(rp, p); }
       break;
     case 'ap': setRemoteAp(d.id, d.ap); break;
     case 'toast': toast(d.msg); break;
@@ -862,7 +1019,7 @@ const mpQuests = [
   { t: 'relay', a: [10.5, 46], b: [112, -104], la: 'the north flower fields', lb: 'the old racecourse', title: 'North to the Course', desc: 'One player picks a bouquet up north; a DIFFERENT player must carry it all the way to the racecourse.' },
   { t: 'gather', x: 112, z: -104, r: 4, title: 'Racecourse Reunion', desc: 'The team meets far out at the old racecourse, further than anyone has walked together yet.' },
   { t: 'sync2', a: [-46, -7.6], b: [206, -64], la: 'the west quarter', lb: 'the boathouse lake', win: 50, title: 'Coast to Coast', desc: 'Signal from the western houses AND the boathouse lake within 50 seconds — take vehicles, you will need them.' },
-  { t: 'collect', item: 'lantern oil jar', pts: [[-30, -30], [30, -30], [-30, 30], [30, 30], [80, 0], [-80, 0], [0, 80], [0, -80], [120, 20], [120, -40], [160, 40], [160, -60], [200, -30], [-50, -40], [50, 60], [90, 90]], title: 'Oil for Every Lantern', desc: 'Sixteen jars of lantern oil are scattered the length and breadth of the village and park.' },
+  { t: 'collect', item: 'lantern oil jar', pts: [[-30, -30], [30, -30], [-30, 30], [30, 30], [80, 0], [-80, 0], [0, 80], [0, -80], [120, 20], [120, -40], [160, 40], [160, -60], [200, -30], [-50, -40], [50, 56], [90, 90]], title: 'Oil for Every Lantern', desc: 'Sixteen jars of lantern oil are scattered the length and breadth of the village and park.' },
   { t: 'relay', a: [102, 74], b: [-58, 22], la: 'the golf links', lb: 'the west lane', title: 'Links to the West', desc: 'One player takes a golf ball at the links; a DIFFERENT player must carry it clear across to the west lane.' },
   { t: 'gather', x: -13.5, z: 0, r: 3, title: 'One Last Muster', desc: 'One final gathering at the plaza stage before the closing signal.' },
   { t: 'sync2', a: [0, 74], b: [112, -104], la: 'the north ring road', lb: 'the old racecourse', win: 45, title: 'Ring to Racecourse', desc: 'Signal from the northern ring road AND the racecourse within 45 seconds — the longest stretch of all.' },
@@ -1196,7 +1353,7 @@ function rebuildMpOrbs() {
   if (!q || mpQ.state !== 'active') return;
   const pillar = (x, z, color) => {
     const m = makeSpotMarker(color, 1.1);
-    m.position.set(x, 0, z);
+    m.position.set(x, paveLift(x, z), z);
     scene.add(m); mpOrbs.push(m);
   };
   if (q.t === 'gather') pillar(q.x, q.z, 0x40e0a0);
@@ -1252,7 +1409,7 @@ function rebuildMpOrbs() {
                                new THREE.MeshBasicMaterial({ color: 0xffd435 }));
           y = 0.6;
       }
-      orb.position.set(q.pts[i][0], y, q.pts[i][1]);
+      orb.position.set(q.pts[i][0], y + paveLift(...q.pts[i]), q.pts[i][1]);
       orb.rotation.y = i * 0.9;
       scene.add(orb); mpOrbs.push(orb);
     }
@@ -1343,7 +1500,8 @@ function mgLaunch(w, d) {
          spawnIdx: Math.max(0, d.order.indexOf(myId())), coins: [], beacon: null,
          tally: {}, gen: new Array(def.count || 0).fill(0), props: null, tempCars: null,
          callClock: def.dur || 0, nextCall: 30, winner: null,
-         party: d.order.slice(), sid: d.sid, lead: d.lead };
+         party: d.order.slice(), sid: d.sid, lead: d.lead,
+         goAt: performance.now() + 3990 };   // the start by the clock, the same moment for everyone
   mgBegin();
 }
 // Someone has walked out or lost their connection
@@ -1363,7 +1521,7 @@ function leadEndMg(msg) {
 
 // Put away any panel that is open before something shared takes the screen
 function closeAllPanels() {
-  for (const id of ['wardrobe', 'wardrobePreview', 'fixtures', 'salon', 'carbox', 'carboxPreview', 'scoreboard',
+  for (const id of ['wardrobe', 'wardrobePreview', 'fixtures', 'salon', 'boutique', 'carbox', 'carboxPreview', 'scoreboard',
                     'statueBuild', 'lockPick', 'springGate', 'photoView', 'lettersView'])
     document.getElementById(id).style.display = 'none';
   sbOpen = scoreboardOpen = LOCK.open = GATE.open = PHOTO.open = LETTERS_STATE.open = false;
@@ -1500,6 +1658,7 @@ function showMgIntro(def) {
        ? ' You start at the wheel of your own car on the grid — stay on the asphalt, the whole lap is on the ring road.'
        : ' You will be teleported to the start, and an invisible fence keeps everyone inside the course.'));
   drawMgGraphic(def);
+  if (def.hill) warmBoulders();
   mgIntroEl.style.display = 'block';
 }
 function mgBegin() {
@@ -1577,11 +1736,9 @@ function mgClearRaceCars() {
   if (!mg || !mg.tempCars) return;
   for (const c of mg.tempCars) {
     if (playerCar === c) {   // step out where there is room, rather than inside the car
-      const [ex, ez] = exitSpot(c.x, c.z, c.yaw);
+      stepOff(c.x, c.z, c.yaw);
       driving = false;
       playerCar = null;
-      pos.set(ex, PLAYER.height, ez);
-      vel.y = 0;
     }
     removeWorldCar(c);
   }
@@ -1853,7 +2010,7 @@ function mgSetPaused(on, by) {
   if (!mg) return;
   mg.paused = on;
   if (on) mg.pausedAt = performance.now();
-  else mg.t0 += performance.now() - mg.pausedAt;   // time stood still
+  else { const gap = performance.now() - mg.pausedAt; mg.t0 += gap; mg.goAt += gap; }   // time stood still
   if (on) openPauseMenu('mg', by);
   else { closePauseMenu(); toast('Resumed!'); }
 }
@@ -2099,6 +2256,9 @@ function mpInteract(cand, grounded, feet) {
   // the styling chairs inside the HAIRDRESSER (house at 44,-12, chairs at local x -2.15)
   cand(41.85, -13.1, 1.7, 'Press E to sit for a haircut', openSalon);
   cand(41.85, -11.1, 1.7, 'Press E to sit for a haircut', openSalon);
+  // the lady at the counter of the outfit shop
+  if (roomAt(pos.x, pos.z) === BOUTIQUE.room)
+    cand(BOUTIQUE.lady.group.position.x, BOUTIQUE.lady.group.position.z, 2.8, 'Press E to look at the outfits', openBoutique);
   cand(-17.5, -8, 2.4, 'Press E to view the high scores', openScoreboard);
   cand(6.5, 12, 2.6, 'Press E: team quest board', () => {
     if (!net.mode || playerCount() < 2) { toast('Team quests need at least 2 players — host or join a game!'); return; }
@@ -2107,7 +2267,8 @@ function mpInteract(cand, grounded, feet) {
     if (net.mode === 'host') startMpQuest();
     else netSend({ t: 'mpReq' });
   });
-  mgPosts.forEach((p, i) => cand(p.x, p.z, 2.2, `Press E to start minigame: ${minigames[i].title}`, () => reqMg(i)));
+  mgPosts.forEach((p, i) => cand(p.x, p.z, 2.2, `Press E to start minigame: ${minigames[i].title}`, () => reqMg(i),
+    net.mode ? 0 : -2));        // on your own it only says you need company, so anybody beside it comes first
   const q = activeMpQuest();
   if (net.mode && q && mpQ.state === 'active') {
     if (q.t === 'collect')
@@ -2127,29 +2288,34 @@ function sendMpHit(i) {
 }
 
 // ---- per-frame update ----
-let lastPose = '', lastPoseAt = 0;
-let poseT = 0, gatherT = 0, vehT = 0, sportT = 0;
+let lastPose = '', lastPoseAt = 0, poseSame = 0;
+let poseT = 0, gatherT = 0, vehT = 0, sportT = 0, lastSport = '', sportSame = 0;
+// where passengers stand on a launch, across and along, and how many are aboard each
+// (behind me first: anybody close in front fills the view)
+const DECK_SPOTS = [[0, 0], [0, -0.9], [0, -1.7], [0, 1.6], [0, -2.4], [0.2, -1.3], [-0.2, -0.45], [0.2, -2.1]];
+const deckTaken = FERRY.boats.map(() => 0);
 function mpUpdate(dt) {
   previewTick(dt); // live wardrobe preview (works in single player too)
   mirrorUpdate(dt); // the bedroom mirror renders before the main view does
   carPrevTick(dt); // live car toolbox preview
   shiftRower(dt);
+  easeTick(horses, syncHorse, dt);
+  easeTick(worldCars, syncCar, dt);
+  deckTaken.fill(0);
+  if (ferry) deckTaken[FERRY.boats.indexOf(ferry)] = 1;       // I stand in the middle myself
   for (const rp of remotePlayers.values()) {
-    const t = rp.tgt;
-    if (!t) continue;
+    if (!rp.track.q.length) continue;
+    // t is the report they are at by now, a moment behind the latest one in rp.tgt
+    const t = trackPlay(rp.track, clock.oldTime, dt), at = rp.track.out;
     const k = Math.min(1, dt * 10);
     const ox = rp.cur.x, oz = rp.cur.z;
-    rp.cur.x += (t.x - rp.cur.x) * k;
-    rp.cur.y += (t.y - rp.cur.y) * k;
-    rp.cur.z += (t.z - rp.cur.z) * k;
-    let dy = (t.yaw || 0) - rp.cur.yaw;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    rp.cur.yaw += dy * k;
+    rp.cur.x = at[0]; rp.cur.y = at[1]; rp.cur.z = at[2]; rp.cur.yaw = at[3];
     const sp = Math.hypot(rp.cur.x - ox, rp.cur.z - oz) / Math.max(dt, 1e-4);
     rp.walk += dt * Math.min(11, sp * 2.2);
-    const swing = sp > 0.5 ? Math.sin(rp.walk * 8) * 0.5 : 0;
-    rp.av.legs[0].rotation.x = swing;
-    rp.av.legs[1].rotation.x = -swing;
+    const deck = t.fr !== undefined ? FERRY.boats[t.fr] : null;   // carried, not walking
+    const swing = sp > 0.5 && !deck ? Math.sin(rp.walk * 8) * 0.5 : 0;
+    rp.av.legs[0].rotation.x = swing * rp.av.stride;
+    rp.av.legs[1].rotation.x = -swing * rp.av.stride;
     rp.av.arms[0].rotation.x = -swing * 0.7;
     rp.av.arms[1].rotation.x = swing * 0.7;
     setRemoteHeld(rp, t.h ? [t.h, ...(t.h2 || [])] : [], t.hw);
@@ -2171,43 +2337,39 @@ function mpUpdate(dt) {
     // a remote rider's horse follows them: without this they appear to float
     const mount = t.m === 3 && horses[t.hi] && horses[t.hi].rider === rp.id ? horses[t.hi] : null;
     if (rp.mount && rp.mount !== mount) { rp.mount.remote = false; rp.mount = null; }
+    // already let go, but here still to be seen pulling up: they stay on till then
+    const last = !mount && t.m === 3 && horses[t.hi] && horses[t.hi].off && !horses[t.hi].rider ? horses[t.hi] : null;
+    const seat = mount !== horse && mount || last;
     if (mount && mount !== horse) {
       if (t.b === 'racecourse') keepSpot(mount);          // it goes back after the derby
       else if (rp.mount !== mount) mount.back = null;
       rp.mount = mount;
       mount.remote = true;                 // the host's snapshot leaves it alone
-      const k2 = Math.min(1, dt * 10);
-      mount.x += (t.hx - mount.x) * k2;
-      mount.z += (t.hz - mount.z) * k2;
-      let dh = (t.hy || 0) - mount.yaw;
-      mount.yaw += Math.atan2(Math.sin(dh), Math.cos(dh)) * k2;
-      mount.y = t.hj || 0;
+      mount.off = null;
+      mount.x = at[4]; mount.y = at[5]; mount.z = at[6]; mount.yaw = at[7];
       syncHorse(mount);
     }
-    // their own boat's position, kept regardless of whether I'm in mine too —
-    // a race needs this even while I am out on the lake myself (see updateRace)
-    if (t.m === 4) rp.boat = { x: t.bx, z: t.bz, yaw: t.by || 0 };
     const racingBoat = t.m === 4 && t.b === 'lake' && !(COMP.on && COMP.on.ev.mode === 'boat');
     if (racingBoat) {
       if (!rp.rig) rp.rig = riggedBoat(rp.ap);
-      const m = rp.rig.mesh, k2 = rp.rig.seen ? Math.min(1, dt * 10) : 1;
-      rp.rig.seen = true;
-      m.position.set(m.position.x + (t.bx - m.position.x) * k2, BOAT_Y, m.position.z + (t.bz - m.position.z) * k2);
-      m.rotation.y = t.by || 0;
+      rp.rig.mesh.position.set(at[4], BOAT_Y, at[6]);
+      rp.rig.mesh.rotation.y = at[7];
     } else dropRig(rp);
     // outside a race, the world has only the one boat, and whoever has the oars moves it
     if (t.m === 4 && boat.crew[0] === rp.id && (!rowing || boat.aboard) && !racingBoat) {
-      const k2 = Math.min(1, dt * 10);
-      boat.x += (t.bx - boat.x) * k2;
-      boat.z += (t.bz - boat.z) * k2;
-      let db = (t.by || 0) - boat.yaw;
-      db = Math.atan2(Math.sin(db), Math.cos(db)) * k2;
-      boat.yaw += db;
+      const db = turnBy(at[7] - boat.yaw);
+      boat.x = at[4]; boat.z = at[6]; boat.yaw += db;
       boat.stroke += dt * 2;
       syncBoat();
       if (rowing) { yaw += db; sitInBoat(); }             // a passenger turns with the boat
     }
-    rp.av.group.visible = !drv && !racingBoat;
+    // in my own regatta they are the rower in the boat of theirs that I see
+    const rival = t.m === 4 && COMP.on && COMP.on.ev.mode === 'boat' ? COMP.on.field.find(f => f.rp === rp && f.mesh) : null;
+    if (rival && COMP.on.phase === 'run') {
+      rival.mesh.position.set(at[4], BOAT_Y, at[6]);
+      rival.mesh.rotation.y = at[7];
+    }
+    rp.av.group.visible = !drv && !racingBoat && !rival;
     rp.av.tag.position.y = rp.av.top + (bus ? 0.4 : 0.2);    // clear of the bus roof
     if (bus) {
       // seat the avatar inside the bus, facing the way it drives
@@ -2231,80 +2393,74 @@ function mpUpdate(dt) {
       for (const part of rp.av.arms) part.rotation.x = seat ? -0.5 : -1.1;   // only the rower reaches for the oars
     } else if (t.m === 4) {
       // sitting in the boat, not standing on the water
-      rp.av.group.position.set(rp.cur.x, 0.45, rp.cur.z);
+      rp.av.group.position.set(rp.cur.x, BOAT_Y + 0.57, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
       for (const part of rp.av.legs) part.rotation.x = -1.2;
-    } else if (mount && mount !== horse) {
-      // in the saddle, facing the way the horse runs
-      rp.av.group.position.set(mount.x - Math.sin(mount.yaw) * 0.1, mount.y + SADDLE_Y, mount.z - Math.cos(mount.yaw) * 0.1);
-      rp.av.group.rotation.y = mount.yaw;
+    } else if (seat) {
+      // in the saddle, facing the way the horse runs (updateHorseMeshes sets how high)
+      const g = seat.mesh, a = g.rotation.y + Math.PI / 2;
+      rp.av.group.position.set(g.position.x - Math.sin(a) * 0.1, rp.av.group.position.y, g.position.z - Math.cos(a) * 0.1);
+      rp.av.group.rotation.y = a;
+      g.userData.horse.seat = rp.av.group;
       for (const part of rp.av.legs) part.rotation.x = -0.5;
       for (const part of rp.av.arms) part.rotation.x = -0.9;
+    } else if (deck) {
+      // on the launch as I see it, one behind the other down the open middle of it
+      const [dx, dz] = DECK_SPOTS[deckTaken[t.fr]++ % DECK_SPOTS.length], s = Math.sin(deck.yaw), c = Math.cos(deck.yaw);
+      rp.av.group.position.set(deck.x + s * dz + c * dx, ferryDeckY(deck), deck.z + c * dz - s * dx);
+      rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
     } else {
       rp.av.group.position.set(rp.cur.x, rp.cur.y - PLAYER.height, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI; // view yaw → model facing
     }
-    const splay = mount && mount !== horse ? ASTRIDE : 0;   // knees either side of the horse
+    const splay = seat ? ASTRIDE : 0;   // knees either side of the horse
     rp.av.legs[0].rotation.z = -splay;
     rp.av.legs[1].rotation.z = splay;
     clearHead(rp.av);
+    fitSkirt(rp.av);
     // move the shared car they're driving (never my own)
     const racer = drv && t.rc;
     let car = racer ? worldCars.find(c => c.temp && c.driver === rp.id) : drv ? worldCars[t.ci] : null;
+    if (car && car.driver !== rp.id) car = null;          // given up by now, and standing where it was left
     if (racer && !car) {   // a race I am not in: a car just for looking at
       if (!rp.raceCar) { rp.raceCar = { type: 'sports', x: t.cx, z: t.cz, yaw: t.cy, mesh: makeCarMesh('sports'), obstacle: {} }; scene.add(rp.raceCar.mesh); }
       car = rp.raceCar;
     } else dropRaceCar(rp);
     if (car && car !== playerCar) {
-      const k2 = Math.min(1, dt * 10);
-      car.x += (t.cx - car.x) * k2;
-      car.z += (t.cz - car.z) * k2;
-      let dyw = (t.cy || 0) - car.yaw;
-      dyw = Math.atan2(Math.sin(dyw), Math.cos(dyw));
-      car.yaw += dyw * k2;
+      car.off = null;
+      car.x = at[4]; car.z = at[6]; car.yaw = at[7];
       syncCar(car);
     }
   }
   if (!net.mode) return;
   poseT -= dt;
   if (poseT <= 0) {
-    poseT = 0.1;
-    const msg = { t: 'pose', ...snapPose(), b: myActivity(),
-                  m: driving ? 1 : riding ? 2 : horse ? 3 : rowing ? 4 : swimming ? 5 : 0 };
-    const [held, ...more] = heldKeys();
-    if (held) { msg.h = held; msg.hw = heldWater(); }
-    if (more.length) msg.h2 = more;
-    // how far into the stroke or the draw I am, so it plays out for anyone
-    // watching rather than just jumping the ball or the arrow
-    if (typeof swingT !== 'undefined' && swingT > 0) msg.sw = +(1 - swingT / SWING_TIME).toFixed(2);
-    if (typeof drawT !== 'undefined' && drawT > 0) msg.dr = +(1 - drawT / 0.4).toFixed(2);
-    if (riding) msg.bi = vehicles.indexOf(riding);
-    if (horse) {   // carry the horse with the rider, so it is not left in its stall
-      msg.hi = horses.indexOf(horse);
-      msg.hx = +horse.x.toFixed(2); msg.hz = +horse.z.toFixed(2);
-      msg.hy = +horse.yaw.toFixed(3); msg.hj = +(horse.y || 0).toFixed(2);
-    }
-    if (rowing) {
-      msg.bx = +boat.x.toFixed(2); msg.bz = +boat.z.toFixed(2); msg.by = +boat.yaw.toFixed(3);
-    }
-    if (driving && playerCar) {
-      if (playerCar.temp) msg.rc = 1; else msg.ci = worldCars.indexOf(playerCar);
-      msg.cx = +playerCar.x.toFixed(2); msg.cz = +playerCar.z.toFixed(2); msg.cy = +playerCar.yaw.toFixed(3);
-    }
-    // stood still: once a second is plenty
-    const now = JSON.stringify(msg), same = now === lastPose && performance.now() - lastPoseAt < 1000;
-    if (!same) { lastPose = now; lastPoseAt = performance.now(); }
-    if (net.mode === 'host') hostSendPoses(same ? null : msg);
-    else if (!same) netSend(msg);
-  }
+    poseT = Math.max(0, poseT + POSE_GAP / 1000);
+    const msg = { t: 'pose', ...myPose() };
+    // stood still: say so once, so nobody sees me run on, and then once a second
+    const now = JSON.stringify(msg);
+    poseSame = now === lastPose ? poseSame + 1 : 0;
+    lastPose = now;
+    const quiet = poseSame > 1 && performance.now() - lastPoseAt < 1000;
+    if (!quiet) lastPoseAt = performance.now();
+    msg.ts = poseTime();
+    if (net.mode === 'host') hostSendPoses(quiet ? null : msg);
+    else if (!quiet) netSend(msg);
+  } else if (net.mode === 'host' && (relayT -= dt) <= 0) hostSendPoses(null);
   if (net.mode === 'host') {
     sportT -= dt;
     if (sportT <= 0) {
       sportT = 0.2;
-      hostBroadcast({ t: 'sport',
+      const msg = { t: 'sport',
         b: [+ball.x.toFixed(2), +ball.z.toFixed(2)],
         bo: rowing || boat.crew.length ? null : [+boat.x.toFixed(2), +boat.z.toFixed(2), +boat.yaw.toFixed(3)],
-        h: horses.map(h => [+h.x.toFixed(1), +h.z.toFixed(1), +h.yaw.toFixed(2)]) });
+        // (a ridden horse is in its rider's own messages)
+        h: horses.map(h => h === horse || h.rider ? 0 : [+h.x.toFixed(3), +h.z.toFixed(3), +h.yaw.toFixed(3)]) };
+      // nothing moved: say so once more, and then only now and then for latecomers
+      const now = JSON.stringify(msg);
+      sportSame = now === lastSport ? sportSame + 1 : 0;
+      lastSport = now;
+      if (sportSame < 2 || sportSame % 10 === 0) hostBroadcast(msg);
     }
     vehT -= dt;
     if (vehT <= 0) {
@@ -2312,7 +2468,7 @@ function mpUpdate(dt) {
       hostBroadcast({ t: 'veh',
         s: vehicles.map(v => +v.s.toFixed(1)),
         w: vehicles.map(v => +v.waitT.toFixed(1)),
-        cyc: +(clock.elapsedTime % 16).toFixed(2) });
+        cyc: +(clock.elapsedTime % 16).toFixed(2), hr: +DAY.h.toFixed(3) });
     }
   }
   if (net.mode === 'host') {
@@ -2374,9 +2530,10 @@ function draftAp() {
     shirt: document.getElementById('wShirt').value,
     pants: document.getElementById('wPants').value,
     style: myAp.style, // the cut comes from the salon, not the wardrobe
+    outfit: myAp.outfit, // and the clothes from the outfit shop
   };
 }
-// which panel the preview is currently mirroring (wardrobe or salon)
+// which panel the preview is currently mirroring (wardrobe, salon or outfit shop)
 let pvDraft = draftAp;
 function refreshPreview() {
   if (!pvScene) return;
@@ -2460,6 +2617,11 @@ function renderSalonStyles() {
   }
   box.scrollTop = at;
 }
+// where the list scrolls, open it at what you are wearing (only works once it is showing)
+function showChosen(list) {
+  const on = document.querySelector('#' + list + ' .on');
+  if (on) on.scrollIntoView({ block: 'nearest' });
+}
 function openSalon() {
   uiOpen = true;
   pvDraft = salonDraft;
@@ -2468,6 +2630,7 @@ function openSalon() {
   document.getElementById('sHair').value = myAp.hair;
   renderSalonStyles();
   salonEl.style.display = 'block';
+  showChosen('salonStyles');
   openPreview();
 }
 document.getElementById('sHair').addEventListener('input', refreshPreview);
@@ -2478,6 +2641,47 @@ document.getElementById('sSit').addEventListener('click', () => {
   netSend({ t: 'ap', ap: myAp }); // everyone else sees the new cut straight away
   toast(`New look: ${HAIR_STYLES.find(s => s.id === salonStyle).name}!`);
   salonEl.style.display = 'none';
+  pvBox.style.display = 'none';
+  pvDraft = draftAp;
+  uiOpen = false;
+  grabMouse();
+});
+
+// ---- outfit shop UI (the counter at THE OUTFIT SHOP on restaurant row) ----
+// Only the cut changes here: the colours are still the ones from the wardrobe.
+const boutiqueEl = document.getElementById('boutique');
+let shopOutfit = 'classic';
+
+function boutiqueDraft() { return { ...myAp, outfit: shopOutfit }; }
+function renderOutfits() {
+  const box = document.getElementById('outfitList');
+  const at = box.scrollTop;
+  box.innerHTML = '';
+  for (const o of OUTFITS) {
+    const b = document.createElement('button');
+    b.textContent = o.name;
+    if (o.id === shopOutfit) b.className = 'on';
+    b.addEventListener('click', () => { shopOutfit = o.id; renderOutfits(); refreshPreview(); });
+    box.appendChild(b);
+  }
+  box.scrollTop = at;
+}
+function openBoutique() {
+  uiOpen = true;
+  pvDraft = boutiqueDraft;
+  document.exitPointerLock();
+  shopOutfit = OUTFITS.some(o => o.id === myAp.outfit) ? myAp.outfit : 'classic';
+  renderOutfits();
+  boutiqueEl.style.display = 'block';
+  showChosen('outfitList');
+  openPreview();
+}
+document.getElementById('oDone').addEventListener('click', () => {
+  myAp.outfit = shopOutfit;
+  saveAp();
+  netSend({ t: 'ap', ap: myAp });
+  toast(`New outfit: ${OUTFITS.find(o => o.id === shopOutfit).name}!`);
+  boutiqueEl.style.display = 'none';
   pvBox.style.display = 'none';
   pvDraft = draftAp;
   uiOpen = false;
@@ -2497,7 +2701,9 @@ function draftCarCols() {
 }
 function refreshCarPreview() {
   if (!cpScene || !cpTarget) return;
+  if (cpCar && cpCar.userData.kind === cpTarget.type) { paintCar(cpCar, draftCarCols()); return; }
   if (cpCar) cpScene.remove(cpCar);
+  cpCam.position.z = cpTarget.type === 'limo' ? 6 : 4.6;   // step back to fit the long one in
   cpCar = makeCarMesh(cpTarget.type, draftCarCols());
   cpCar.rotation.y = cpSpin;
   cpScene.add(cpCar);
@@ -2515,9 +2721,10 @@ function openCarbox() {
   document.exitPointerLock();
   const def = CAR_TYPES[cpTarget.type];
   document.querySelector('#carbox h2').textContent = `Paint the ${def.name}`;
-  document.getElementById('cBody').value = cpTarget.cols.body || def.body;
-  document.getElementById('cTrim').value = cpTarget.cols.trim || '#f2f2f0';
-  document.getElementById('cWheel').value = cpTarget.cols.wheel || '#232323';
+  const [cBody, cTrim, cWheel] = carColours(cpTarget.type, cpTarget.cols);
+  document.getElementById('cBody').value = cBody;
+  document.getElementById('cTrim').value = cTrim;
+  document.getElementById('cWheel').value = cWheel;
   if (!cpRenderer) {
     cpRenderer = new THREE.WebGLRenderer({ canvas: document.getElementById('carPrevCanvas'),
                                            antialias: true, alpha: true });
@@ -2577,25 +2784,31 @@ document.getElementById('cDone').addEventListener('click', () => {
   codeIn.addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
 }
 
-// ==================== the bedroom mirror ====================
-// A full-length mirror on the partition wall beside the wardrobe, so you can
-// actually see the look you just picked. It is a real planar reflection: the
+// ==================== the mirrors ====================
+// A full-length mirror on the partition wall beside the wardrobe, and a wider one
+// in the outfit shop, so you can actually see the look you just picked. It is a real planar reflection: the
 // room is rendered a second time from a camera reflected through the glass.
 //
 // In first person you have no body, so the mirror gets one — an avatar of you,
 // built from the same makeAvatar() everyone else sees, kept on its own layer so
 // only the mirror's camera can see it. Walk about and it walks with you.
-const MIRROR = {
+const MIRROR = { meLayer: 3,    // your reflection: mirror camera only
+                 glassLayer: 5 }; // the glass: main camera only, never in its own reflection
+// Both face the same way, towards smaller z, so one camera and one picture serve
+// whichever you are standing at. `near` says when that is.
+const MIRRORS = [{
   // the wall face is at z -28.87; the glass stands 4cm proud of it, or the two
   // planes z-fight and the wall wins — which is a mirror showing you wallpaper
   x: -46.5, z: -28.91,
   w: 0.95, h: 1.85, y0: 3.12,   // standing on the second-floor slab (top 3.05)
-  meLayer: 3,                   // your reflection: mirror camera only
-  glassLayer: 5,                // the glass: main camera only, never in its own reflection
-};
+  near: feet => feet > 2.5 && feet < 5.6 && Math.hypot(pos.x + 46.5, pos.z + 28.91) < 8,
+}, {
+  ...BOUTIQUE.mirror,
+  near: feet => feet < 2 && roomAt(pos.x, pos.z) === BOUTIQUE.room,
+}];
 
-{
-  const frameM = new THREE.MeshLambertMaterial({ color: 0x6a4c28 });
+for (const MIRROR of MIRRORS) {
+  const frameM = new THREE.MeshLambertMaterial({ color: MIRROR.frame || 0x6a4c28 });
   const post = (w, h, y, x) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.07), frameM);
     b.position.set(MIRROR.x + x, y, MIRROR.z - 0.01);
@@ -2615,7 +2828,7 @@ const MIRROR = {
 // winding order stays sane and the shader flips it left-for-right instead.
 const mirrorRT = new THREE.WebGLRenderTarget(1, 1);
 const mirrorCam = new THREE.PerspectiveCamera(camera.fov, 1, 0.1, 300);
-const mirrorClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), MIRROR.z); // nothing behind the glass
+const mirrorClip = new THREE.Plane(new THREE.Vector3(0, 0, -1)); // nothing behind the glass
 function sizeMirrorRT() {
   const w = Math.min(1024, Math.round(window.innerWidth * 0.6 * (typeof GFX === 'undefined' ? 1 : gfx().mirror)));
   const h = Math.round(w * window.innerHeight / window.innerWidth);
@@ -2626,9 +2839,7 @@ function sizeMirrorRT() {
 }
 sizeMirrorRT();
 
-const mirrorGlass = new THREE.Mesh(
-  new THREE.PlaneGeometry(MIRROR.w, MIRROR.h),
-  new THREE.ShaderMaterial({
+const mirrorMat = new THREE.ShaderMaterial({
     uniforms: { tex: { value: mirrorRT.texture } },
     vertexShader: `varying vec4 vClip;
       void main() { vClip = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = vClip; }`,
@@ -2641,28 +2852,31 @@ const mirrorGlass = new THREE.Mesh(
         gl_FragColor = texture2D(tex, uv);
         #include <colorspace_fragment>
       }`,
-  }));
-mirrorGlass.position.set(MIRROR.x, MIRROR.y0 + MIRROR.h / 2, MIRROR.z);
-mirrorGlass.rotation.y = Math.PI;   // a plane faces +z by default: turn it to face the room
-mirrorGlass.layers.set(MIRROR.glassLayer);
+  });
+for (const m of MIRRORS) {
+  m.glass = new THREE.Mesh(new THREE.PlaneGeometry(m.w, m.h), mirrorMat);
+  m.glass.position.set(m.x, m.y0 + m.h / 2, m.z);
+  m.glass.rotation.y = Math.PI;   // a plane faces +z by default: turn it to face the room
+  m.glass.layers.set(MIRROR.glassLayer);
+  scene.add(m.glass);
+}
 camera.layers.enable(MIRROR.glassLayer);
 mirrorCam.layers.enable(MIRROR.meLayer);
-scene.add(mirrorGlass);
 
 let mirrorMe = null;       // your reflection, rebuilt whenever your look changes
 let mirrorSig = '';
 let mirrorWalk = 0, mirrorPrev = { x: 0, z: 0 };
 
 function mirrorUpdate(dt) {
-  // only the second floor of your own house can see it — no reason to render the
-  // village twice anywhere else
+  // only the rooms they are in can see them — no reason to render the village
+  // twice anywhere else
   const feet = pos.y - PLAYER.height;
-  const near = feet > 2.5 && feet < 5.6 && Math.hypot(pos.x - MIRROR.x, pos.z - MIRROR.z) < 8;
-  mirrorGlass.visible = near;
-  if (mirrorMe) mirrorMe.group.visible = near;
+  const near = MIRRORS.find(m => m.near(feet));
+  for (const m of MIRRORS) m.glass.visible = m === near;
+  if (mirrorMe) mirrorMe.group.visible = !!near;
   if (!near) return;
 
-  const sig = JSON.stringify([myAp.skin, myAp.hair, myAp.eye, myAp.shirt, myAp.pants, myAp.style, myAp.name]);
+  const sig = JSON.stringify([myAp.skin, myAp.hair, myAp.eye, myAp.shirt, myAp.pants, myAp.style, myAp.outfit, myAp.name]);
   if (sig !== mirrorSig) {
     if (mirrorMe) { scene.remove(mirrorMe.group); dropPerson(mirrorMe); }
     mirrorMe = makeAvatar(myAp);
@@ -2678,23 +2892,29 @@ function mirrorUpdate(dt) {
   mirrorPrev.x = pos.x; mirrorPrev.z = pos.z;
   mirrorWalk += dt * Math.min(11, sp * 2.2);
   const swing = sp > 0.5 ? Math.sin(mirrorWalk * 8) * 0.5 : 0;
-  mirrorMe.legs[0].rotation.x = swing;
-  mirrorMe.legs[1].rotation.x = -swing;
+  mirrorMe.legs[0].rotation.x = swing * mirrorMe.stride;
+  mirrorMe.legs[1].rotation.x = -swing * mirrorMe.stride;
   mirrorMe.arms[0].rotation.x = -swing * 0.7;
   mirrorMe.arms[1].rotation.x = swing * 0.7;
 
   // the view from behind the glass: same eye height, the same distance the other
   // side of the wall, turned to face back into the room (yaw → PI - yaw)
-  mirrorCam.position.set(pos.x, pos.y, 2 * MIRROR.z - pos.z);
+  mirrorCam.position.set(pos.x, pos.y, 2 * near.z - pos.z);
+  mirrorClip.constant = near.z;
   mirrorCam.rotation.set(0, 0, 0);
   mirrorCam.rotateY(Math.PI - yaw);
   mirrorCam.rotateX(pitch);
   mirrorCam.fov = camera.fov;
+  mirrorCam.far = 40;               // the room, and a glimpse out of the door
   mirrorCam.updateProjectionMatrix();
 
   renderer.clippingPlanes = [mirrorClip];
   renderer.setRenderTarget(mirrorRT);
+  // the shadows are the ones the main view drew: no need to work them out twice
+  const sh = renderer.shadowMap, was = [sh.autoUpdate, sh.needsUpdate];
+  sh.autoUpdate = sh.needsUpdate = false;
   renderer.render(scene, mirrorCam);
+  [sh.autoUpdate, sh.needsUpdate] = was;
   renderer.setRenderTarget(null);
   renderer.clippingPlanes = [];
 }
