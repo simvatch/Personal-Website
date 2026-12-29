@@ -204,6 +204,8 @@ function stillTick() {
     const o = m.o, p = o.position, q = o.quaternion, s = o.scale;
     const same = m.x === p.x && m.y === p.y && m.z === p.z && m.a === q._x && m.b === q._y && m.c === q._z && m.d === q._w && m.s === s.x;
     if (o.matrixAutoUpdate === same) o.matrixAutoUpdate = !same;
+    // it may have been shut while it stood still, and has to be opened again to be drawn in its new place
+    if (!same && !o.gfxFar) o.matrixWorldAutoUpdate = true;
     if (!same) { m.x = p.x; m.y = p.y; m.z = p.z; m.a = q._x; m.b = q._y; m.c = q._z; m.d = q._w; m.s = s.x; }
   }
   if (GFX.frame % 30) return;
@@ -409,6 +411,7 @@ function gfxFar(o, reach) {
   if (far === !!o.gfxFar) return;
   o.gfxFar = far;
   o.matrixWorldAutoUpdate = !far;
+  if (!far) o.updateMatrix();   // it may have moved while it was out of reach
   o.traverse(p => {
     if (!far && !p.matrixAutoUpdate && stillSet.has(p)) p.updateMatrix();   // it may have moved while nobody looked
     if (far) { p.gfxMask = p.layers.mask; p.layers.mask = 0; }
