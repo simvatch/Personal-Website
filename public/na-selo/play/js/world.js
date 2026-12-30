@@ -255,7 +255,7 @@ function buildGarage(x, z) {
 buildGarage(-39.25, -30);
 // driveway from the garage to the west road + walkway from the porch to the driveway
 addRoad(-39.25, -15, 4, 24.5, 0.018);
-addPath(-42.6, -25, 6.5, 2.2);
+addPath(-43.55, -25, 4.6, 2.2);          // up to its edge and no further, or the two flicker
 
 // ---------- What plaza.js draws ----------
 // Here is only what you bump into. The well (a real shaft, down through the hole
@@ -407,6 +407,7 @@ function updateVehicles(dt, t) {
     const p = ringPos(v.route, v.s);
     v.hx = p.dx * v.dir; v.hz = p.dz * v.dir;                // the way it is going
   }
+  takeTurns(dt);
   for (const v of vehicles) {
 
     if (v.waitT > 0) {
@@ -451,20 +452,11 @@ function updateVehicles(dt, t) {
             Math.abs(v.mesh.position.z - JAV_ROAD_HOLD.z) < JAV_ROAD_HOLD.hd) hold = true;
       }
       // give way to any player or player car on the road ahead
+      if (v.yields) hold = true;                              // at a junction or a tight corner
       if (!hold && !v.hidden) {
-        const p0 = ringPos(v.route, v.s);
-        const fx = p0.dx * v.dir, fz = p0.dz * v.dir;
-        const targets = [];
-        for (const wc of worldCars) if (!wc.away) targets.push([wc.x, wc.z]);
-        for (const h of horses) if (h !== horse && !h.rider) targets.push([h.x, h.z]);   // left standing in the road
-        if (!riding && !driving) targets.push([pos.x, pos.z]);
-        for (const rp of remotePlayers.values())
-          if (!rp.tgt || rp.tgt.m === 0 || rp.tgt.m === 3) targets.push([rp.cur.x, rp.cur.z]);
-        for (const [tx, tz] of targets) {
-          const rx = tx - v.mesh.position.x, rz = tz - v.mesh.position.z;
-          const ahead = rx * fx + rz * fz;
-          if (ahead > -1 && ahead < 8 && Math.abs(rx * fz - rz * fx) < 2.8) { hold = true; break; }
-        }
+        hold = someoneAhead(v);
+        v.gaveWay = hold ? (v.gaveWay || 0) + dt : 0;
+        hold = makeRoom(v, dt) || hold;
       }
       if (!hold) {
         if (v.isBus) {
@@ -483,9 +475,122 @@ function updateVehicles(dt, t) {
   }
 }
 
+// Where two roads cross, or a bus swings wide round a corner, two vehicles may be about to
+// need the same piece of road. Whoever is nearer to it goes first and the other waits.
+const WAY_LOOK = [0, 1.5, 3, 4.5, 6];               // metres along the road to come
+function takeTurns(dt) {
+  const paths = new Map();
+  const path = v => paths.get(v) || paths.set(v, (v.waitT > 0 ? [0] : WAY_LOOK).map(u => {
+    const p = lanePos(v.route, v.s + u * v.dir, v.lane);
+    return { u, x: p.x, z: p.z, fx: p.dx * v.dir, fz: p.dz * v.dir };
+  })).get(v);
+  const waits = new Set();
+  for (let i = 0; i < vehicles.length; i++) {
+    const a = vehicles[i], p = a.mesh.position;
+    if (a.hidden) continue;
+    for (let j = i + 1; j < vehicles.length; j++) {
+      const b = vehicles[j], q = b.mesh.position;
+      if (b.hidden || Math.abs(p.x - q.x) > 18 || Math.abs(p.z - q.z) > 18) continue;
+      if ((a.route === b.route && a.lane === b.lane) || a.hx * b.hx + a.hz * b.hz > 0.5) continue;   // one behind the other: see below
+      let best = null, sum = Infinity;
+      for (const k of path(a)) for (const l of path(b))
+        if (k.u + l.u < sum && boxesTouch(k.x, k.z, k.fx, k.fz, a.size, l.x, l.z, l.fx, l.fz, b.size)) { sum = k.u + l.u; best = k.u > l.u ? a : b; }
+      if (best) waits.add(best);
+    }
+  }
+  for (const v of vehicles) {
+    // three of them could wait for one another for ever, so nobody does for long
+    v.yieldT = waits.has(v) ? (v.yieldT || 0) + dt : Math.max(0, (v.yieldT || 0) - dt * 2);
+    if (v.yieldT > 7) v.goT = 3;
+    if (v.goT > 0) { v.goT -= dt; v.yieldT = 0; }
+    v.yields = waits.has(v) && !(v.goT > 0);
+  }
+}
+
+// Is anybody in the way of this vehicle, along the road as it will really take it? (Measured
+// straight ahead, a car following it round a corner counted as in front, and there they
+// both stood for good.) A player's car is in the way if the two would touch; it is given a
+// wide berth at first, but one that stays put is squeezed past if there is room at all.
+function someoneAhead(v) {
+  const at = v.mesh.position, near = (x, z, r) => Math.abs(x - at.x) < r && Math.abs(z - at.z) < r;
+  const stands = (x, z) => {
+    if (!near(x, z, 11)) return false;
+    for (let u = 0; u <= 7; u++) {
+      const p = lanePos(v.route, v.s + u * v.dir, v.lane), rx = x - p.x, rz = z - p.z;
+      if (Math.abs((rx * p.dx + rz * p.dz) * v.dir) < 1 && Math.abs(rx * p.dz - rz * p.dx) < 2.8) return true;
+    }
+    return false;
+  };
+  v.inWay = null;
+  for (const c of worldCars) {
+    if (c.away || !near(c.x, c.z, 15)) continue;
+    const k = carSize(c.type), s = Math.sin(c.yaw), co = Math.cos(c.yaw), on = (k.front - k.back) / 2;
+    wideBody.front = v.size.front; wideBody.back = v.size.back;
+    wideBody.hw = v.size.hw + Math.max(0, 0.6 - Math.max(0, (v.gaveWay || 0) - 1.5) * 0.3);
+    for (let u = 0.4; u <= 4; u += 0.6) {
+      const p = lanePos(v.route, v.s + u * v.dir, v.lane), fx = p.dx * v.dir, fz = p.dz * v.dir;
+      if ((c.x + s * on - p.x) * fx + (c.z + co * on - p.z) * fz > 0 &&           // behind or beside its tail is not ahead
+          boxesTouch(p.x, p.z, fx, fz, wideBody, c.x, c.z, s, co, k)) { v.inWay = c; v.inWayAt = u; return true; }
+    }
+  }
+  for (const h of horses) if (h !== horse && !h.rider && stands(h.x, h.z)) return true;   // left standing in the road
+  if (!riding && !driving && stands(pos.x, pos.z)) return true;
+  for (const rp of remotePlayers.values())
+    if ((!rp.tgt || rp.tgt.m === 0 || rp.tgt.m === 3) && stands(rp.cur.x, rp.cur.z)) return true;
+  return false;
+}
+const wideBody = { front: 0, back: 0, hw: 0 };
+// Nose to nose with somebody at the wheel, neither could ever go on. After a moment the
+// vehicle backs off, up to five metres, and waits there until they have moved. True: stay put.
+function makeRoom(v, dt) {
+  const c = v.inWay;
+  if (c && c.driver && v.gaveWay > 3 && v.inWayAt < 1.7) {
+    if (!v.room || v.room.c !== c || Math.hypot(v.room.x - c.x, v.room.z - c.z) > 0.5) v.room = { c, x: c.x, z: c.z, left: 5 };
+    if (v.room.left > 0 && backOff(v, 2 * dt)) v.room.left -= 2 * dt;
+  }
+  const r = v.room;
+  if (r && (!r.c.driver || r.c.away || Math.hypot(r.x - r.c.x, r.z - r.c.z) > 0.5)) v.room = null;
+  if (v.room && v.room.left > 0 && v.room.left < 5 && !v.inWay && backOff(v, 2 * dt)) v.room.left -= 2 * dt;
+  return !!v.room;
+}
+// Back by `far`, and whoever is close behind with it. False if there is no room to.
+function backOff(v, far, more = 5) {
+  const P = v.route.PERIM, p = lanePos(v.route, v.s - v.dir, v.lane), fx = p.dx * v.dir, fz = p.dz * v.dir;
+  const behind = (x, z) => (x - p.x) * fx + (z - p.z) * fz < 0;
+  for (const c of worldCars)
+    if (!c.away && Math.abs(c.x - p.x) < 9 && Math.abs(c.z - p.z) < 9 && behind(c.x, c.z) &&
+        boxesTouch(p.x, p.z, fx, fz, v.size, c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw), carSize(c.type))) return false;
+  const stands = (x, z) => behind(x, z) && Math.hypot(x - p.x, z - p.z) < v.size.back + 1.5;
+  if ((!riding && !driving && stands(pos.x, pos.z)) || horses.some(h => stands(h.x, h.z))) return false;
+  for (const rp of remotePlayers.values()) if (stands(rp.cur.x, rp.cur.z)) return false;
+  for (const o of vehicles) {
+    if (o === v || o.hidden) continue;
+    const gap = o.route === v.route ? (o.lane !== v.lane ? 99 : (((v.s - o.s) * v.dir) % P + P) % P - v.size.back - o.size.front)
+      : o.hx * fx + o.hz * fz > 0.5 && behind(o.mesh.position.x, o.mesh.position.z) &&
+        boxesTouch(p.x, p.z, fx, fz, v.size, o.mesh.position.x, o.mesh.position.z, Math.cos(o.yaw), -Math.sin(o.yaw), o.size) ? 0 : 99;
+    if (gap < 1 && (more < 1 || !backOff(o, far, more - 1))) return false;
+  }
+  v.s -= far * v.dir;
+  return true;
+}
+
+// The same, out in its lane and rounding the corners: from BEND metres before one to
+// as far after it the lane is a curve. (Square corners made a car jump sideways into
+// the oncoming lane.) Worked out from s alone, so it is the same on every device.
+const BEND = 6;
+function lanePos(route, s, lane) {
+  const { L1, L2, PERIM } = route, on = q => { q.x += q.dz * lane; q.z -= q.dx * lane; return q; };
+  s = ((s % PERIM) + PERIM) % PERIM;
+  const u = [0, L1, L1 + L2, 2 * L1 + L2, PERIM].map(c => s - c).find(d => Math.abs(d) < BEND);
+  if (u === undefined) return on(ringPos(route, s));
+  const a = on(ringPos(route, s - u - BEND)), b = on(ringPos(route, s - u + BEND)), t = (u + BEND) / (2 * BEND);
+  const cx = a.dx ? b.x : a.x, cz = a.dx ? a.z : b.z;          // where the two lanes would meet square
+  const dx = (1 - t) * (cx - a.x) + t * (b.x - cx), dz = (1 - t) * (cz - a.z) + t * (b.z - cz), len = Math.hypot(dx, dz);
+  return { x: (1 - t) * ((1 - t) * a.x + 2 * t * cx) + t * t * b.x, z: (1 - t) * ((1 - t) * a.z + 2 * t * cz) + t * t * b.z, dx: dx / len, dz: dz / len };
+}
 function placeVehicle(v, dt) {
-  const p = ringPos(v.route, v.s);
-  v.mesh.position.set(p.x + p.dz * v.lane, 0, p.z - p.dx * v.lane);
+  const p = lanePos(v.route, v.s, v.lane);
+  v.mesh.position.set(p.x, 0, p.z);
   const targetYaw = Math.atan2(-p.dz * v.dir, p.dx * v.dir);
   let dyaw = targetYaw - v.yaw;
   dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
@@ -802,24 +907,16 @@ addPath(48, 50, 15, 15);                 // the courtyard itself
   const bed = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.1, 16), mat.stoneD);
   bed.position.set(48, 0.42, 50);
   scene.add(bed);
+  for (let i = 0; i < 5; i++) {              // solid all round: boxes laid across it
+    const a = -0.8 + i * 0.4;
+    addObstacle(48, 50 + a * 1.65, 1.65 * Math.sqrt(1 - a * a), 0.33, 0, 0.47);
+  }
   buildTree(48, 50, 1.1);
   for (const [tx, tz] of [[30, 64], [66, 64], [30, 36], [66, 36], [48, 32]])
     buildTree(tx, tz, 0.9 + ((tx * 7 + tz * 3) % 5) * 0.12);
 }
-const restaurantWall  = new THREE.MeshLambertMaterial({ color: 0x3a3a42 });   // sushi: charcoal render
-const restaurantRoof  = new THREE.MeshLambertMaterial({ color: 0x181818 });   // sushi: black tile
-const dragonWall      = new THREE.MeshLambertMaterial({ color: 0xb03028 });   // chinese: lacquer red
-const dragonRoof      = new THREE.MeshLambertMaterial({ color: 0xd9a03c });   // chinese: gold tile
-const curryWall       = new THREE.MeshLambertMaterial({ color: 0xd97a3c });   // indian: warm ochre
-const dinerRoof       = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });   // burger: dark tin
-const chippyWall      = new THREE.MeshLambertMaterial({ color: 0x3c74a0 });   // fish & chips: seaside blue
-const chippyRoof      = new THREE.MeshLambertMaterial({ color: 0xd8d8d4 });   // fish & chips: pale slate
-buildHouse(36, 62, Math.PI,      7, 6, 3.1, mat.wall2,       mat.roof,   null, 'TRATTORIA ROMA');
-buildHouse(60, 62, Math.PI,      7, 6, 3.1, restaurantWall,  restaurantRoof, null, 'SAKURA SUSHI');
-buildHouse(36, 50, Math.PI / 2,  7, 6, 3.1, dragonWall,      dragonRoof, null, 'GOLDEN DRAGON');
-buildHouse(60, 50, -Math.PI / 2, 7, 6, 3.1, curryWall,       mat.roof2, null, 'TASTE OF DELHI');
-buildHouse(36, 38, 0,            7, 6, 3.1, mat.brick,       dinerRoof, null, 'RANCH HOUSE BURGERS');
-buildHouse(60, 38, 0,            7, 6, 3.1, chippyWall,      chippyRoof, null, 'THE CATCH');
+for (const id of ['roma', 'sakura', 'dragon', 'delhi', 'ranch', 'catch']) SHOPS.put(id);      // shops-food.js
+HOMES.finish();
 
 // ---------- Distant hills / clouds ----------
 for (let i = 0; i < 14; i++) {

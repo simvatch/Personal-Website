@@ -32,7 +32,7 @@ const EVENTS = [
     hurdles: [[14, 0.5], [30, 0.62], [46, 0.5], [62, 0.7], [78, 0.55]],
     blurb: 'Five flights round the track. Space to clear them.' },
   { id: 'swim', venue: 'Pool', name: 'Freestyle Race', kind: 'race', mode: 'swim', aiPool: 3,
-    path: [[POOL_WATER.x0 + 1.5, POOL.z], [POOL_WATER.x1 - 1.5, POOL.z]], laps: 2, lanes: 2.4,
+    path: [[POOL_WATER.x0 + 1.5, POOL.z], [POOL_WATER.x1 - 1.5, POOL.z]], laps: 2, lanes: 2.4, marked: 5,
     blurb: 'Two lengths of the pool. Everyone in the water.' },
   { id: 'regatta', venue: 'Rowing', name: 'Regatta', kind: 'race', mode: 'boat', aiPool: 3,
     path: [[LAKE.x - ROW.half, LAKE.z], [LAKE.x + ROW.half, LAKE.z]], laps: 1, lanes: ROW.gap, marked: ROW.lanes,
@@ -45,7 +45,7 @@ const EVENTS = [
     blurb: 'Six arrows. Gold is ten, and the rings count down from there.' },
   { id: 'golf', venue: 'Golf', name: 'Stroke Play', kind: 'holes', aiPool: 3, holes: GOLF.length,
     best: 'low', unit: 'strokes',
-    blurb: 'The full round, fewest strokes wins. Your card carries between holes.' },
+    blurb: 'Face your line, press E, then stop the power in the green. Twelve holes, fewest strokes wins.' },
   { id: 'football', venue: 'Football', name: 'Five-a-side', kind: 'goals', aiPool: 9,
     blurb: 'Five against five in coloured shirts.' },   // how many goals and how long: see eventBlurb
   { id: 'tennis', venue: 'Tennis', name: 'Singles', kind: 'rally', aiPool: 1,
@@ -829,6 +829,7 @@ function endCompetition(msg) {
   racketHand.visible = false;
   racketT = 0;
   clearJavelins();
+  cancelGolfShot();
   if (COMP.on.goals) resetBall();   // or it rolls on into the net with nobody playing
   clearField();
   if (sid && !leaving) { SPEC.over = myActivity(); SPEC.overT = performance.now() + 1500; }
@@ -965,6 +966,11 @@ function updateCompetition(dt) {
     return;
   }
   if (c.phase !== 'run') return;
+  // shared races, and the AI at golf, go by the clock: dt stops at 0.05, so on a slow device the AI would
+  // fall behind where everybody else sees them
+  const now = performance.now();
+  if (c.sid && (c.ev.kind === 'race' || c.ev.kind === 'holes') && now - c.tickAt < 1000) dt = Math.max(dt, (now - c.tickAt) / 1000);
+  c.tickAt = now;
   c.elapsed += dt;
   updateRacket(dt);
   if (c.ev.kind === 'race') updateRace(dt);
@@ -991,6 +997,7 @@ function playArea(ev, court = COMP.on && COMP.on.court) {
 }
 // reach: how much further out than (x, z) counts, for someone who wanders
 function onCourse(ev, x, z, reach = 0, court = 0) {
+  if (ev.id === 'golf') return golfOut(x, z) < reach + 1.5;   // the box round the links takes in a street
   const o = ev.oval;
   if (!o) {
     const b = playArea(ev, court), m = reach + 1.5;
@@ -1052,14 +1059,35 @@ function keepOnOval(ev, x, z) {
 function racerSpeed(ev) {
   if (ev.mode === 'horse') return 11;
   if (ev.mode === 'boat') return 4.6;
-  if (ev.mode === 'swim') return 3.2;
+  if (ev.mode === 'swim') return 3.6;       // so that on Hard they push a good swimmer (see SWIM.top)
   return PLAYER.speed;
+}
+function swimOn(f, x, z, dt) {
+  f.av.group.position.set(x, 0, z);
+  f.av.group.rotation.y = f.heading;
+  f.walk += dt;
+  swimPose(f.av, f.walk, POOL.surface);
+}
+// The AI clear the hurdles just as you do. It is only for show: their pace stays the same.
+function hopHurdle(f, ev) {
+  for (const [at, high] of ev.hurdles) {
+    const u = (f.progress - at) / 1.6;               // -1 at take-off, 0 over the bar, 1 on landing
+    if (Math.abs(u) >= 1) continue;
+    const up = 1 - u * u;
+    f.av.group.position.y = (high + 0.15) * up;
+    f.av.legs[0].rotation.x = -1.5 * up; f.av.legs[1].rotation.x = 1.1 * up;      // one leg ahead, one behind
+    f.av.arms[0].rotation.x = 0.9 * up; f.av.arms[1].rotation.x = -1.2 * up;
+    return;
+  }
 }
 function updateRace(dt) {
   const c = COMP.on, ev = c.ev, path = c.path;
-  const base = racerSpeed(ev);
+  const base = racerSpeed(ev) * (ev.mode === 'boat' && c.diff === 'hard' ? 1.06 : 1);   // Hard rowers leave little room for a crooked line
   for (const f of c.field) {
-    if (f.done !== null) continue;
+    if (f.done !== null) {
+      if (ev.mode === 'swim' && f.isAI) swimOn(f, f.av.swim.x, f.av.swim.z, dt);   // home: treading water at the wall
+      continue;
+    }
     if (f.isMe) {
       f.progress = Math.max(f.progress, pathProgress(path, pos.x, pos.z, f.progress));
     } else if (f.rp) {
@@ -1082,10 +1110,7 @@ function updateRace(dt) {
         f.mesh.position.set(px, BOAT_Y, pz);
         f.mesh.rotation.y = heading + (f.yawOff || 0);
       } else if (ev.mode === 'swim') {
-        f.av.group.position.set(px, 0, pz);
-        f.av.group.rotation.y = heading;
-        f.walk += dt;
-        swimPose(f.av, f.walk, POOL.surface);
+        swimOn(f, px, pz, dt);
       } else {
         f.av.group.position.set(px, 0, pz);
         f.av.group.rotation.y = heading;
@@ -1093,6 +1118,7 @@ function updateRace(dt) {
         const swing = Math.sin(f.walk) * 0.55;
         f.av.legs[0].rotation.x = swing; f.av.legs[1].rotation.x = -swing;
         f.av.arms[0].rotation.x = -swing * 0.8; f.av.arms[1].rotation.x = swing * 0.8;
+        if (ev.hurdles) hopHurdle(f, ev);
       }
     }
     if (f.progress >= c.dist) {
@@ -1186,7 +1212,11 @@ function applySet(d) {
   c.setNo = d.s;                       // one went missing while the host was changing: catch up
   if (d.w) { c.wins = { ...d.w }; c.standings = { ...d.st }; }
   const teamGame = c.ev.kind === 'goals';
-  if (d.goals && c.goals) [c.goals.us, c.goals.them] = d.goals;     // the last goal may not have got here yet
+  if (d.goals && c.goals) {            // the last goal may not have got here yet
+    if (d.goals[0] + d.goals[1] > c.goals.us + c.goals.them)
+      toast(`⚽ GOAL for the ${TEAM_KIT[d.goals[0] > c.goals.us ? 0 : 1].name}! ${d.goals[0]} — ${d.goals[1]}`);
+    [c.goals.us, c.goals.them] = d.goals;
+  }
   const nameFor = k => teamGame ? 'the ' + TEAM_KIT[k].name : c.field[k].name;
   const me = c.field.find(f => f.isMe);
   const mine = teamGame ? me.team : c.field.indexOf(me);
@@ -1232,7 +1262,7 @@ function applySet(d) {
   c.results = [];
   c.phase = 'count';
   c.t = 3.99;
-  c.goAt = null;   // a later round counts down locally — see compBegin for the shared-clock start
+  c.goAt = c.sid ? Date.now() + 3990 : null;   // by the clock, or a slow device would start late and see the others held on the line
   c.fb = null;                         // the last round's ball and score are done with
   for (const f of c.field) {
     f.done = null; f.progress = 0; f.score = undefined; f.attempt = 0; f.nextAt = undefined;
@@ -1334,13 +1364,14 @@ function compAttempt(evId, value) {
 // each one has their own ball and club, walks up to wherever they last hit it,
 // swings, and moves on to the next tee when they hole out. You can stand and
 // watch any of them play a shot.
-const GOLF_TEE_OFFS = [[1.6, 1.2], [-1.6, 1.2], [1.6, -1.2], [-1.6, -1.2], [0, 2.2], [0, -2.2]];
+const GOLF_TEE_OFFS = [[1.6, 1.2], [-1.6, 1.2], [1.6, -1.2], [-1.6, -1.2], [0, 2], [0, -2]];
 const AI_MAX_STROKES = 8;          // pick it up after this, so nobody holds the round up
 
 function placeGolfers() {
   const c = COMP.on;
   placeGolfBall(0);                // my card starts at the first tee, wherever the ball was
   golf.strokes = 0;
+  c.golfT = 0; c.golfRush = false;
   let slot = 0;
   for (const f of c.field) {
     if (!f.av) continue;
@@ -1361,7 +1392,7 @@ function startAIHole(f, hole) {
   }
   f.bx = h.tee[0] + ox; f.bz = h.tee[1] + oz;
   f.bvx = 0; f.bvz = 0;
-  f.ball.position.set(f.bx, 0.16, f.bz);
+  f.ball.position.set(f.bx, golfBallY(f.bx, f.bz), f.bz);
   if (!f.club) {
     f.club = makeClubMesh();
     f.club.position.set(0, -0.62, 0.05);        // gripped at the fist
@@ -1412,7 +1443,8 @@ function updateAIGolfer(f, ev, dt) {
     const drop = Math.min(sp, 6 * dt);
     f.bvx -= (f.bvx / sp) * drop; f.bvz -= (f.bvz / sp) * drop;
     f.bx += f.bvx * dt; f.bz += f.bvz * dt;
-    f.ball.position.set(f.bx, 0.16, f.bz);
+    if (inGolfPond(f.bx, f.bz)) { [f.bx, f.bz] = f.from; f.bvx = f.bvz = 0; }   // the same rule as mine
+    f.ball.position.set(f.bx, golfBallY(f.bx, f.bz), f.bz);
     // holed, or given up on
     if ((Math.hypot(f.bx - h.cup[0], f.bz - h.cup[1]) < 0.55 && sp < CUP_SPEED) ||
         f.strokes >= AI_MAX_STROKES) {
@@ -1453,12 +1485,16 @@ function updateAIGolfer(f, ev, dt) {
 // closer, so they take a few shots to get down rather than holing from the tee.
 function strikeAIBall(f, h) {
   f.strokes++;
+  f.from = [f.bx, f.bz];
   const dx = h.cup[0] - f.bx, dz = h.cup[1] - f.bz;
   const dist = Math.hypot(dx, dz) || 1;
   // Three kinds of shot, so a hole plays out the way the card says: an approach
   // up the fairway, a chip that leaves a short one, then the putt. Aiming
   // everything at the pin had them holing out in two every time.
-  const band = dist > 5 ? { lo: 0.55, sp: 0.30, sk: 0.34 }      // approach
+  // On Hard they play like somebody who knows the course: about two shots a hole.
+  const band = COMP.on.diff === 'hard' ?
+               dist > 5 ? { lo: 0.74, sp: 0.28, sk: 0.18 } : dist > 1.5 ? { lo: 0.82, sp: 0.28, sk: 0.17 } : { lo: 0.95, sp: 0.20, sk: 0.11 }
+             : dist > 5 ? { lo: 0.55, sp: 0.30, sk: 0.34 }      // approach
              : dist > 1.5 ? { lo: 0.75, sp: 0.40, sk: 0.30 }    // chip
              : { lo: 0.95, sp: 0.20, sk: 0.12 };                // putt
   // An easy opponent sprays it off line and leaves it short; a hard one does
@@ -1471,12 +1507,20 @@ function strikeAIBall(f, h) {
   f.bvx = Math.sin(a) * want;
   f.bvz = Math.cos(a) * want;
 }
+// The AI play in steps of one length, so that their cards come out the same on every
+// device, however fast. Once every person has holed out they play on at ten times the
+// pace: nobody wants to wait a minute and a half for the result.
+const GOLF_STEP = 1 / 60, GOLF_RUSH = 10;
 function updateHolesEvent(dt) {
   const c = COMP.on, ev = c.ev;
-  for (const f of c.field) {
-    if (!f.isAI || !f.av) continue;
-    updateAIGolfer(f, ev, dt);
+  const left = f => !f.gone && (f.holesDone || 0) < ev.holes;
+  if (!c.golfRush && !c.field.some(f => !f.isAI && left(f)) && c.field.some(left)) {
+    c.golfRush = true;
+    toast('Your round is done. The others are playing out their last holes.');
   }
+  c.golfT += dt * (c.golfRush ? GOLF_RUSH : 1);
+  for (; c.golfT > GOLF_STEP / 2; c.golfT -= GOLF_STEP)
+    for (const f of c.field) if (f.isAI && f.av) updateAIGolfer(f, ev, GOLF_STEP);
   const me = c.field.find(f => f.isMe);
   if (me && c.field.every(f => f.gone || (f.holesDone || 0) >= ev.holes))
     finishSet();
@@ -2049,8 +2093,8 @@ function updateGauge(dt, ev) {
   const go = ev.id === 'javelin' ? 'throw' : 'jump';
   javMeterEl.style.display = 'block';
   javTitleEl.textContent = angleStage ? 'Angle' : 'Power';
-  javMsgEl.textContent = angleStage ? 'E to set the angle'
-                                    : `Angle ${GAUGE.angle.toFixed(0)}° · E to ${go}`;
+  javMsgEl.textContent = padWords(angleStage ? 'E to set the angle'
+                                             : `Angle ${GAUGE.angle.toFixed(0)}° · E to ${go}`);
   const W = javCanvas.width, H = javCanvas.height, x0 = 34, w = 26, y0 = 14, h = H - 28;
   javCtx.clearRect(0, 0, W, H);
   // the scale, with the band that carries furthest picked out
@@ -2064,8 +2108,11 @@ function updateGauge(dt, ev) {
   javCtx.fillRect(x0, Math.max(y0, by), w, Math.min(bh, y0 + h - Math.max(y0, by)));
   javCtx.strokeStyle = 'rgba(255,230,160,0.6)';
   javCtx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
-  // the marker, sweeping up and down the scale
-  const my = y0 + h * (1 - u);
+  drawGaugeMarker(u, angleStage ? `${(dial.lo + u * (dial.hi - dial.lo)).toFixed(0)}°` : `${Math.round(u * 100)}%`);
+}
+// the marker, sweeping up and down the scale
+function drawGaugeMarker(u, val) {
+  const x0 = 34, w = 26, my = 14 + (javCanvas.height - 28) * (1 - u);
   javCtx.fillStyle = '#ffd435';
   javCtx.beginPath();
   javCtx.moveTo(x0 - 4, my); javCtx.lineTo(x0 - 20, my - 8); javCtx.lineTo(x0 - 20, my + 8);
@@ -2074,9 +2121,29 @@ function updateGauge(dt, ev) {
   javCtx.font = '11px Georgia, serif';
   javCtx.fillStyle = '#f0e2c0';
   javCtx.textAlign = 'left';
-  const val = angleStage ? `${(dial.lo + u * (dial.hi - dial.lo)).toFixed(0)}°`
-                        : `${Math.round(u * 100)}%`;
   javCtx.fillText(val, x0 + w + 6, my + 4);
+}
+function hideGauge() { javMeterEl.style.display = 'none'; }
+// Golf: the whole scale is coloured. Green is the power that drops the ball in from
+// where it lies, wherever on the scale that falls, fading through yellow to red both ways.
+const GOLF_FADE = 9;          // metres from the edge of the green to full red
+function drawGolfGauge(u, [lo, hi]) {
+  javMeterEl.style.display = 'block';
+  javTitleEl.textContent = 'Power';
+  javMsgEl.textContent = padWords('E to hit the ball');
+  const x0 = 34, w = 26, y0 = 14, h = javCanvas.height - 28;
+  javCtx.clearRect(0, 0, javCanvas.width, javCanvas.height);
+  for (let y = 0; y < h; y++) {
+    const m = (1 - (y + 0.5) / h) * GOLF_REACH;      // how far this much power rolls the ball
+    const off = Math.max(lo - m, m - hi);
+    javCtx.fillStyle = off <= 0 ? '#2fb344' : `hsl(${Math.round(58 * (1 - Math.min(1, off / GOLF_FADE)))} 88% 50%)`;
+    javCtx.fillRect(x0, y0 + y, w, 1);
+  }
+  javCtx.strokeStyle = 'rgba(255,230,160,0.6)';
+  javCtx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+  javCtx.fillStyle = '#1c140a';                      // the yellow marker would be lost on the yellow
+  javCtx.fillRect(x0, y0 + h * (1 - u) - 3, w, 6);
+  drawGaugeMarker(u, `${Math.round(u * 100)}%`);
 }
 
 // press-E at the booth (called from nearestInteract)
@@ -2131,7 +2198,7 @@ const FOOT_HUMAN_HOME = [[-8.2, 0], [-10.5, -4.5], [-10.5, 4.5], [-15, -5], [-15
 const FOOT_LEVEL = {
   easy:   { think: 0.6,  tackle: 0.8,  win: 0.45, err: 0.2,  range: 11, mark: 0.2,  loose: 0.28, keep: 2.7, react: 0.42, spill: 0.22 },
   medium: { think: 0.32, tackle: 0.42, win: 0.6,  err: 0.11, range: 15, mark: 0.5,  loose: 0.1,  keep: 3.6, react: 0.29, spill: 0.1 },
-  hard:   { think: 0.14, tackle: 0.22, win: 0.72, err: 0.06, range: 18, mark: 0.75, loose: 0.03, keep: 4.4, react: 0.21, spill: 0.05 },
+  hard:   { think: 0.05, tackle: 0.09, win: 0.91, err: 0.042, range: 30, mark: 0.9, loose: 0.01, keep: 4.9, react: 0.18, spill: 0.05 },
 };
 try { fixGoals = cleanGoals(+localStorage.getItem(GOALS_KEY)); } catch (e) {}
 for (const n of FOOT_GOALS)
@@ -2700,11 +2767,24 @@ function holdOnOwnSide(c) {
 function entrantAt(f) {
   return f.isMe ? pos : f.rp ? f.rp.cur : { x: f.px, z: f.pz };
 }
+// Is this ball on its way to a person from an AI on Hard? Those come over quicker.
+function hardShot(c, to) {
+  const [a, b] = [c.field[c.game.pair[1 - to]], c.field[c.game.pair[to]]];
+  return c.diff === 'hard' && !!a && !!b && !!a.isAI && !b.isAI;
+}
+const TENNIS_SHORT = 3.4;
 // Send the ball to one of the pair (0 near, 1 far), from wherever it was struck.
 function startRally(to, from) {
   const c = COMP.on, side = to ? -1 : 1;
   const [x, z] = from || [entrantAt(c.field[c.game.pair[1 - to]]).x, TCOURT.z - 10 * side];
-  setRally([x, z, TCOURT.x + (compRand() - 0.5) * 8, TCOURT.z + 8 * side, to]);
+  let tx = TCOURT.x + (compRand() - 0.5) * 8, deep = 8;
+  if (from && hardShot(c, to)) {                 // on Hard they play it away from you, long or short
+    const at = entrantAt(c.field[c.game.pair[to]]).x - TCOURT.x, away = Math.abs(at) < 1 ? (compRand() < 0.5 ? -1 : 1) : -Math.sign(at);
+    const corner = compRand() < 0.1;             // now and then a quick one, short into the corner
+    tx = TCOURT.x + (compRand() < 0.6 ? away : -away) * (corner ? 5.2 : 1.6 + compRand() * 2.6);
+    deep = corner ? TENNIS_SHORT : 5.5 + compRand() * 5;
+  }
+  setRally([x, z, tx, TCOURT.z + deep * side, to]);
   sesSend(c, { t: 'tn', s: c.setNo, r: [x, z, c.rally.tx, c.rally.tz, to],
                     pts: c.game.pts, games: c.game.games });
 }
@@ -2714,7 +2794,9 @@ function tennisBallMesh() {
 }
 function setRally([x, z, tx, tz, to]) {
   const c = COMP.on;
-  c.rally = { x, z, tx, tz, to, t: 0, flight: 1.1, swung: false };
+  // worked out from where it lands, so that it takes as long on every device
+  const flight = !hardShot(c, to) ? 1.1 : Math.abs(tz - TCOURT.z) < TENNIS_SHORT + 0.1 ? 0.72 : 0.9;
+  c.rally = { x, z, tx, tz, to, t: 0, flight, swung: false };
   if (!c.ballMesh) {
     c.ballMesh = tennisBallMesh();
     scene.add(c.ballMesh);
@@ -2793,7 +2875,8 @@ function updateRally(dt) {
   let back;
   if (f.isAI) {
     // they have to have got there, and even then the odd one gets away
-    back = reach < 3.4 && compRand() < 0.52 + compSkill() * 0.33 + f.pace * 0.06;
+    // (on Hard they go for more, so a few more of theirs go out)
+    back = reach < 3.4 && compRand() < 0.52 + compSkill() * 0.33 + f.pace * 0.06 - (c.diff === 'hard' ? 0.04 : 0);
     if (back) f.swing = 0.35;
   } else back = reach < (f.isMe ? 3.2 : 3.8);   // a little slack for the network
   if (back) startRally(1 - r.to, [r.tx, r.tz]);

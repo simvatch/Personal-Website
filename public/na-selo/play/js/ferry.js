@@ -5,7 +5,7 @@
 // Part of Na Selo. Files share one global scope and load in order (see index.html).
 'use strict';
 
-const FERRY = { speed: 16, dock: 4.5, boats: [], stops: [], length: 0 };
+const FERRY = { speed: 16, dock: 7, boats: [], stops: [], length: 0 };
 let ferry = null;            // the launch you are aboard, or null
 
 // Cumulative distance to each corner of the course, so a landing can be named by
@@ -490,7 +490,8 @@ function riverInteract(cand, grounded) {
   if (!ferryRunning() || !grounded || ferry) return;
   for (const f of FERRY.boats) {
     if (f.wait <= 0.3 || !f.atStop) continue;
-    cand(f.atStop.jx, f.atStop.jz, 4.5,
-         `Press E to board the ferry at ${f.atStop.name}`, () => boardFerry(f));
+    // anywhere on the jetty or the bank beside it; the far bank is over 10 m away
+    const d = Math.hypot(pos.x - f.atStop.jx, pos.z - f.atStop.jz);
+    if (d < 7.5) cand(pos.x, pos.z, 99, `Press E to board the ferry at ${f.atStop.name}`, () => boardFerry(f), -d);
   }
 }

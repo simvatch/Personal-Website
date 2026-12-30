@@ -99,10 +99,10 @@ addRoad(204, -35.5, 8, 45, 0.02);        // east link: runs behind the archery b
   const sign2 = bothSides(makeSign('CAR PARK'), 0.02);
   sign2.position.set(0, 2.85, 0);
   bg2.add(sign2);
-  bg2.position.set(213, 0, -7);
+  bg2.position.set(214.6, 0, -7);      // on the pavement, clear of the drive
   bg2.rotation.y = Math.PI;
   scene.add(bg2);
-  addObstacle(213, -7, 0.15, 0.15);
+  // its two posts are made solid in park.js
 }
 
 // ---------- centre lines ----------
@@ -163,7 +163,7 @@ for (const [px, pz] of [[118, 6.6], [118, 67.5]])
 const parkLoopRoute = makeRoute({ x0: 74, x1: 150, z0: -62, z1: 62 }, [], []);
 for (let i = 0; i < 4; i++)
   addVehicle(makeCar(carColors[(i + 1) % carColors.length]),
-             parkLoopRoute, i * parkLoopRoute.PERIM / 4, 1, CAR_LANE, 6.5, false);
+             parkLoopRoute, i * parkLoopRoute.PERIM / 4, 1, -2.2, 6.5, false);   // well over: on x 74 the ring road's cars come the other way
 for (let i = 0; i < 3; i++)
   addVehicle(makeCar(carColors[(i + 6) % carColors.length]),
              parkLoopRoute, i * parkLoopRoute.PERIM / 3 + 20, -1, 2.2, 7, false);
@@ -180,7 +180,7 @@ for (let i = 0; i < 3; i++)
   g.position.set(92, 0, 6.5);
   g.rotation.y = -Math.PI / 2;
   scene.add(g);
-  addObstacle(92, 6.5, 0.2, 1.8);
+  // you walk between the posts, which park.js makes solid
 }
 
 // Houses along the avenue, and a scatter of trees through the whole district.
@@ -732,6 +732,20 @@ const ROW = { lanes: 6, gap: 5, half: 20,
 function inLake(x, z) {
   return Math.abs(x - LAKE.x) < LAKE.hw && Math.abs(z - LAKE.z) < LAKE.hd;
 }
+// Over the fence or out on the water, and not on the quay
+function lakeWet(x, z) {
+  return Math.abs(x - LAKE.x) < LAKE.hw + 1.2 && Math.abs(z - LAKE.z) < LAKE.hd + 1.2 && !(Math.abs(x - LAKE.x) <= 7 && z >= LAKE.z + LAKE.hd - 3);
+}
+// The fences can be jumped and the quay has an open side, so the water itself turns a
+// walker back too. from: where they stood before this step. Anyone already out on it
+// (an old save, say) is put ashore.
+function stayDry(fromX, fromZ) {
+  if (!lakeWet(pos.x, pos.z)) return;
+  if (lakeWet(fromX, fromZ)) { toBank(pos.x, pos.z); return; }
+  if (!lakeWet(pos.x, fromZ)) pos.z = fromZ;            // slide along the edge
+  else if (!lakeWet(fromX, pos.z)) pos.x = fromX;
+  else { pos.x = fromX; pos.z = fromZ; }
+}
 // Low fences along every bank keep the lake a rowing-only body of water — the
 // only way in is off the quay and into the boat. A gap is left in the north
 // fence for the quay itself, which the boat is reached from.
@@ -789,17 +803,17 @@ function makeFlagFace(n) {
   map.colorSpace = THREE.SRGBColorSpace;         // or the red comes out pink
   return new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide });
 }
+// Out along the east side in long rows, west beside the river, and home to the sign:
+// tee x, z, cup x, z.
 const GOLF = [];
 {
-  const start = { x: 104, z: 74 };
-  for (let i = 0; i < 12; i++) {
-    const row = Math.floor(i / 3), col = i % 3;
-    const tx = start.x + col * 14, tz = start.z + row * 17;
-    const hx = tx + 8 + ((i * 3) % 3), hz = tz + ((i % 2) ? 4 : -4);
-    GOLF.push({ n: i + 1, tee: [tx, tz], cup: [hx, hz], par: 3 + (i % 3 === 0 ? 1 : 0) });
-    slab(tx, tz, 4, 4, sp.turfDk);                                  // tee box
-    slab((tx + hx) / 2, (tz + hz) / 2, Math.abs(hx - tx) + 6, 7, sp.turf, 0.019);  // fairway
-    slab(hx, hz, 6.5, 6.5, sp.green, 0.021);                        // green
+  const holes = [[104, 74, 130, 73], [138, 81, 114, 84], [106, 92, 131, 96], [138, 104, 112, 108],
+                 [106, 117, 132, 120], [138, 130, 113, 139], [105, 137, 84, 121], [78, 115, 56, 103],
+                 [48, 99, 36, 87], [43, 85, 66, 86], [73, 84, 87, 98], [93, 107, 90, 77]];
+  holes.forEach(([tx, tz, hx, hz], i) => {
+    const dx = hx - tx, dz = hz - tz, len = Math.hypot(dx, dz), sway = i % 2 ? 2.6 : -2.6;
+    GOLF.push({ n: i + 1, tee: [tx, tz], cup: [hx, hz], par: len > 25.5 ? 4 : 3,
+                bend: [tx + dx / 2 - dz / len * sway, tz + dz / 2 + dx / len * sway] });   // each fairway bends once
     const hole = new THREE.Group();
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.08, 12), mat.dark);
     cup.position.set(0, 0.03, 0);
@@ -817,12 +831,47 @@ const GOLF = [];
     newLook(hole, 'golfflag', [i + 1], { far: 80, lift: 0.045 });
     hole.position.set(hx, 0, hz);
     scene.add(hole);
-    if (i % 3 === 1) slab(hx - 4, hz + 2.6, 3.5, 2.5, sp.sand, 0.02); // a bunker
-  }
-  signPost('GOLF LINKS', start.x - 6, start.z - 6);
+  });
+  signPost('GOLF LINKS', 98, 68);
 }
-// the links sit in the north-west plot; anything hit past this comes back
-const GOLF_BOUNDS = { x0: 96, x1: 148, z0: 64, z1: 138 };
+// Everything the links cover, as a box. The plot itself is not square: see golfOut.
+const GOLF_BOUNDS = { x0: 31, x1: 143.4, z0: 66.9, z1: 151 };
+// Metres outside the plot (negative inside it): the tennis road, the two roads to the
+// south, and the bank of the founder's river.
+function golfOut(x, z) {
+  return Math.max(31 - x, x - 143.4, 66.9 - z, Math.min(79.6 - z, 79.8 - x),
+                  ((z - 112) * 52 - (x - 40) * 34) / 62.13 + 7.4, ((z - 146) * 58 - (x - 92) * 14) / 59.67 + 7.4);
+}
+// Sand and water: centre x, z and half sizes. js/park.js draws them.
+const GOLF_TRAPS = [[124.9, 77, 2.5, 1.6], [110.7, 79.2, 2.3, 1.6], [119.7, 87.1, 2.5, 1.6], [116.8, 77.5, 1.7, 1.4],
+  [134.4, 91.3, 2.3, 1.6], [108.7, 103.2, 2.3, 1.6], [117.8, 111, 2.5, 1.6], [135.1, 115.1, 2.3, 1.6],
+  [114.5, 132.1, 1.7, 1.4], [78.8, 123.6, 2.3, 1.6], [90.5, 121.1, 2.5, 1.6], [58.8, 108.9, 2.5, 1.6],
+  [60.8, 82.1, 2.5, 1.6], [92.6, 96.5, 2.3, 1.6], [80.6, 96.6, 2.5, 1.6], [95, 74.1, 2.3, 1.6]];
+const GOLF_PONDS = [[62, 94.6, 8.6, 4], [121, 124.6, 6.4, 2.7]];
+// Under 1 inside that sand or water, whose edges wander
+function golfBlob(x, z, [cx, cz, rx, rz]) {
+  const n = Math.atan2(z - cz, x - cx);
+  return Math.hypot((x - cx) / rx, (z - cz) / rz) + 0.1 * Math.sin(n * 3 + cx) + 0.06 * Math.sin(n * 2 + cz);
+}
+// How far the turf rises at a bunker's lip or a pond's bank, and so how high a ball lies
+function golfRise(x, z) {
+  let y = 0;
+  for (const t of GOLF_TRAPS) {
+    if (Math.abs(x - t[0]) > 5 || Math.abs(z - t[1]) > 5) continue;
+    const d = golfBlob(x, z, t);
+    y += 0.2 * Math.exp(-(((d - 1.16) / 0.17) ** 2)) + (d < 1 ? 0.04 * d * d : 0);
+  }
+  for (const t of GOLF_PONDS) y += 0.16 * Math.exp(-(((golfBlob(x, z, t) - 1.16) / 0.1) ** 2));
+  return y;
+}
+function golfBallY(x, z) { return 0.16 + golfRise(x, z); }
+function inGolfPond(x, z) { return GOLF_PONDS.some(t => golfBlob(x, z, t) < 0.98); }
+// nobody walks on the water: boxes laid across each pond
+for (const [cx, cz, rx, rz] of GOLF_PONDS)
+  for (let i = 0; i < 6; i++) {
+    const a = -1 + (i + 0.5) / 3;
+    addObstacle(cx, cz + a * rz, rx * Math.sqrt(1 - a * a) * 0.95, rz / 6, 0, 3);
+  }
 const CUP_SPEED = 5;    // how slowly a ball must be moving to drop in
 // Everyone plays their own ball, and no two are the same colour — on a shared
 // green that is the only way to tell whose is whose.
@@ -848,29 +897,51 @@ function placeGolfBall(i) {
   golf.hole = i;
   golf.x = GOLF[i].tee[0]; golf.z = GOLF[i].tee[1];
   golf.vx = golf.vz = 0;
+  cancelGolfShot();
 }
-placeGolfBall(0);
+// Playing a shot: face where you want it to go and press E, which sets the line and
+// starts the power gauge; press E again to hit it. The gauge is drawn in compete.js.
+const GOLF_REACH = 31.5;      // metres the ball rolls at full power: a little over the longest hole
+const GOLF_SWEEP = 2.4;       // seconds for the marker to run up the gauge and back down
+const GOLF_DRAG = 6;          // m/s² the turf takes off a rolling ball
+const golfShot = { on: false, yaw: 0, t: 0 };
+// How far short of the pin, and how far past it, a straight ball still drops in
+function golfWindow() {
+  const h = GOLF[golf.hole], d = Math.hypot(h.cup[0] - golf.x, h.cup[1] - golf.z);
+  return [Math.min(d - 0.5, GOLF_REACH * 0.95), d + CUP_SPEED * CUP_SPEED / (2 * GOLF_DRAG) - 0.1];
+}
+function golfSweep() {                       // the marker, from 0 at the bottom to 1 at the top
+  const u = (golfShot.t % GOLF_SWEEP) / GOLF_SWEEP;
+  return u < 0.5 ? u * 2 : 2 - u * 2;
+}
+function cancelGolfShot() {
+  if (!golfShot.on) return;
+  golfShot.on = false;
+  hideGauge();
+}
 function putt() {
+  if (!golfShot.on) { golfShot.on = true; golfShot.yaw = yaw; golfShot.t = 0; return; }
   const h = GOLF[golf.hole];
-  // The golfer picks the club for the distance: a fixed swing either flew the
-  // green or, now that a ball has to be dropping in to count, hurtled over the
-  // cup every time. Aim is still entirely yours.
-  const dist = Math.hypot(h.cup[0] - golf.x, h.cup[1] - golf.z);
-  // pitched to land a little short rather than at the pin, so a hole takes a
-  // couple of shots to get down instead of dropping from the tee every time
-  const power = Math.max(3.5, Math.min(18, Math.sqrt(2 * 6 * dist) * 0.92));
-  const vx = -Math.sin(yaw) * power, vz = -Math.cos(yaw) * power;
-  golf.vx = vx; golf.vz = vz;      // my ball is mine to play; the others see where it ends up
+  const power = Math.sqrt(2 * GOLF_DRAG * Math.max(0.3, golfSweep() * GOLF_REACH));
+  cancelGolfShot();
+  golf.from = [golf.x, golf.z];
+  golf.vx = -Math.sin(golfShot.yaw) * power;      // my ball is mine to play; the others see where it ends up
+  golf.vz = -Math.cos(golfShot.yaw) * power;
   golf.strokes++;
   swingClub();
   toast(`Hole ${h.n} — stroke ${golf.strokes} (par ${h.par})`);
 }
 function updateGolf(dt) {
+  if (golfShot.on) {
+    if (horse || rowing || swimming || Math.hypot(pos.x - golf.x, pos.z - golf.z) > 2.6) cancelGolfShot();   // walked off
+    else { golfShot.t += dt; drawGolfGauge(golfSweep(), golfWindow()); }
+  }
   const s = Math.hypot(golf.vx, golf.vz);
   if (s > 0.05) {
-    const drop = Math.min(s, 6 * dt);
+    // moved at the average speed over the frame, so a shot rolls as far on a slow device as on a fast one
+    const drop = Math.min(s, GOLF_DRAG * dt), k = 1 - drop / s / 2;
+    golf.x += golf.vx * k * dt; golf.z += golf.vz * k * dt;
     golf.vx -= (golf.vx / s) * drop; golf.vz -= (golf.vz / s) * drop;
-    golf.x += golf.vx * dt; golf.z += golf.vz * dt;
     const h = GOLF[golf.hole];
     // it has to be dropping in, not hurtling across: a ball at pace rides over
     if (Math.hypot(golf.x - h.cup[0], golf.z - h.cup[1]) < 0.55 && s < CUP_SPEED) {
@@ -883,16 +954,23 @@ function updateGolf(dt) {
       return;
     }
   } else { golf.vx = golf.vz = 0; }
+  // in a pond: back to where it was played from, with nothing added
+  if (inGolfPond(golf.x, golf.z)) {
+    [golf.x, golf.z] = golf.from || GOLF[golf.hole].tee;
+    golf.vx = golf.vz = 0;
+    toast('💦 In the water! Play it again from the same place, no penalty.');
+  }
   // out of bounds: drop it back on the tee rather than losing it in the fields
-  if (golf.x < GOLF_BOUNDS.x0 || golf.x > GOLF_BOUNDS.x1 ||
-      golf.z < GOLF_BOUNDS.z0 || golf.z > GOLF_BOUNDS.z1) {
+  if (golfOut(golf.x, golf.z) > 1.5) {
     const h = GOLF[golf.hole];
     golf.x = h.tee[0]; golf.z = h.tee[1]; golf.vx = golf.vz = 0;
     golf.strokes++;
     toast('Out of bounds — one shot penalty, play again from the tee.');
   }
-  golf.mesh.position.set(golf.x, 0.16, golf.z);
+  golf.mesh.position.set(golf.x, golfBallY(golf.x, golf.z), golf.z);
 }
+
+placeGolfBall(0);
 
 // ==================== kit you hold: a golf club and a bow ====================
 // Both hang off the camera like the village's carried items, appear when you are
@@ -1007,18 +1085,63 @@ function swingTick(dt) {
   }
 }
 
-// A swimmer's pose, shared by everyone in the water: body down at the surface
-// with only the head and shoulders showing, arms turning over in a stroke and
-// the legs kicking. Used by the AI in a race, by other players in the lobby and
-// by anyone having a casual swim.
+// A swimmer's pose, shared by everyone in the water: the AI in a race, other
+// players in the lobby and onlookers. Under way it is a front crawl, face down
+// along the surface; stopped, they tread water upright with the head out.
+// Put the group where the head is and turn it first, every frame: from how far
+// that has moved the pose tells how fast they go, and which way.
+const SWIM_HEAD = BODY.hipY + BODY.headY;        // from the feet to the middle of the head
 function swimPose(av, t, surfaceY) {
-  av.group.position.y = surfaceY - 1.28;         // head and shoulders above water
-  const s = Math.sin(t * 5.5), c2 = Math.cos(t * 5.5);
-  av.arms[0].rotation.x = -1.9 + s * 1.9;        // alternating overarm
-  av.arms[1].rotation.x = -1.9 - s * 1.9;
+  const g = av.group, { x, z } = g.position;
+  let m = av.swim;
+  if (!m || t < m.t || Math.hypot(x - m.x, z - m.z) > 3) m = av.swim = { x, z, t, vx: 0, vz: 0, yaw: g.rotation.y, flat: 0, beat: 0 };
+  const dt = Math.min(0.1, t - m.t);
+  if (dt > 0) {
+    const k = Math.min(1, dt * 8);
+    m.vx += ((x - m.x) / dt - m.vx) * k;
+    m.vz += ((z - m.z) / dt - m.vz) * k;
+  }
+  m.x = x; m.z = z; m.t = t;
+  const going = Math.hypot(m.vx, m.vz) > 0.7;
+  const turn = turnBy((going ? Math.atan2(m.vx, m.vz) : g.rotation.y) - m.yaw);
+  m.yaw += Math.max(-7 * dt, Math.min(7 * dt, turn));
+  m.flat += ((going ? 1 : 0) - m.flat) * Math.min(1, dt * 4);
+  // lying down swings the legs out behind; near a side there may not be room for them
+  const w = m.flat, sin = Math.sin(m.yaw), cos = Math.cos(m.yaw), P = POOL_WATER;
+  const room = Math.min(sin > 0 ? (x - P.x0) / sin : sin < 0 ? (x - P.x1) / sin : 9, cos > 0 ? (z - P.z0) / cos : cos < 0 ? (z - P.z1) / cos : 9);
+  const lean = Math.min(1.47 * w, Math.asin(Math.max(0, Math.min(1, (room - 0.15) / (SWIM_HEAD + 0.05))))), back = Math.sin(lean) * SWIM_HEAD;
+  g.position.set(x - sin * back, surfaceY + 0.31 - 0.3 * w - Math.cos(lean) * SWIM_HEAD, z - cos * back);
+  const a = t * 5.5, s = Math.sin(a);
+  g.rotation.set(lean, m.yaw, 0, 'YXZ');
+  g.rotateY(-s * 0.3 * w);                       // the shoulder of the arm that is out of the water comes up
+  // the crawl: up out of the water, over, in ahead and pulled back underneath. Treading water: hands sculling in front
+  av.arms.forEach((arm, i) => {
+    const p = a + i * Math.PI, rest = -0.75 + Math.sin(t * 2.4 + i * Math.PI) * 0.3;
+    arm.rotation.x = Math.atan2(Math.sin(p) * w + Math.sin(rest) * (1 - w), Math.cos(p) * w + Math.cos(rest) * (1 - w));
+  });
   clearHead(av);
-  av.legs[0].rotation.x = c2 * 0.35;             // a steady flutter kick
-  av.legs[1].rotation.x = -c2 * 0.35;
+  const kick = Math.sin(t * 15) * 0.24 * w + Math.sin(t * 3) * 0.4 * (1 - w);
+  av.legs[0].rotation.x = kick;
+  av.legs[1].rotation.x = -kick;
+  // the name stays straight above the head
+  av.tag.position.set(0, av.top + 0.2 - SWIM_HEAD, 0).applyQuaternion(g.quaternion.clone().invert());
+  av.tag.position.y += SWIM_HEAD;
+  // rings where each hand goes in
+  const beat = Math.floor(a / Math.PI);
+  if (beat !== m.beat) {
+    m.beat = beat;
+    const side = beat % 2 ? -0.3 : 0.3;
+    if (w > 0.5) swimSplash(x + sin * 0.45 + cos * side, z + cos * 0.45 - sin * side, 0.7);
+    else if (beat % 3 === 0) swimSplash(x, z, 0.7);
+  }
+}
+// Out of the water: everything the crawl tipped over is set straight again
+function swimPoseOff(av) {
+  if (!av.swim) return;
+  av.group.rotation.set(0, av.swim.yaw, 0, 'XYZ');
+  av.tag.position.set(0, av.top + 0.2, 0);
+  for (const part of [...av.arms, ...av.legs]) part.rotation.set(0, 0, 0);
+  av.swim = null;
 }
 
 // ==================== riding, swimming and rowing ====================
@@ -1184,7 +1307,7 @@ function buildHorseSolids() {
     horseSolids.push(o);
   };
   const walk = (o, prop) => {
-    if (moving.has(o) || o.userData.nature) return;   // trees and stones have boxes of their own
+    if (moving.has(o) || o.userData.nature || grassTufts.includes(o)) return;   // trees and stones have boxes of their own; grass is not in the way
     prop = prop || props.has(o);
     if (o.isInstancedMesh) {
       o.geometry.computeBoundingBox();
@@ -1200,10 +1323,21 @@ function buildHorseSolids() {
     for (const c of o.children) walk(c, prop);
   };
   walk(scene, false);
-  // any horse left indoors by an older save goes back to its stall
-  for (const h of horses)
-    if (noHorses.some(o => h.x > o.minX - 0.5 && h.x < o.maxX + 0.5 && h.z > o.minZ - 0.5 && h.z < o.maxZ + 0.5))
-      sendToStall(h);
+  // any horse left by an older save where it can no longer be reached goes back to its stall
+  for (const h of horses) if (horseLost(h)) sendToStall(h);
+}
+// Indoors, in the water, or in the middle of something put there since
+function horseLost(h) {
+  if (inGolfPond(h.x, h.z) || inPoolWater(h.x, h.z) || inLake(h.x, h.z) ||
+      noHorses.some(o => h.x > o.minX - 0.5 && h.x < o.maxX + 0.5 && h.z > o.minZ - 0.5 && h.z < o.maxZ + 0.5)) return true;
+  const fx = Math.sin(h.yaw), fz = Math.cos(h.yaw), others = new Set(horses.map(o => o.obstacle));
+  return solidsNear(h, h.x, h.z).some(s => {
+    if (s.v || s.o.prop || others.has(s.o)) return false;
+    if (solidGap(s, h.x, h.z) < 0.3) return true;
+    for (let d = HORSE_BODY.back; d <= HORSE_BODY.front && !s.low; d += 0.25)
+      if (solidGap(s, h.x + fx * d, h.z + fz * d) < HORSE_SIDE - 0.2) return true;    // leaning on it is not in it
+    return false;
+  });
 }
 function boxGap(a, b) {
   return Math.max(a.minX - b.maxX, b.minX - a.maxX, a.minZ - b.maxZ, b.minZ - a.maxZ);
@@ -1346,15 +1480,13 @@ function updateHorse(dt) {
 
 function enterWater() {
   swimming = true;
-  toast('Swimming — W A S D to swim, E at the edge to climb out');
+  swimBegin();
+  if (!COMP.on) toast('Swimming — W A S D to swim. At the side, E or Space to climb out');
 }
 function exitWater() {
   swimming = false;
   // step out onto the nearest bit of tiled deck
-  const w = POOL_WATER;
-  const [, ex, ez] = [[pos.x - w.x0, w.x0 - 1.4, pos.z], [w.x1 - pos.x, w.x1 + 1.4, pos.z],
-                      [pos.z - w.z0, pos.x, w.z0 - 1.4], [w.z1 - pos.z, pos.x, w.z1 + 1.4]]
-    .sort((a, b) => a[0] - b[0])[0];
+  const [ex, ez] = swimOut();
   pos.set(ex, PLAYER.height, ez);
   vel.y = 0;
 }
@@ -1365,10 +1497,7 @@ function updateSwim() {
     swimming = false;
     return;
   }
-  pos.x = Math.max(POOL_WATER.x0 + 0.4, Math.min(POOL_WATER.x1 - 0.4, pos.x));
-  pos.z = Math.max(POOL_WATER.z0 + 0.4, Math.min(POOL_WATER.z1 - 0.4, pos.z));
-  pos.y = POOL.surface + 0.3;           // eyes just above the surface
-  vel.y = 0;
+  swimHold();
 }
 
 // ---- sharing the boat: boat.crew lists who is aboard in the order they got in ----
@@ -1451,22 +1580,39 @@ function leaveBoat() {
   leaveCrew();
   boat.race = false;
   syncBoat();
-  // step onto whichever straight bank is nearest
-  const dx = boat.x - LAKE.x, dz = boat.z - LAKE.z;
-  if (Math.abs(dx) / LAKE.hw > Math.abs(dz) / LAKE.hd)
-{
+  toBank(boat.x, boat.z);
+  boat.speed = 0;
+}
+// Step from (fromX, fromZ) on the lake onto whichever straight bank is nearest
+function toBank(fromX, fromZ) {
+  const dx = fromX - LAKE.x, dz = fromZ - LAKE.z;
+  if (Math.abs(dx) / LAKE.hw > Math.abs(dz) / LAKE.hd) {
     // slide along the bank to dry land: the river runs in on the east side
-    const x = LAKE.x + Math.sign(dx) * (LAKE.hw + 2.4), wet = z => obstacles.some(o => o.maxY > 0.2 &&
+    const x = LAKE.x + (dx < 0 ? -1 : 1) * (LAKE.hw + 2.4), wet = z => obstacles.some(o => o.maxY > 0.2 &&
       x > o.minX - 0.5 && x < o.maxX + 0.5 && z > o.minZ - 0.5 && z < o.maxZ + 0.5);
-    let z = boat.z;
-    for (let i = 1; wet(z) && i < 60; i++) z = boat.z + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.5;
+    let z = fromZ;
+    for (let i = 1; wet(z) && i < 60; i++) z = fromZ + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.5;
     pos.set(x, PLAYER.height, z);
-  }
-  else
-    pos.set(boat.x, PLAYER.height, LAKE.z + Math.sign(dz) * (LAKE.hd + 2.4));
+  } else
+    pos.set(fromX, PLAYER.height, LAKE.z + (dz < 0 ? -1 : 1) * (LAKE.hd + 2.4));
   [pos.x, pos.z] = ashoreSpot(pos.x, pos.z, Math.abs(dx) / LAKE.hw <= Math.abs(dz) / LAKE.hd);
   vel.y = 0;
-  boat.speed = 0;
+}
+// How far (x, z) is from the nearest part of the four on the lake
+function boatGap(x, z) {
+  const s = Math.sin(boat.yaw), c = Math.cos(boat.yaw), reach = SHELLS.four.clear[0];
+  const along = Math.max(-reach, Math.min(reach, (x - boat.x) * s + (z - boat.z) * c));
+  return Math.hypot(x - boat.x - s * along, z - boat.z - c * along);
+}
+// Left out in the middle with nobody aboard, say by someone whose game closed, it could
+// not be reached from any bank: it goes back to the quay
+function fetchBoat() {
+  if (net.mode === 'client' || rowing || boat.crew.length) return;
+  const near = SHELLS.four.clear.some(d => LAKE.hw - Math.abs(boat.x + Math.sin(boat.yaw) * d - LAKE.x) < 5.7 ||
+                                           LAKE.hd - Math.abs(boat.z + Math.cos(boat.yaw) * d - LAKE.z) < 5.7);
+  if (near) return;
+  boat.x = LAKE.x + 4; boat.z = LAKE.z + LAKE.hd - 5; boat.yaw = Math.PI / 2; boat.speed = 0;
+  syncBoat();
 }
 function updateBoat(dt) {
   if (!haveOars()) { sitInBoat(); return; }   // a passenger: the rower's own device moves the boat
@@ -1493,6 +1639,12 @@ function updateBoat(dt) {
   const nx = boat.x + Math.sin(boat.yaw) * boat.speed * dt;
   const nz = boat.z + Math.cos(boat.yaw) * boat.speed * dt;
   const clear = (x, z) => fits(x, z, boat.yaw);         // and slide along whatever it meets
+  // Right up to whatever it meets: on a slow device one step is a quarter of a metre, and a
+  // rower stopped short by a whole one never reached the finish
+  const ox = boat.x, oz = boat.z;
+  if (!clear(nx, nz))
+    for (let part = 0.5, k = 0; part > 0.03; part /= 2)
+      if (clear(ox + (nx - ox) * (k + part), oz + (nz - oz) * (k + part))) { k += part; boat.x = ox + (nx - ox) * k; boat.z = oz + (nz - oz) * k; }
   if (clear(nx, nz)) { boat.x = nx; boat.z = nz; }
   else if (clear(nx, boat.z)) boat.x = nx;
   else if (clear(boat.x, nz)) boat.z = nz;
@@ -1509,22 +1661,27 @@ function sportsInteract(cand, grounded) {
     return;
   }
   if (rowing) {
-    const near = Math.max(Math.abs(boat.x - LAKE.x) / LAKE.hw, Math.abs(boat.z - LAKE.z) / LAKE.hd);
-    if (!held && near > 0.72) cand(pos.x, pos.z, 99, 'Press E to step ashore', leaveBoat);
+    const near = (x, z) => Math.max(Math.abs(x - LAKE.x) / LAKE.hw, Math.abs(z - LAKE.z) / LAKE.hd);
+    // side on to a bank, or with either end up against it
+    const ends = SHELLS.four.clear.some(d => near(boat.x + Math.sin(boat.yaw) * d, boat.z + Math.cos(boat.yaw) * d) > 0.85);
+    if (!held && (ends || near(boat.x, boat.z) > 0.72)) cand(pos.x, pos.z, 99, 'Press E to step ashore', leaveBoat);
     return;
   }
-  if (swimming) { if (!held) cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
+  if (swimming) { if (!held && swimEdge() < SWIM.edge) cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
   if (!grounded) return;
   if (ridingAllowed()) for (const h of horses)
     if (!h.rider && Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))
       cand(h.x, h.z, 2.6, `Press E to ride the ${h.name.toLowerCase()} horse`, () => mountHorse(h));
-  if (!venueLive('lake')) cand(boat.x, boat.z, 4.5, boat.crew.length ? 'Press E to get in the boat' : 'Press E to take the rowing boat', boardBoat);
+  const gap = boatGap(pos.x, pos.z);          // to its side, not its middle: it may lie anywhere along a bank
+  if (gap < 7 && !venueLive('lake')) cand(pos.x, pos.z, 99, boat.crew.length ? 'Press E to get in the boat' : 'Press E to take the rowing boat', boardBoat, -gap);
   // the poolside: you have to be standing on the deck beside the water
   const nearWater = Math.max(POOL_WATER.x0 - pos.x, pos.x - POOL_WATER.x1,
                              POOL_WATER.z0 - pos.z, pos.z - POOL_WATER.z1);
-  if (nearWater < 2.5) cand(pos.x, pos.z, 3, 'Press E to get in the pool', enterWater);
+  if (nearWater < 2.5 && !venueLive('pool')) cand(pos.x, pos.z, 3, 'Press E to get in the pool', enterWater, -nearWater - 1.2);   // after anyone right beside you
   cand(ball.x, ball.z, 2.2, 'Press E to kick the ball', () => kickBall(17));
-  cand(golf.x, golf.z, 2.2, `Press E to play your shot (hole ${GOLF[golf.hole].n})`, putt);
+  if (golfShot.on) cand(pos.x, pos.z, 99, 'Press E to hit the ball', putt, 99);      // before anything else nearby
+  else if (!golf.vx && !golf.vz)
+    cand(golf.x, golf.z, 2.2, `Face your line, then press E for power (hole ${GOLF[golf.hole].n})`, putt);
   if (Math.abs(pos.x - ARCHERY.x) < 6 && Math.abs(pos.z - ARCHERY.z) < 7 && !venueLive('archery')) {
     if (arrowsLeft() > 0) cand(ARCHERY.x, ARCHERY.z, 12, 'Press E to loose an arrow', shootArrow);
   }
@@ -1629,6 +1786,8 @@ function updateSports(dt) {
   if (horse) updateHorse(dt);
   else if (rowing) updateBoat(dt);
   else if (swimming) updateSwim();
+  swimTick(dt);
+  fetchBoat();
   // a fixture takes over the pitch and the links: the casual knockabout pauses
   // so a stray kick cannot wander into a match in progress
   if (net.mode === 'client') applySportSnapshot(dt);

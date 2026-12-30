@@ -79,9 +79,12 @@ function ground(x, z, w, d) {                     // a plain floor: it keeps the
 function hang(g, T, ex, x, doorW, doorH, d, th) {
   const pivot = new THREE.Group();
   pivot.position.set(-doorW / 2, 0, d / 2 - th / 2);
-  pivot.add(HOMES.door(ex, doorW, doorH));
+  const leaf = HOMES.door(ex, doorW, doorH);
+  pivot.add(leaf);
   g.add(pivot);
-  const [dx, dz] = T.toWorld(0, d / 2), door = { pivot, x: dx, z: dz, openAngle: 1.9 };
+  const [dx, dz] = T.toWorld(0, d / 2);
+  leaf.place.splice(0, 2, dx, dz);
+  const door = { pivot, x: dx, z: dz, openAngle: 1.9 };
   doors.push(door);
   return door;
 }
@@ -90,7 +93,7 @@ const outer = (x, z) => { const g = new THREE.Group(); g.position.set(x, 0, z); 
 function storey(T, y, h, top, make) {
   const r = new THREE.Group();
   make(r);
-  const lot = HOMES.bake(r, { hx: ix, hz: iz, y0: y, h });
+  const lot = HOMES.lotOf(r, { hx: ix, hz: iz, y0: y, h });
   HOMES.bumps(T, lot, y > 1 ? y : 0, top);
   return lot;
 }
@@ -596,7 +599,7 @@ HOMES.dad = (x, z) => {
     B(g, .32, .32, .6, cloth(0x4a5a40), 4.45, .17, 1.35, .2, 0, 0, .1);
     B(g, 1.1, .015, .6, M('weave', 0x6a5a4a), 0, .012, 3.45);
   }
-  const lot = HOMES.bake(r, { hx: ix, hz: iz, y0: .035, h: h - .045 });
+  const lot = HOMES.lotOf(r, { hx: ix, hz: iz, y0: .035, h: h - .045 });
   HOMES.bumps(T, lot, 0, h);
   HOMES.inside([lot], x, z, 0, w / 2, d / 2);
   return door;

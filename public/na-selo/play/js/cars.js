@@ -11,6 +11,7 @@
 //   carSize(kind)            the room one takes up: hw (half its width), front and back
 //                            (from its middle). kind: a type, 'traffic' or 'bus'
 //   rollWheels(mesh)         turns the wheels by however far it has moved
+//   showDriver(mesh, look)   paints whoever is driving behind the glass; null: nobody
 //   carDetail(reach)         swaps those further off than this for a simple version
 // Each vehicle is one mesh for the bodywork, one for each wheel and a soft patch
 // of shade underneath, plus a simple version of the whole thing in one mesh. The
@@ -18,7 +19,7 @@
 // and shared by every vehicle of that type; only the paint is their own.
 const CAR_CREAM = '#f3ead6';   // the trim and wheels before anyone paints them
 
-const { makeCarMesh, paintCar, carColours, makeCar, makeBus, carSize, rollWheels, carDetail } = (() => {
+const { makeCarMesh, paintCar, carColours, makeCar, makeBus, carSize, rollWheels, carDetail, showDriver } = (() => {
   const PI = Math.PI, { sin, cos, sqrt, abs, min, max } = Math;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const mix = (a, b, t) => a + (b - a) * t, clamp = (x, a, b) => min(b, max(a, x));
@@ -478,6 +479,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
         }
         panel(nose, 0.010, -0.55, 0.55, 1.0, 2.4, 0.12, dark, g);
         window(nose, -0.51, 0.51, 1.07, 2.06, 0.008);
+        g.glazed = { front: nose, frontOut: 0.008, u: 0.25, w: 0.23, lo: 1.07, hi: 1.78, flank: side, side: 1.66, sideW: 0.24, sideLo: 1.25, sideHi: 1.96, sideOut: 0.006, sides: [1] };
         mk(box(0.86, 0.19, 0.03), signBox(seloSign), g, 0, 2.23, 2.312);
         window(back, -0.44, 0.44, 1.38, 2.15);
         for (const x of [-0.4, 0.08]) tube([V(...nose(x, 1.1, 0.02)), V(...nose(x + 0.24, 1.34, 0.02))], 0.007, dark, g, 4, 2);
@@ -615,6 +617,8 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
         for (const s of [-1, 1]) for (const [a, b] of c.win)
           window(flank(s), mix(cr * 0.55, len - cr * 0.55, a), mix(cr * 0.55, len - cr * 0.55, b), lo, hi);
         window(front, -wx, wx, lo, hi);
+        const last = c.win[c.win.length - 1], at = f => mix(cr * 0.55, len - cr * 0.55, f), seen = { lo, hi };
+        root.glazed = { front, frontOut: 0, u: wx * 0.46, w: wx * 0.48, ...seen, flank, side: at(mix(last[0], last[1], 0.42)), sideW: (at(last[1]) - at(last[0])) * 0.4 };
         window(rear, -wx, wx, lo + (c.big ? 0.12 : 0), hi);
         for (const x of [-0.55, 0.08])                                       // wipers
           tube([V(...front(x * wx, lo - 0.005, 0.018)), V(...front((x + 0.3) * wx, lo + 0.05, 0.022)),
@@ -717,6 +721,57 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     return root;
   }
 
+  // ---------- who is at the wheel ----------
+  // The glass is painted on, so the driver is too: head and shoulders just under the
+  // streaks of light, on the windscreen and in the front side windows.
+  const FOLK = [[0xe8b890, 0x3a2a18, 0x4a6a8a], [0x8d5524, 0x1a1a1a, 0xc8a04a], [0xf1c27d, 0x9a6a3a, 0x8a4a5a], [0xc68642, 0x2a1a10, 0x5a7a4a], [0xe8b890, 0xb8b4ac, 0x6a5a4a], [0xd9a066, 0x5a2a1a, 0x3f6a7a]]
+    .map(([skin, hair, shirt]) => ({ skin, hair, shirt }));
+  function buildDriver(k, look) {
+    const c = MODELS[k], w = model(k).glazed, g = new THREE.Group();
+    if (!w) return null;
+    const dim = h => { const f = fin(h, 0.6); f.c.multiplyScalar(0.72); f.c.lerp(glass.c, 0.16); return f; };   // seen through glass
+    const skin = dim(look.skin), hair = dim(look.hair), shirt = dim(look.shirt), eye = dim(0x201814);
+    const bust = (fn, u, half, lo, hi, out, face) => {
+      const h = hi - lo, r = min(0.13, h * 0.24, half * 0.62), y = lo + h * 0.6, body = min(half, r * 1.75);
+      panel(fn, out + 0.0122, u - body, u + body, lo + 0.004, y - r * 0.92, body * 0.5, shirt, g);
+      panel(fn, out + 0.0129, u - r * 0.34, u + r * 0.34, y - r * 1.25, y - r * 0.6, 0.02, skin, g);
+      panel(fn, out + 0.0136, u - r, u + r, y - r, y + r, r, skin, g);
+      if (face) {
+        panel(fn, out + 0.0143, u - r * 1.06, u + r * 1.06, y + r * 0.3, y + r * 1.14, r * 0.5, hair, g);
+        for (const s of [-1, 1]) panel(fn, out + 0.0143, u + s * r * 0.42 - r * 0.13, u + s * r * 0.42 + r * 0.13, y - r * 0.2, y + r * 0.1, r * 0.12, eye, g);
+      } else {                                     // from the side: hair on top and behind, forward is +u
+        panel(fn, out + 0.0143, u - r * 1.08, u + r * 0.8, y + r * 0.3, y + r * 1.14, r * 0.5, hair, g);
+        panel(fn, out + 0.0143, u - r * 1.1, u - r * 0.35, y - r * 0.5, y + r * 0.9, r * 0.35, hair, g);
+      }
+    };
+    bust(w.front, w.u, w.w, w.lo, w.hi, w.frontOut, true);
+    for (const s of w.sides || [-1, 1]) bust(w.flank(s), w.side, w.sideW, w.sideLo ?? w.lo, w.sideHi ?? w.hi, w.sideOut || 0, false);
+    g.scale.setScalar(c.k);
+    return weld(g);
+  }
+  const drivers = new Map();
+  function showDriver(mesh, look) {
+    const u = mesh.userData, key = look ? [u.kind, look.skin, look.hair, look.shirt].join() : '';
+    if ((u.driverKey || '') === key) return;
+    u.driverKey = key;
+    if (!look) { if (u.driver) u.driver.visible = u.driver.wanted = false; return; }
+    if (!drivers.has(key)) {
+      if (drivers.size > 60) drivers.clear();
+      drivers.set(key, buildDriver(u.kind, look));
+    }
+    const shape = drivers.get(key);
+    if (!shape) return;                            // an open car: they are sat in it themselves
+    if (!u.driver) {
+      u.driver = new THREE.Mesh(shape, u.material);
+      u.driver.receiveShadow = true;
+      u.near[0].parent.add(u.driver);
+      u.near.push(u.driver);
+    }
+    u.driver.geometry = shape;
+    u.driver.wanted = true;
+    u.driver.visible = !u.isFar;
+  }
+
   const wheelSpots = (c, k = 1) => [-1, 1].flatMap(s => c.wh.map(z => [s, s * (c.W - (c.tyreW ?? 0.2) / 2 + (c.poke ?? 0)) * k, c.r * k, z * k]));
   // The far-away version: everything in one piece, without the smallest parts
   function buildSimple(c) {
@@ -742,7 +797,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     root.traverse(m => { if (m.isMesh && m.finish.clear) screen = true; });
     root.scale.setScalar(c.k);
     wheel.scale.setScalar(c.k);
-    return { c, body: weld(root), wheel: weld(wheel), screen: screen && weld(root, m => m.finish.clear), far: buildSimple(c),
+    return { c, glazed: root.glazed, body: weld(root), wheel: weld(wheel), screen: screen && weld(root, m => m.finish.clear), far: buildSimple(c),
              ground: new THREE.PlaneGeometry((c.W + (c.poke ?? 0)) * 3.2 * c.k, (c.z[1] - c.z[0]) * 1.3 * c.k) };
   })();
   const sizes = {};
@@ -806,6 +861,7 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
     },
     makeCar: color => sideways('traffic', color),
     makeBus: color => sideways('bus', color),
+    showDriver,
     carSize: kind => sizes[kind] || sizes.sports,
     carDetail(reach) {
       const swap = ({ mesh }) => {
@@ -814,8 +870,11 @@ varying vec3 vTint, vAt; varying vec4 vSurf;
         if (far === u.isFar) return;
         u.isFar = far;
         u.whole.material = far ? u.material : ghost;
-        for (const o of u.near) o.visible = !far;
+        for (const o of u.near) o.visible = !far && (o !== u.driver || o.wanted);
       };
+      // parked cars are empty, and I never see myself at the wheel
+      for (const c of worldCars) if (c.mesh.userData.driverKey && (!c.driver || !remotePlayers.has(c.driver))) showDriver(c.mesh, null);
+      if (GFX.frame > 60) vehicles.forEach((v, i) => { if (!v.mesh.userData.isFar) showDriver(v.mesh, FOLK[i % FOLK.length]); });
       worldCars.forEach(swap);
       vehicles.forEach(swap);
     },

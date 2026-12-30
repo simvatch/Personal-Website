@@ -155,7 +155,8 @@ function sendShow(dt) {
   const d = { t: 'show', ts: poseTime(), k: myActivity(), id: c.ev.id, n: c.field.length,
     ai: c.field.filter(f => f.isAI).map(f => {
       const o = f.mesh || f.av.group, w = f.av ? [...f.av.legs, ...f.av.arms].map(m => r2(m.rotation.x)) : [];
-      return { i: f.no, tm: f.team, p: [r2(o.position.x), r2(o.position.y), r2(o.position.z), r2(o.rotation.y)], w,
+      const at = f.av && f.av.swim, p = at ? [at.x, 0, at.z, at.yaw] : [o.position.x, o.position.y, o.position.z, o.rotation.y];
+      return { i: f.no, tm: f.team, p: p.map(r2), w,
                b: f.ball ? [r2(f.bx), r2(f.bz)] : undefined,
                h: f.kit ? +(f.nocked || f.kit).visible : undefined };   // an arrow or a javelin still in hand
     }) };
@@ -200,6 +201,8 @@ function onShow(from, d) {
   let s = shows.get(from);
   if (s && (s.id !== d.id || s.n !== d.n)) { dropShow(from); s = null; }
   if (!s) {
+    // somebody else has taken over as the referee: not the same players twice
+    for (const [o, was] of [...shows]) if (was.k === d.k) dropShow(o);
     const ev = eventById(d.id);
     shows.set(from, s = { id: d.id, n: d.n, ev, ai: new Map(), props: null, ball: null });
     if (ev.hurdles) s.props = buildEventProps(ev, { path: eventPath(ev), field: { length: d.n } });
@@ -265,6 +268,8 @@ function specTick(dt) {
   // the matches
   const now = performance.now();
   for (const [from, s] of [...shows]) if (COMP.on || !net.mode || now - s.at > s.stay) dropShow(from);
+  // the jumps I was shown landing: the pit is raked once they have finished
+  if (sandMarks.length && !COMP.on && !live.has('longjump')) clearSandMarks();
   const k = Math.min(1, dt * 10);
   for (const s of shows.values()) {
     for (const a of s.ai.values()) {
@@ -274,10 +279,16 @@ function specTick(dt) {
       const at = a.track.out;
       o.position.set(at[0], at[1], at[2]);
       o.rotation.y = at[3];
-      if (a.av) [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x = at[4 + i]; });
-      if (a.av) clearHead(a.av);
+      if (s.ev.mode === 'swim') swimPose(a.av, a.walk += dt, POOL.surface);      // only where they are is sent
+      else if (a.av) {
+        [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x = at[4 + i]; });
+        clearHead(a.av);
+      }
       if (a.kit) holdKit(a, a.to.h !== 0);
-      if (a.ball && a.to.b) a.ball.position.set(a.ball.position.x + (a.to.b[0] - a.ball.position.x) * j, 0.16, a.ball.position.z + (a.to.b[1] - a.ball.position.z) * j);
+      if (a.ball && a.to.b) {
+        const b = a.ball.position;
+        b.x += (a.to.b[0] - b.x) * j; b.z += (a.to.b[1] - b.z) * j; b.y = golfBallY(b.x, b.z);
+      }
     }
     if (s.kick) {
       const b = s.shown || (s.shown = s.kick.slice());
@@ -324,6 +335,7 @@ function billFree(x, z, yaw, w) {
 }
 // Room for a board on each side of the venue, as near the middle as it will go
 function billSpots(f, w) {
+  if (f === LINKS) return [[88, 69.3, 0, 0], [134, 142, 0, 0]];   // in the rough at either end: round the box is street and river
   const out = [];
   for (const [ax, az] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
     const yaw = ax ? Math.PI / 2 : 0, along = (ax ? f.rz : f.rx) * 0.9;

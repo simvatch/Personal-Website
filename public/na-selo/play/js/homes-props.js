@@ -226,7 +226,7 @@ Object.assign(P, {
   },
   fire(g, x, z, ry, k = 'stone', c = 0x9a9184, li = 9) {
     const o = grp(g, x, 0, z, ry), m = k == 'tile' ? M('tile', c, 0xf0ead8, { roughness: .25 }) : k == 'plaster' ? M('plaster', c) : M(k, c, 0xb8ad98);
-    for (const a of [-1, 1]) Bn(o, .34, 1.1, .5, m, a * .55, .55, 0);
+    for (const a of [-1, 1]) Bn(o, .34, 1, .5, m, a * .55, .5, 0);
     Bn(o, 1.44, .3, .5, m, 0, 1.15, 0);
     B(o, 1.64, .09, .62, wood(0x5a3c24), 0, 1.35, .03);
     Bn(o, 1.1, P.top - 1.37, .36, m, 0, (P.top + 1.37) / 2, -.06);

@@ -26,7 +26,7 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
   #toast {
     /* below the middle: higher up it covers what the villager in front of you is saying */
     position: absolute; left: 50%; bottom: calc(14% + 52px); transform: translateX(-50%);
-    box-sizing: border-box; width: max-content; max-width: min(640px, calc(100vw - 480px)); text-align: center;
+    box-sizing: border-box; width: max-content; max-width: max(min(640px, calc(100vw - 480px)), min(340px, 80vw)); text-align: center;   /* never one word wide in a small window */
     color: #ffe9a0; background: rgba(30,22,12,0.85); border: 1px solid rgba(255,230,160,0.6);
     padding: 10px 24px; border-radius: 8px; font-family: Georgia, serif;
     font-size: 1.15rem; opacity: 0; transition: opacity 0.5s; pointer-events: none; z-index: 6;
@@ -479,12 +479,17 @@ body.touch #mapWrap {
 body.touch #mapLabel { font-size: 1.15rem; max-width: 216px; box-sizing: border-box; }
 body.touch #mpHud { right: calc(130px + env(safe-area-inset-right)); top: 10px; font-size: 0.75rem; }
 body.touch #prompt { bottom: 88px; pointer-events: auto; max-width: 44vw; text-align: center; font-size: 0.95rem; }
-body.touch #toast { bottom: 132px; font-size: 0.95rem; padding: 7px 16px; max-width: calc(100vw - 340px); }   /* between the thumbs */
+body.touch #toast { bottom: 146px; font-size: 0.95rem; padding: 7px 16px; max-width: calc(100vw - 340px); }   /* between the thumbs, above a prompt of two lines */
 body.touch #compBoard { left: calc(12px + env(safe-area-inset-left)); top: 62px; bottom: auto; min-width: 150px; padding: 6px 10px; }
 body.touch #compBoard .row { font-size: 0.78rem; }
 body.touch #healthHud { top: 60px; }
 body.touch #javMeter { right: calc(124px + env(safe-area-inset-right)); bottom: 100px; }
 body.touch #javCanvas { height: clamp(90px, calc(100vh - 190px), 170px); }
+/* on the smallest phones there is no room beside the prompt, so it stands above */
+@media (max-width: 740px) and (orientation: landscape) {
+  body.touch #javMeter { bottom: 128px; }
+  body.touch #javCanvas { height: clamp(90px, calc(100vh - 226px), 170px); }
+}
 body.touch #quests { top: 62px; max-height: calc(100vh - 100px); box-sizing: border-box; max-width: 70vw; touch-action: pan-y; }
 body.touch #questList { touch-action: pan-y; }
 .tapRow { gap: 10px; margin-top: 12px; }
@@ -552,7 +557,7 @@ body.touch #overlay { touch-action: pan-y; }
 #mgIntroCanvas { max-width: 100%; height: auto; }
 #mgReadyBtn { position: sticky; bottom: 0; }
 @media (max-height: 520px) { #mgIntroCanvas { width: 200px; } }
-@media (orientation: portrait) { body.touch #toast { bottom: 276px; max-width: 92vw; } }
+@media (orientation: portrait) { body.touch #toast { bottom: 304px; max-width: 92vw; } }   /* above a prompt of three lines */
 /* the running line of an errand in progress: a clock, a distance (townsfolk.js) */
 #townHud {
   position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: none; z-index: 6; pointer-events: none;

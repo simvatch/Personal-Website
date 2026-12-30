@@ -118,38 +118,13 @@ function dadGoInside() {
 // there is wolf work to do.
 const WOLF_ZONE = { x0: 92, x1: 140, z0: -80, z1: -34 };
 const wolves = [];
-function makeWolfMesh() {
-  const g = new THREE.Group();
-  const fur = new THREE.MeshLambertMaterial({ color: 0x5a5a58 });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x33322f });
-  fbox(g, 0.55, 0.5, 1.35, fur, 0, 0.72, 0);                 // body
-  fbox(g, 0.42, 0.38, 0.42, fur, 0, 0.92, 0.8);              // head
-  fbox(g, 0.22, 0.2, 0.28, dark, 0, 0.83, 1.08);             // muzzle
-  for (const ex of [-0.14, 0.14]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 4), fur);
-    ear.position.set(ex, 1.18, 0.76);
-    g.add(ear);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5),
-                               new THREE.MeshBasicMaterial({ color: 0xffd050 }));
-    eye.position.set(ex, 0.98, 0.98);
-    g.add(eye);
-  }
-  for (const [lx, lz] of [[-0.2, -0.45], [0.2, -0.45], [-0.2, 0.5], [0.2, 0.5]])
-    fbox(g, 0.14, 0.5, 0.16, dark, lx, 0.25, lz);
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.65), fur);
-  tail.position.set(0, 0.82, -0.85);
-  tail.rotation.x = 0.5;
-  g.add(tail);
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  return g;
-}
 for (let i = 0; i < 5; i++) {
-  const mesh = makeWolfMesh();
+  const mesh = makeWolfMesh(i);               // see wolves.js
   mesh.visible = false;
   scene.add(mesh);
   const x = WOLF_ZONE.x0 + 6 + i * 8.5, z = WOLF_ZONE.z0 + 8 + (i % 3) * 12;
   wolves.push({ mesh, x, z, sx: x, sz: z, yaw: Math.random() * 6.28, alive: true,
-                tx: x, tz: z, waitT: Math.random() * 3, walk: Math.random() * 6, howl: 5 + i * 4 });
+                tx: x, tz: z, waitT: Math.random() * 3, howl: 5 + i * 4 });
 }
 // ---------- the fight: five hits down you, and the pack drives you off ----------
 const PLAYER_MAX_HEALTH = 5;
@@ -256,10 +231,8 @@ function updateWolves(dt) {
       let turn = Math.atan2(dx, dz) - w.yaw;
       turn = Math.atan2(Math.sin(turn), Math.cos(turn));
       w.yaw += turn * Math.min(1, dt * (aggro ? 7 : 4));
-      w.walk += dt * (aggro ? 16 : 10);
     }
-    w.mesh.position.set(w.x, Math.abs(Math.sin(w.walk)) * 0.05, w.z);   // a loping run
-    w.mesh.rotation.y = w.yaw;
+    placeWolf(w.mesh, w.x, w.z, w.yaw, aggro, dt);
     if (!aggro) {
       w.howl -= dt;
       if (w.howl <= 0) {
@@ -663,7 +636,7 @@ function questSportResult(evId, kind, value) {
     const s = questStage(q).sport;
     if (!s) continue;
     if (s.kind === 'time' && kind === 'time' && s.ev === evId) {
-      if (value <= s.target) stageHit(q, 'Inside the time');
+      if (+value.toFixed(1) <= s.target) stageHit(q, 'Inside the time');   // the time as it is shown everywhere
       else toast(`${value.toFixed(1)}s — he wants ${s.target}s or better. Go again.`);
     } else if (s.kind === 'score' && kind === 'score' && s.ev === evId) {
       if (value >= s.target) stageHit(q, s.name || 'Mark posted');
@@ -751,12 +724,12 @@ const dadQuests = [
     remind: 'Dad: "The bow comes to hand at the archery field. Then work the ground south of the stables."' },
 
   { id: 'stablewatch', main: true, requires: 'wolfhunt', giver: dad, title: 'Give Them Their Legs Back',
-    desc: 'The horses have stood in their stalls for a month. Saddle one, walk the course to see what a month of neglect has done to the rail, then take it round in the Park Derby inside eighteen seconds.',
+    desc: 'The horses have stood in their stalls for a month. Saddle one, walk the course to see what a month of neglect has done to the rail, then take it round in the Park Derby inside fifteen seconds.',
     stages: [
       { text: 'Fetch his old saddle from the bungalow workbench.' },
       { text: 'Walk the racecourse and check the three broken rail posts.', n: 3 },
-      { text: 'Ride the Park Derby in 18s or better.',
-        sport: { kind: 'time', ev: 'derby', target: 18 } },
+      { text: 'Ride the Park Derby in 15s or better.',
+        sport: { kind: 'time', ev: 'derby', target: 15 } },
     ],
     statusReady: 'Tell him how the horse went.',
     readyToast: 'The horse has its wind back — and so, nearly, does he.',
@@ -860,7 +833,7 @@ const dadQuests = [
     desc: 'The pool is the thing in this park he is proudest of, and you have never swum in it. Goggles from the coach, two lengths to find the walls, then the Freestyle Race in twelve seconds or better.',
     stages: [
       { text: 'Get a pair of goggles from the swimming coach.' },
-      { text: 'Swim a length: touch both ends of the pool.', n: 2 },
+      { text: 'Swim a length: from one end wall of the pool to the other, without climbing out.', n: 2 },
       { text: 'Race the Freestyle in 12s or better.',
         sport: { kind: 'time', ev: 'swim', target: 12 } },
     ],
@@ -1567,6 +1540,13 @@ stagePoint('strongbox', 2, STRONGBOX[0], STRONGBOX[1], 2.0,
 // -- 10. letters: three on the job, one at the quay, then read them --
 stagePoints('letters', 0, [[126, -88], [194, 78], [98, 74]], 2,
             'Press E to pick up the letter', 'Letter', makeLetterProp);
+// the park's painted ground is a little above y 0 (up to .026, see park.js), and higher
+// still round a golf green: lay them on it, not under it
+for (const p of points) if (p.questId === 'letters' && p.stage === 0) {
+  const rise = golfRise(p.x, p.z);
+  p.mesh.position.y = 0.045 + rise + (rise && 0.02);     // the green slopes under the paper
+  if (p.x === 194) p.mesh.position.set(p.x + 0.45, p.mesh.position.y, p.z - 0.6);   // white paper, so not on the white lines
+}
 stagePoint('letters', 1, 172, -70, 2.4, 'Press E to lift the stone at the quay', null, makeWeightedLetterProp(),
            q => { toast('The last one he wrote out here, and never posted either.'); stageHit(q); return 'keep'; }, 0.72);
 stagePoint('letters', 2, BUNGALOW.x + 1.2, BUNGALOW.z + 1.5, 2.2,
@@ -1628,7 +1608,20 @@ stagePoint('lakerun', 0, spN.coach.group.position.x + 1.2, spN.coach.group.posit
            'Press E to ask the coach for goggles', null, null,
            q => { toast('"Mind the deep end. It is deeper than it looks."'); stageHit(q); return 'keep'; });
 stagePoints('lakerun', 1, [[POOL_WATER.x0 - 2.6, POOL.z], [POOL_WATER.x1 + 2.6, POOL.z]], 2.6,
-            'Press E to touch the end wall', 'Wall touched', null);
+            'Press E to touch the end wall', 'Wall touched. Now swim to the other end', null);
+// It has to be swum: a wall counts when you reach it in the water, and the second one only
+// if you came from the first without climbing out (called from swim.js)
+const poolWalls = points.slice(-2);
+for (const p of poolWalls) p.swum = true;
+function reachWall() {
+  const q = questById('lakerun');
+  if (q.state !== 'active' || q.stage !== 1 || COMP.on) return;
+  const end = pos.x < POOL_WATER.x0 + 0.6 ? 0 : pos.x > POOL_WATER.x1 - 0.6 ? 1 : -1, from = SWIM.wall;
+  if (end < 0 || end === from) return;
+  SWIM.wall = end;
+  if (from >= 0) { for (const p of poolWalls) if (!p.taken) collectPoint(p, q); }
+  else if (!q.progress) collectPoint(poolWalls[end], q);
+}
 
 // -- 16. steadyhand: arrows, the round, the quiver back --
 stagePoints('steadyhand', 0, [[170, -55], [182, -43], [190, -56], [176, -57]], 2.2,

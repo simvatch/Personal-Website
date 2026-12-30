@@ -6,7 +6,9 @@
 //   newLook(group, 'furlong', [3])    ...built with those arguments
 //   newLook(group, 'goal', [], { far: 90 })   ...and seen from that many metres
 //
-// The plain version is drawn from a distance and on the two lower graphics levels.
+// The plain version is drawn from a distance. The two lower graphics levels show a
+// lighter cut of the model instead: fewer corners, plain colours and no reflections,
+// so nearly all of a thing is one mesh, and only from nearer by.
 // Each model is built once, when somebody first comes near, and shared by every copy.
 'use strict';
 
@@ -30,13 +32,20 @@ const ITEMS = (() => {
     finishes.set(key, n);
     return n;
   }
+  // the same for the lighter cut, where colour is all that is kept
+  function plainFinish(m) {
+    const key = ['lite', m.map?.uuid, m.side, m.emissive.getHex(), m.emissiveIntensity, m.transparent, m.opacity, m.depthWrite, m.alphaTest].join();
+    if (!finishes.has(key)) finishes.set(key, new THREE.MeshLambertMaterial({ vertexColors: true, side: m.side, transparent: m.transparent, opacity: m.opacity,
+      depthWrite: m.depthWrite, alphaTest: m.alphaTest, map: m.map, emissive: m.emissive, emissiveIntensity: m.emissiveIntensity }));
+    return finishes.get(key);
+  }
   // ---------- a model of many parts becomes a few meshes ----------
-  function join(model) {
+  function join(model, lite) {
     model.updateMatrixWorld(true);
     const sets = new Map(), v = new THREE.Vector3(), nm = new THREE.Matrix3(), c = new THREE.Color(), t = new THREE.Color();
     (function walk(o) {
       if (!o.visible) return;
-      if (o.isMesh) { const m = finish(o.material); (sets.get(m) || sets.set(m, []).get(m)).push(o); }
+      if (o.isMesh) { const m = (lite ? plainFinish : finish)(o.material); (sets.get(m) || sets.set(m, []).get(m)).push(o); }
       o.children.forEach(walk);
     })(model);
     const out = [];
@@ -72,6 +81,7 @@ const ITEMS = (() => {
   }
   // the shader is made ready before the thing is first shown, or the game would stand still for it
   function warm(parts) {
+    const had = renderer.info.programs.length;
     for (const p of parts) {
       if (p.material.userData.warm || !GFX.frame) continue;
       p.material.userData.warm = true;
@@ -79,16 +89,25 @@ const ITEMS = (() => {
       renderer.compile({ traverseVisible() {}, traverse(f) { f(m); } }, camera, scene);
       compiled++;
     }
+    parts.waits = renderer.info.programs.slice(had);
   }
+  // is the graphics card done with it?
+  const isWarm = parts => { if (parts.waits && parts.waits.every(p => p.isReady())) parts.waits = null; return !parts.waits; };
   // the ones made of very many parts are cut more simply, or they would cost the most to draw
   const FINE = { jump: 0.22, sushi: 0.25, feed: 0.2, fcrate: 0.28, quiver: 0.3, shell: 0.4, shard0: 0.3, shard1: 0.35, bouquet: 0.34, tableflowers: 0.34, stewpot: 0.3, patch: 0.32,
                  target: 0.35, iron: 0.35, towel: 0.35, stewgoods: 0.35, killsite: 0.35, weed: 0.35, basket: 0.35, shard4: 0.4, chest: 0.35, tracks: 0.4 };
-  const nameOfLook = (id, args) => id + '|' + args.join();
+  const ROUND = ['football', 'golfball', 'golfplay'];     // cut any more simply and a ball has corners
+  const lite = () => GFX.level > 1;
+  const nameOfLook = (id, args) => (lite() ? 'lite ' : '') + id + '|' + args.join();
   function build(id, args) {
     const key = nameOfLook(id, args);
     if (!looks.has(key)) {
-      KIT.fine = FINE[id] || 0.5;
-      const parts = join(MODELS[id](...args)); warm(parts);
+      const l = lite(), fine = FINE[id] || 0.5;
+      KIT.fine = l && !ROUND.includes(id) ? Math.min(fine, 0.3) : fine;
+      KIT.flat = l;
+      const parts = join(MODELS[id](...args), l);
+      KIT.flat = false;
+      warm(parts);
       looks.set(key, parts);
     }
     return looks.get(key);
@@ -96,9 +115,10 @@ const ITEMS = (() => {
 
   // ---------- the places a model is shown ----------
   function fill(s) {
+    s.high.clear();                              // it may hold the cut for another graphics level
     for (const p of build(s.id, s.args)) {
       let m = p.material;
-      if (s.o.tint) { m = m.clone(); m.envMap = sky; m.color = s.o.tint.color; shiny.push(m); }     // follows the plain one's colour
+      if (s.o.tint) { m = m.clone(); m.color = s.o.tint.color; if (!lite()) { m.envMap = sky; shiny.push(m); } }     // follows the plain one's colour
       const o = new THREE.Mesh(p.geometry, m);
       o.castShadow = p.cast && !s.o.noShadow;
       o.receiveShadow = true;
@@ -106,25 +126,33 @@ const ITEMS = (() => {
       o.updateMatrix();
       s.high.add(o);
     }
-    s.full = true;
+    s.made = lite() ? 'lite' : 'full';
   }
-  function show(s, near) {
-    if (near && !s.full) fill(s);
+  const right = s => s.made === (lite() ? 'lite' : 'full');
+  function show(s, near, d = 0) {
+    if (near && !right(s)) fill(s);
     if (!s.high.parent) return;
-    if (s.high.visible !== near) { s.high.visible = near; s.low.visible = !near; }
+    if (s.high.visible !== near) { s.high.visible = near; s.low.visible = !near; s.woken = true; }
+    // its plain parts are out of the merged scenery now, so far off they are put away
+    if (s.woken && !near) {
+      if (s.size === undefined) { const q = new THREE.Box3().setFromObject(s.low).getSize(new THREE.Vector3()); s.size = Math.max(q.x, q.y, q.z, 0) || 0; }
+      const seen = d < Math.max(40, s.size * 110);
+      if (s.low.visible !== seen) s.low.visible = seen;
+    }
   }
-  const range = s => GFX.level > 1 ? 0 : (s.o.far || 32) * (GFX.level ? 0.6 : 1);
-  function register(g, low, high, id, args, o) {
-    const s = { g: new WeakRef(g), low, high, id, args, o, full: high.children.length > 0 };
+  const REACH_OF = [1, 0.6, 0.5, 0.4];             // at each graphics level
+  const range = s => (s.o.far || 32) * REACH_OF[GFX.level];
+  function register(g, low, high, id, args, o, made = '') {
+    const s = { g: new WeakRef(g), low, high, id, args, o, made };
     slots.push(s);
     // copies are made all through the game, for people's hands and for arrows in the air
     g.clone = function (deep = true) {
       const c = Object.getPrototypeOf(this).clone.call(this, deep);
-      if (deep) register(c, c.children[this.children.indexOf(low)], c.children[this.children.indexOf(high)], id, args, o);
+      if (deep) register(c, c.children[this.children.indexOf(low)], c.children[this.children.indexOf(high)], id, args, o, s.made);
       return c;
     };
     // ready already: no need to be seen plain first
-    if (looksReady && looks.has(nameOfLook(id, args))) show(s, GFX.level < 2);
+    if (looksReady && looks.has(nameOfLook(id, args))) show(s, true);
     return s;
   }
   function newLook(g, id, args = [], o = {}) {
@@ -146,30 +174,34 @@ const ITEMS = (() => {
   }
 
   // ---------- every frame ----------
-  let turn = 0, ahead = 0, idle = 0;
+  let turn = 0, ahead = 0, idle = 0, wait = 0, was = false;
   function tick() {
+    if (!GFX.frame) return;                          // the first picture has the plain ones
     looksReady = true;
     const day = Math.round((0.1 + 0.9 * (1 - DAY.night)) * 25) / 25;
     if (day !== light) { light = day; for (const m of shiny) m.envMapIntensity = (m.userData.env ?? 1) * day; }
+    if (was !== lite()) { was = lite(); ahead = 0; }
     // behind the menu the rest are built ahead, so that none has to be made while you play
-    if (!inPlay() && GFX.level < 2 && ahead < slots.length && ++idle % 3 === 0 && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) {
+    if (!inPlay() && ahead < slots.length && ++idle % 3 === 0 && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) {
       while (ahead < slots.length && looks.has(nameOfLook(slots[ahead].id, slots[ahead].args))) ahead++;
       if (ahead < slots.length) build(slots[ahead].id, slots[ahead].args);
     }
     // a tenth of them each frame
     const n = Math.ceil(slots.length / 10), eye = camera.position;
-    let budget = 1;                                   // no more than one new model in a frame
+    let budget = was && ++wait % 7 ? 0 : 1;           // no more than one new model in a frame, and fewer where frames are slow
     for (let i = 0; i < n && slots.length; i++) {
       turn = (turn + 1) % slots.length;
       const s = slots[turn], g = s.g.deref();
       if (!g) { slots[turn] = slots[slots.length - 1]; slots.pop(); continue; }
       const e = g.matrixWorld.elements, d = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z), r = range(s);
       const near = d < (s.high.visible ? r * 1.1 : r);
-      if (near && !s.full && !looks.has(nameOfLook(s.id, s.args))) {
+      if (near && !right(s) && !looks.has(nameOfLook(s.id, s.args))) {
         if (!budget || !g.visible) continue;
         budget--;
+        build(s.id, s.args);
       }
-      show(s, near);
+      if (near && !right(s) && !isWarm(looks.get(nameOfLook(s.id, s.args)))) continue;
+      show(s, near, d);
     }
   }
   return { newLook, plain, tick, build, slots, looks, finishes, get compiled() { return compiled; } };

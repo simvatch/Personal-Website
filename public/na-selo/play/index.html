@@ -9,7 +9,7 @@
 <title>Na Selo</title>
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="loading">
 <div id="overlay">
   <h1>Na Selo</h1>
   <p class="forTouch">
@@ -245,7 +245,7 @@
 <link rel="prefetch" href="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js">
 <script>
 // The game files, in order. They are fetched all at once, ahead of being run one by one below.
-window.gameFiles = ['js/setup.js', 'js/nature.js', 'js/homes.js', 'js/homes-props.js', 'js/homes-build.js', 'js/homes-list.js', 'js/homes-big.js', 'js/buildings.js', 'js/cars.js', 'js/world.js', 'js/restaurants.js', 'js/outfits.js', 'js/people.js', 'js/horses.js', 'js/kit.js', 'js/models.js', 'js/items.js', 'js/quests.js', 'js/rowing.js', 'js/sports.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/dad.js', 'js/boutique.js', 'js/landscape.js', 'js/streets.js', 'js/plaza.js', 'js/bridges.js', 'js/grass.js', 'js/player.js', 'js/daynight.js', 'js/townsfolk.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js'];
+window.gameFiles = ['js/setup.js', 'js/later.js', 'js/nature.js', 'js/homes.js', 'js/homes-props.js', 'js/homes-build.js', 'js/homes-list.js', 'js/homes-big.js', 'js/shops.js', 'js/shops-goods.js', 'js/shops-town.js', 'js/shops-food.js', 'js/buildings.js', 'js/cars.js', 'js/world.js', 'js/outfits.js', 'js/people.js', 'js/horses.js', 'js/wolves.js', 'js/kit.js', 'js/models.js', 'js/items.js', 'js/quests.js', 'js/rowing.js', 'js/sports.js', 'js/swim.js', 'js/river.js', 'js/ferry.js', 'js/compete.js', 'js/park.js', 'js/dad.js', 'js/boutique.js', 'js/landscape.js', 'js/streets.js', 'js/plaza.js', 'js/bridges.js', 'js/grass.js', 'js/player.js', 'js/daynight.js', 'js/townsfolk.js', 'js/touch.js', 'js/controls.js', 'js/minimap.js', 'js/multiplayer.js', 'js/sessions.js', 'js/handover.js', 'js/spectate.js', 'js/perf.js', 'js/main.js'];
 for (const src of window.gameFiles) document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as: 'script', href: src }));
 </script>
 <script type="importmap">

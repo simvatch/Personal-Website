@@ -641,6 +641,9 @@ void main() {
     inst(new THREE.CylinderGeometry(0.018, 0.018, ROW.half * 2, 4), new THREE.MeshLambertMaterial({ color: 0xd8d2bc }), ropes, false);
 
     // numbered floats behind the start, readable from the boats and from the bank
+    // At the east end the ferry comes in across lanes 2 to 4 (ferry.js), so their floats keep
+    // out of its way, off to one side where a boat in the lane passes them too.
+    const aside = { 1: [200.2, -1.6], 2: [199.6, 1.6], 3: [199.8, 1.6] };
     for (let i = 0; i < ROW.lanes; i++) {
       const v = document.createElement('canvas');
       v.width = v.height = 128;
@@ -652,11 +655,12 @@ void main() {
       const face = new THREE.CanvasTexture(v);
       face.colorSpace = THREE.SRGBColorSpace;
       const side = new THREE.MeshLambertMaterial({ color: 0x17324a }), front = new THREE.MeshLambertMaterial({ map: face });
-      for (const [x, y] of [[LAKE.x - LAKE.hw + 2.6, 0.62], [LAKE.x + LAKE.hw - 0.6, 0.62]]) {
+      const [ex, ez] = aside[i] || [LAKE.x + LAKE.hw - 0.6, 0];
+      for (const [x, y, dz] of [[LAKE.x - LAKE.hw + 2.6, 0.62, 0], [ex, 0.62, ez]]) {
         const board = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.8, 0.8), [front, front, side, side, side, side]);
-        board.position.set(x, WATER_Y + y, ROW.z(i));
+        board.position.set(x, WATER_Y + y, ROW.z(i) + dz);
         const raft = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 1.2), mat.woodL);
-        raft.position.set(x, WATER_Y + 0.08, ROW.z(i));
+        raft.position.set(x, WATER_Y + 0.08, ROW.z(i) + dz);
         for (const m of [board, raft]) { m.castShadow = true; m.userData.nature = true; scene.add(m); }
       }
     }
@@ -706,19 +710,22 @@ void main() {
     }
   }
   const lit = shared.uLight.value, sunny = new THREE.Color();
-  window.natureTick = dt => {
-    NATURE.time.value += dt;
-    const t = NATURE.time.value;
+  window.natureLevel = () => {                    // the simpler rock and grass of the lower graphics levels
     if (level !== GFX.level) {
       if (level > 1 !== GFX.level > 1) for (const m of [NATURE.stoneMat, NATURE.hillMat, NATURE.bankMat]) {
         if (GFX.level > 1) m.defines = { ...m.defines, NATURE_LITE: 1 };
         else if (m.defines) delete m.defines.NATURE_LITE;
         m.needsUpdate = true;
       }
-      if (level > 1 !== GFX.level > 1) warmShaders();
+      if (level > 1 !== GFX.level > 1 && GFX.frame) warmShaders();
       level = GFX.level;
       frame = 0;
     }
+  };
+  window.natureTick = dt => {
+    NATURE.time.value += dt;
+    const t = NATURE.time.value;
+    natureLevel();
     if (frame++ % 12 === 0) { sortTrees(); showDressing(); }
     // the water has no lamps of its own: it is lit by whatever the sky is doing
     const hemi = natureTick.hemi || (natureTick.hemi = scene.children.find(o => o.isHemisphereLight));

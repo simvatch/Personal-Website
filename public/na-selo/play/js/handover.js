@@ -47,6 +47,8 @@ setInterval(() => {
 }, 1000);
 
 // ---- finding the new host, or becoming it ----
+// The host has only just gone, so what the others are doing arrives with a gap in it
+function handingOver() { return !!HAND.since && performance.now() - HAND.since < 5000; }
 function hostLost() {
   if (net.mode !== 'client' || HAND.on) return;
   HAND.on = true;

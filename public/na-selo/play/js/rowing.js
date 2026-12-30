@@ -67,7 +67,8 @@ function makeShell(kind) {
   // the middle of the blade is this far out from the gate, and drops this far to the water
   const out = 1.6 * k + 0.23, drop = d => -Math.asin((OARLOCK.y - (BOAT_Y * -1 - 0.24) - d) / out);
   mesh.shell = { kind, places, hand: 0.74 * k, out, wet: drop(-0.05), dry: drop(0.16), afloat: drop(0), phase: 0, rest: 1, pose: strokeAt(0),
-                 used: 1, riders: [], at: null, speed: 0 };
+                 used: 1, riders: [], at: null, speed: 0,
+                 pull: 0, heard: null };            // heard: [phase, pull] from whoever is rowing it elsewhere
   return mesh;
 }
 // Move the sculls and the seats to where the stroke has got to
@@ -146,9 +147,13 @@ function rowingTick(dt) {
     S.at = [at.x, at.z];
     S.speed += ((Math.abs(v) < 9 ? v : 0) - S.speed) * Math.min(1, dt * 6);
     if (own && !m.visible) continue;
-    const pull = m === mine ? (inPlay() && !competitionCountdown() ? moveForward() : 0) : Math.abs(S.speed) > 0.5 ? Math.sign(S.speed) : 0;
+    const heard = m === mine ? null : S.heard;
+    S.heard = null;                    // said afresh every frame (see mpUpdate)
+    const pull = heard ? heard[1] : m === mine ? (inPlay() && !competitionCountdown() ? moveForward() : 0) : Math.abs(S.speed) > 0.5 ? Math.sign(S.speed) : 0;
     if (own) S.used = m === boat.one ? 1 : Math.max(rowing || boat.crew.length ? 1 : 0, boat.crew.length);
     if (pull) S.phase = (S.phase + dt * Math.sign(pull) * (0.36 + Math.abs(S.speed) * 0.06) + 1) % 1;   // backing down is the stroke in reverse
+    if (heard) { const off = heard[0] - S.phase; S.phase = (S.phase + (off - Math.round(off)) * Math.min(1, dt * 8) + 1) % 1; }   // in time with them
+    S.pull = pull;
     S.rest = Math.max(0, Math.min(1, S.rest + dt * (pull ? -3 : 1.6)));
     poseShell(m, own && rowing && !boatRacing() ? (at2, o) => {
       const d = at2.z - OARLOCK.back, x = o.side * (OARLOCK.x + S.out + 0.2), c = Math.cos(a), s = Math.sin(a);

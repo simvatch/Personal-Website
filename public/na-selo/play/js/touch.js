@@ -93,6 +93,7 @@ addEventListener('pointermove', e => {
 function touchWords(s) {
   if (!TOUCH.on) return padWords(s);
   return s.replace(/W \/ S/g, 'Stick up / down').replace(/A \/ D/g, 'left / right')
+    .replace('W A S D', 'Left stick').replace('E or Space', 'E or Jump')
     .replace('Tap Space to jump', 'Tap Jump to clear them').replace('Space to clear them', 'Tap Jump to clear them')
     .replace('Enter when', 'tap Set the pin when').replace('Arrow keys and Enter', 'Tap a stone');
 }

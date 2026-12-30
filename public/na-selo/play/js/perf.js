@@ -85,6 +85,19 @@ function batchKey(m) {
   if (t.emissive && t.emissive.getHex()) return null;
   return [t.type, t.side, t.flatShading, t.fog, m.castShadow, m.receiveShadow, m.layers.mask, m.renderOrder].join();
 }
+// What the merged pieces will be painted with, made ready before they are (see LATER.show)
+function batchPrepare() {
+  const seen = new Set();
+  for (const o of batchWatch.keys()) {
+    if (!o.isMesh || !batchKey(o)) continue;
+    const t = o.material, key = [t.type, t.side, t.flatShading, t.fog].join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const m = t.clone();
+    m.vertexColors = true;
+    LATER.show(new THREE.Mesh(HOMES.EMPTY, m), () => {});
+  }
+}
 function batchScenery() {
   if (batched) return;
   batched = true;
@@ -219,6 +232,59 @@ function stillTick() {
     }
   }
 }
+// ==================== leaving out what cannot be seen ====================
+// Three.js looks at every part of every villager, car and stall to see whether it is
+// in view. Here a whole one that is out of view is passed over in one go: while the
+// list of what to draw is made, the scene holds only those that may be in it.
+const seenSphere = new THREE.Sphere(), seenFrustum = new THREE.Frustum(), seenMatrix = new THREE.Matrix4();
+const seenBall = new Map();        // group -> { r, up } for what moves, { sphere } for what stands still, null: always looked at
+let seenAll = null;                // the real list, while the short one is in its place
+function seenPlain(o) {            // nothing in it that shines, or is drawn wherever it is
+  let ok = true;
+  o.traverse(p => { if (p.isLight || p.isInstancedMesh || p.isPoints || p.isSkinnedMesh || !p.frustumCulled && p.material) ok = false; });
+  return ok;
+}
+function seenMeasure(o) {
+  if (stillSet.has(o) && movingRoots.some(m => m.o === o)) return null;       // set in seenStart
+  if (o.isMesh || !o.children.length || !stillSet.has(o) || o.matrixWorldAutoUpdate || !seenPlain(o)) return null;
+  let sprite = false;
+  o.traverse(p => { if (p.isSprite) sprite = true; });
+  const box = new THREE.Box3().setFromObject(o);
+  if (sprite || box.isEmpty()) return null;
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  sphere.radius += 1;
+  return { sphere };
+}
+function seenStart() {
+  for (const n of npcs) if (seenPlain(n.group)) seenBall.set(n.group, { r: 5, up: 1.5 });
+  for (const c of [...vehicles.map(v => v.mesh), ...worldCars.map(c => c.mesh)]) if (seenPlain(c)) seenBall.set(c, { r: 7, up: 1.5 });
+  scene.onBeforeRender = (r, s, cam) => {
+    if (seenAll || LATER.left) return;
+    seenFrustum.setFromProjectionMatrix(seenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const short = [];
+    for (const o of scene.children) {
+      if (!o.visible || o.gfxFar) continue;
+      if (o.children.length) {
+        let b = seenBall.get(o);
+        if (b && b.sphere && o.matrixWorldAutoUpdate) { seenBall.delete(o); b = null; }     // something in it is moving
+        else if (b === undefined && !o.matrixWorldAutoUpdate) seenBall.set(o, b = seenMeasure(o));
+        if (b) {
+          if (!b.sphere) { seenSphere.center.setFromMatrixPosition(o.matrixWorld).y += b.up; seenSphere.radius = b.r; }
+          if (!seenFrustum.intersectsSphere(b.sphere || seenSphere)) continue;
+        }
+      }
+      short.push(o);
+    }
+    seenAll = scene.children;
+    scene.children = short;
+  };
+  // the shadows come next, and those fall into view from things that are not
+  const shadows = renderer.shadowMap.render;
+  renderer.shadowMap.render = function (...a) { seenBack(); return shadows.apply(this, a); };
+  scene.onAfterRender = seenBack;
+}
+function seenBack() { if (seenAll) { scene.children = seenAll; seenAll = null; } }
+
 // What is in my hands goes wherever I look; what is put away need not
 function skipHidden(o) {
   o.updateMatrixWorld = function (force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
@@ -228,7 +294,7 @@ function stillScenery() {
   scene.updateMatrixWorld(true);
   stillOn = true;
   const roots = new Set([...npcs.map(n => n.group), ...vehicles.map(v => v.mesh), ...worldCars.map(c => c.mesh),
-                         ...horses.map(h => h.mesh), ...FERRY.boats.map(f => f.mesh), boat.mesh]);
+                         ...horses.map(h => h.mesh), ...wolves.map(w => w.mesh), ...FERRY.boats.map(f => f.mesh), boat.mesh]);
   const walk = o => {
     if (o === camera || o.isLight) return;
     if (roots.has(o) && o.parent === scene) {
@@ -264,6 +330,7 @@ function stillScenery() {
     return this;
   };
   for (const c of camera.children) { skipHidden(c); if (c === carried) c.children.forEach(skipHidden); }
+  seenStart();
 }
 
 // ==================== how good the graphics are ====================
@@ -296,7 +363,7 @@ function setGfx(level) {
   scene.fog.near = g.fog[0];
   scene.fog.far = g.fog[1];
   showGrass();
-  sun.castShadow = g.shadow > 0;
+  setSunShadow(g.shadow > 0);
   if (g.shadow && sun.shadow.mapSize.x !== g.shadow) {
     sun.shadow.mapSize.set(g.shadow, g.shadow);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -326,10 +393,32 @@ function gfxTest(tries = 7) {
 // Left alone, each is built the moment something is first seen, and the game
 // stands still until it is ready.
 function warmShaders() { renderer.compile(scene, camera); }
-// One more lamp in the world means a new version of every shader. They are built
-// first, one at a time so that the game runs on, and then the lamp comes on.
-function addLamp(light) {
-  if (!GFX.frame) { scene.add(light); return; }   // still loading: nothing is built yet
+function warmSlowly() { changeLights(() => {}); }        // the same a little at a time, so that no frame has to wait
+// The first picture: only what is in it is made ready, while the rest of the map goes on
+// being built (see later.js). gfxReady() says when it can be drawn without a wait.
+let firstPrograms = null;
+function warmFirst() {
+  camera.position.copy(pos);
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  scene.updateMatrixWorld(true);
+  const seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), list = [];
+  scene.traverseVisible(o => { if (o.material && (!o.frustumCulled || !o.geometry || seen.intersectsObject(o))) list.push(o); });
+  camera.rotation.order = 'XYZ';
+  renderer.compile({ traverseVisible() {}, traverse(f) { list.forEach(f); } }, camera, scene);
+  firstPrograms = { list: [...renderer.info.programs], until: performance.now() + 5000 };
+}
+function gfxReady() {
+  const f = firstPrograms;
+  if (f && !inPlay() && performance.now() < f.until && f.list.some(p => !p.isReady())) return false;
+  firstPrograms = null;
+  document.body.classList.remove('loading');
+  return true;
+}
+// One more lamp in the world, or the sun's shadows going on or off, means a new
+// version of every shader. They are built first, one at a time so that the game
+// runs on, and only then does the change itself happen. change(true) makes it and
+// change(false) takes it back; off() says it is no longer wanted.
+function changeLights(change, off = () => false) {
   const programs = renderer.info.programs, seen = new Set(), todo = [];
   scene.traverse(o => {
     if (!o.material) return;
@@ -338,35 +427,53 @@ function addLamp(light) {
   });
   let built = [];
   const step = () => {
+    if (off()) return;
     const had = programs.length;
-    scene.add(light);
+    change(true);
     while (todo.length && programs.length === had) {
       const o = todo.pop();
       renderer.compile({ traverseVisible() {}, traverse(f) { f(o); } }, camera, scene);
     }
-    scene.remove(light);
+    change(false);
     built = built.concat(programs.slice(had));
     if (built.length && built[0].isReady()) built.shift().getUniforms();
-    if (todo.length || built.length) setTimeout(step, 30); else scene.add(light);
+    if (todo.length || built.length) setTimeout(step, 30); else change(true);
   };
   step();
+}
+// The last of the map is up (see later.js): make it ready to draw
+function builtAll() {
+  if (stillOn) warmSlowly();
+}
+function addLamp(light) {
+  if (!GFX.frame) { scene.add(light); return; }   // still loading: nothing is built yet
+  changeLights(on => { if (on) scene.add(light); else scene.remove(light); });
+}
+let sunShadow = sun.castShadow;                  // what the graphics level asks for
+function setSunShadow(on) {
+  if (on === sunShadow) return;
+  sunShadow = on;
+  if (!GFX.frame) { sun.castShadow = on; return; }
+  if (sun.castShadow !== on) changeLights(yes => { sun.castShadow = yes ? on : !on; }, () => sunShadow !== on);
 }
 function gfxStart() {
   renderer.debug.checkShaderErrors = false;   // a slow check that only helps while writing shaders
   batchObserve();
   if (GFX.choice === 'best') { setGfx(0); GFX.settled = true; }
   else if (GFX.choice === 'fast') { setGfx(3); GFX.settled = true; }
-  warmShaders();
+  natureLevel();
+  warmFirst();
 }
 // Called every frame, before the picture is drawn
 function gfxTick(now) {
   GFX.frame++;
   showGrass();
   carDetail(gfx().cars);
+  if (GFX.frame === 5) batchPrepare();
   if (GFX.frame === 40) {
     batchScenery();
     stillScenery();
-    warmShaders();
+    if (!LATER.left) warmSlowly();
     if (!GFX.settled) {
       const ms = gfxTest();
       if (ms > 24) setGfx(ms > 70 ? 3 : ms > 42 ? 2 : 1);

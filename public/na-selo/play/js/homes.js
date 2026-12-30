@@ -126,7 +126,7 @@ material.onBeforeCompile = sh => {
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', `#include <common>
       attribute vec4 cA; attribute vec4 cB; attribute vec4 lit;
-      varying vec2 vTile; varying vec4 vA; varying vec4 vB; varying vec4 vLit; flat varying float vLayer;`)
+      varying vec2 vTile; varying vec4 vA; varying vec4 vB; varying vec4 vLit; varying float vLayer;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
       vTile = uv; vA = cA; vB = cB; vLit = lit; vLayer = floor(cA.a * 255.0 + 0.5);`)
     // looked up in the shadow map from just off the surface, so that a wall does not shade itself
@@ -137,7 +137,7 @@ material.onBeforeCompile = sh => {
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', `#include <common>
       uniform sampler2DArray homeTex; uniform float homeNight, homeBumps;
-      varying vec2 vTile; varying vec4 vA; varying vec4 vB; varying vec4 vLit; flat varying float vLayer;`)
+      varying vec2 vTile; varying vec4 vA; varying vec4 vB; varying vec4 vLit; varying float vLayer;`)
     .replace('#include <map_fragment>', `
       vec4 weave = texture(homeTex, vec3(vTile, vLayer));
       diffuseColor.rgb = pow(mix(vA.rgb, vB.rgb, weave.g) * weave.r * 1.35, vec3(2.2));`)
@@ -211,38 +211,47 @@ function add(g, geo, m, x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0) {
 }
 // A box with its edges planed off: the corner points keep the way their own
 // side faces, so the light rolls round the edge. 24 points, 44 triangles.
-function softBox(w, h, d, r) {
-  const P = [], N = [], I = [], half = [w / 2, h / 2, d / 2], at = new Map();
+// They are made by the thousand and all joined up alike, so that is worked out only once.
+const boxPlan = (() => {
+  const S = [], F = [], N = [], I = [], at = new Map();        // S: which way each point lies; F: the axis its side faces
   for (let ax = 0; ax < 3; ax++) for (const s of [-1, 1]) {
-    const u = (ax + 1) % 3, v = (ax + 2) % 3, base = P.length / 3;
+    const u = (ax + 1) % 3, v = (ax + 2) % 3, base = F.length;
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const p = [0, 0, 0], n = [0, 0, 0], c = [0, 0, 0];
-      p[ax] = s * half[ax]; p[u] = a * (half[u] - r); p[v] = b * (half[v] - r);
+      const n = [0, 0, 0], c = [0, 0, 0];
       n[ax] = s; c[ax] = s; c[u] = a; c[v] = b;
-      at.set(ax + ':' + c, P.length / 3);
-      P.push(...p); N.push(...n);
+      at.set(ax + ':' + c, F.length);
+      S.push(...c); N.push(...n); F.push(ax);
     }
     I.push(...(s > 0 ? [base, base + 1, base + 2, base, base + 2, base + 3] : [base, base + 2, base + 1, base, base + 3, base + 2]));
   }
-  if (r > 0) {
-    const tri = (a, b, c) => {                     // wound to face outwards
-      const v = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], [A, B, D] = [v(a), v(b), v(c)];
-      const e = B.map((q, i) => q - A[i]), f = D.map((q, i) => q - A[i]);
-      const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
-      const m = [0, 1, 2].reduce((t, i) => t + n[i] * (N[a * 3 + i] + N[b * 3 + i] + N[c * 3 + i]), 0);
-      I.push(a, ...(m >= 0 ? [b, c] : [c, b]));
-    };
-    for (let ax = 0; ax < 3; ax++) for (const a of [-1, 1]) for (const b of [-1, 1]) {   // the twelve edges
-      const u = (ax + 1) % 3, v = (ax + 2) % 3, c = e => { const q = [0, 0, 0]; q[ax] = e; q[u] = a; q[v] = b; return q; };
-      const [p, q, s, t] = [at.get(u + ':' + c(-1)), at.get(u + ':' + c(1)), at.get(v + ':' + c(1)), at.get(v + ':' + c(-1))];
-      tri(p, q, s); tri(p, s, t);
-    }
-    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const c of [-1, 1]) tri(...[0, 1, 2].map(ax => at.get(ax + ':' + [a, b, c])));
+  const square = new Uint16Array(I);
+  // the slopes between them, tried out on a plain cube
+  const P = S.map((c, i) => c * (i % 3 === F[i / 3 | 0] ? 1 : .8));
+  const tri = (a, b, c) => {                     // wound to face outwards
+    const v = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], [A, B, D] = [v(a), v(b), v(c)];
+    const e = B.map((q, i) => q - A[i]), f = D.map((q, i) => q - A[i]);
+    const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    const m = [0, 1, 2].reduce((t, i) => t + n[i] * (N[a * 3 + i] + N[b * 3 + i] + N[c * 3 + i]), 0);
+    I.push(a, ...(m >= 0 ? [b, c] : [c, b]));
+  };
+  for (let ax = 0; ax < 3; ax++) for (const a of [-1, 1]) for (const b of [-1, 1]) {   // the twelve edges
+    const u = (ax + 1) % 3, v = (ax + 2) % 3, c = e => { const q = [0, 0, 0]; q[ax] = e; q[u] = a; q[v] = b; return q; };
+    const [p, q, s, t] = [at.get(u + ':' + c(-1)), at.get(u + ':' + c(1)), at.get(v + ':' + c(1)), at.get(v + ':' + c(-1))];
+    tri(p, q, s); tri(p, s, t);
+  }
+  for (const a of [-1, 1]) for (const b of [-1, 1]) for (const c of [-1, 1]) tri(...[0, 1, 2].map(ax => at.get(ax + ':' + [a, b, c])));
+  return { S, F, normal: new THREE.BufferAttribute(new Float32Array(N), 3), square: new THREE.BufferAttribute(square, 1), soft: new THREE.BufferAttribute(new Uint16Array(I), 1) };
+})();
+function softBox(w, h, d, r) {
+  const P = new Float32Array(72), { S, F } = boxPlan;
+  for (let i = 0; i < 24; i++) {
+    const f = F[i];
+    P[i * 3] = S[i * 3] * (w / 2 - (f === 0 ? 0 : r)); P[i * 3 + 1] = S[i * 3 + 1] * (h / 2 - (f === 1 ? 0 : r)); P[i * 3 + 2] = S[i * 3 + 2] * (d / 2 - (f === 2 ? 0 : r));
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-  geo.setIndex(I);
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  geo.setAttribute('normal', boxPlan.normal);
+  geo.setIndex(r > 0 ? boxPlan.soft : boxPlan.square);
   return geo;
 }
 // box, centred like fbox, with softened edges (tiny ones are left square)
@@ -385,6 +394,11 @@ const byte = v => Math.max(0, Math.min(255, Math.round(v * 255)));
 // 'mid' (always, but it throws no shadow), 'near' (all the rest), or 'tiny' (leaves and other
 // small things). Whatever gives a house its outline or colour has to be in one of the first three.
 const GRAIN = .5;                                // anything shorter than this is tiny
+const longest = (o, box) => {
+  if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+  box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+  return Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z);
+};
 const CHEAP = 132;                               // corners in a softened box: no more than that is always drawn
 function bake(root, room, part) {
   root.updateMatrixWorld(true);
@@ -395,9 +409,7 @@ function bake(root, room, part) {
     if (o.solid) solids.push(solid = { x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, y0: 1e9, y1: -1e9 });
     if (o.shines) lamps.push({ ...o.shines, p: new THREE.Vector3().setFromMatrixPosition(o.matrixWorld) });
     if (o.isMesh && part && !kind) {
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
-      kind = o.material === leafM || Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z) < GRAIN ? 'tiny'
+      kind = o.material === leafM || longest(o, box) < GRAIN ? 'tiny'
         : (o.geometry.index || o.geometry.attributes.position).count <= CHEAP ? 'mid' : 'near';
     }
     if (o.isMesh && (!part || kind === part)) {
@@ -495,6 +507,72 @@ function bake(root, room, part) {
   }
   return { P, N, U, A, D, L, I, nv, ni, solids: solids.filter(s => s.x1 > s.x0) };
 }
+// What bake() finds there to bump into, without the work of putting it all together
+function solidsOf(root, y0) {
+  root.updateMatrixWorld(true);
+  const solids = [], v = new THREE.Vector3();
+  (function walk(o, solid) {
+    if (o.solid) solids.push(solid = { x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, y0: 1e9, y1: -1e9 });
+    if (o.isMesh && solid) {
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+        if (v.y <= y0 + .1 || v.y >= y0 + 1.7) continue;
+        solid.x0 = Math.min(solid.x0, v.x); solid.x1 = Math.max(solid.x1, v.x);
+        solid.z0 = Math.min(solid.z0, v.z); solid.z1 = Math.max(solid.z1, v.z);
+        solid.y0 = Math.min(solid.y0, v.y); solid.y1 = Math.max(solid.y1, v.y);
+      }
+    }
+    for (const c of o.children) walk(c, solid);
+  })(root, null);
+  return solids.filter(s => s.x1 > s.x0);
+}
+// A room to be baked when its turn comes (see later.js)
+const lotOf = (root, room) => ({ solids: solidsOf(root, room.y0), bake: () => bake(root, room) });
+// The tiny things of a shop once more, in very few triangles, to be seen from across the
+// square before the real ones are drawn: its fruit, blossom, lanterns and garlands would
+// pop up in front of you otherwise. Nothing here may draw from R(), or every shop would change.
+function simpler(root) {
+  root.updateMatrixWorld(true);
+  const out = new THREE.Group(), box = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
+  const leavesOf = g => {                          // one leaf in four, that much bigger
+    const p = g.attributes.position, P = [], N = [], T = [], I = [];
+    for (let i = 0; i + 3 < p.count; i += 16) {
+      const at = P.length / 3;
+      for (let a = 0; a < 3; a++) mid.setComponent(a, (p.getComponent(i, a) + p.getComponent(i + 2, a)) / 2);
+      for (let k = 0; k < 4; k++) for (let a = 0; a < 3; a++) {
+        P.push(mid.getComponent(a) + (p.getComponent(i + k, a) - mid.getComponent(a)) * 1.9);
+        N.push(g.attributes.normal.getComponent(i + k, a)); T.push(g.attributes.tint.getComponent(i + k, a));
+      }
+      I.push(at, at + 1, at + 2, at, at + 2, at + 3, at, at + 2, at + 1, at, at + 3, at + 2);
+    }
+    const q = new THREE.BufferGeometry();
+    q.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); q.setAttribute('tint', new THREE.Float32BufferAttribute(T, 3));
+    return q.setIndex(I);
+  };
+  const block = g => { g.boundingBox.getSize(size); g.boundingBox.getCenter(mid); return new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z); };
+  const cut = (o, l) => {
+    const g = o.geometry, p = g.parameters || {};
+    if (o.material === leafM) return leavesOf(g);
+    if (g.type === 'SphereGeometry') return l < .2 ? new THREE.OctahedronGeometry(p.radius * 1.1) : new THREE.SphereGeometry(p.radius, 7, 5);
+    if (g.type === 'TorusGeometry') return l < .25 ? null : new THREE.TorusGeometry(p.radius, p.tube, 3, 10, p.arc);
+    if (g.type === 'ConeGeometry' || g.type === 'CylinderGeometry') { const n = g.type === 'ConeGeometry'; return new THREE.CylinderGeometry(n ? 0 : p.radiusTop, n ? p.radius : p.radiusBottom, p.height, l < .2 ? 3 : 5, 1, l < .2); }
+    return block(g);
+  };
+  (function walk(o, kind) {
+    kind = o.kind || kind;
+    if (o.isMesh && !kind) {
+      const l = longest(o, box), g = (o.material === leafM || (l < GRAIN && l > .07)) && cut(o, l);
+      if (g) {
+        const m = new THREE.Mesh(g, o.material);
+        m.matrixAutoUpdate = false; m.matrix.copy(o.matrixWorld); m.eaves = o.eaves;
+        out.add(m);
+      }
+    }
+    for (const c of o.children) walk(c, kind);
+  })(root, null);
+  return out;
+}
 function geometryOf(lots) {
   const nv = lots.reduce((s, l) => s + l.nv, 0), ni = lots.reduce((s, l) => s + l.ni, 0), geo = new THREE.BufferGeometry();
   const all = (key, T, size) => { const a = new T(nv * size); let at = 0; for (const l of lots) { a.set(l[key], at); at += l[key].length; } return a; };
@@ -519,37 +597,61 @@ function meshOf(lots, shadow = true) {
   return m;
 }
 
+// The same, but its shapes are only put together when its turn comes. make: gives the lots,
+// one at a time if it is a generator; then: called once they are there
+const EMPTY = new THREE.BufferGeometry();
+EMPTY.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+EMPTY.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0);
+EMPTY.boundingBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3());
+function meshLater(at, make, shadow, then) {
+  const m = new THREE.Mesh(EMPTY, material);
+  m.castShadow = !!shadow;
+  m.receiveShadow = true;
+  m.userData.nature = true;
+  LATER.add(at, function* () {
+    const lots = [];
+    for (const f of make) { lots.push(f()); yield; }
+    const g = geometryOf(lots);
+    LATER.show(m, () => { m.geometry = g; if (then) then(m, lots); });
+  });
+  return m;
+}
+
 // ==================== putting homes in the world ====================
 const CELL = 60, cells = new Map(), blocks = [], shown = [], trims = [], leaves = [], panes = [];
 // How far off things are drawn, at each graphics level (see GFX_LEVELS in perf.js):
-// the full outside, its small trimmings, and a room seen through the window
-const REACH = [{ full: 70, tiny: 34, room: 10 }, { full: 55, tiny: 26, room: 9 }, { full: 42, tiny: 18, room: 7 }, { full: 34, tiny: 14, room: 5 }];
+// the full outside, its small trimmings (for a shop then the simple ones, see simpler()), and a room seen through the window
+const REACH = [{ full: 70, tiny: 34, lite: 60, room: 10 }, { full: 55, tiny: 26, lite: 55, room: 9 }, { full: 42, tiny: 18, lite: 48, room: 7 }, { full: 34, tiny: 14, lite: 45, room: 5 }];
 const within = (d, r, was) => d < (was ? r * 1.1 : r);   // a little slack, or it would flicker on the line
 // Outsides are shared out into squares of the map, one mesh each. Its triangles are in four runs,
 // far, basic, mid and near: from far off all but the last are drawn, close by all but the first,
 // and shadows are always cast by the first two.
-function outside(root) {
+function outside(root, shop) {
   sharp = false;
   root.updateMatrixWorld(true);
-  const k = Math.floor(root.position.x / CELL) + ',' + Math.floor(root.position.z / CELL), c = cells.get(k) || cells.set(k, { far: [], basic: [], mid: [], near: [], at: [] }).get(k);
-  for (const part of ['far', 'basic', 'mid', 'near']) c[part].push(bake(root, null, part));
-  c.at.push([root.position.x, root.position.z]);
-  const m = meshOf([bake(root, null, 'tiny')], false);
+  const k = Math.floor(root.position.x / CELL) + ',' + Math.floor(root.position.z / CELL), c = cells.get(k) || cells.set(k, { roots: [], at: [] }).get(k), here = [root.position.x, root.position.z];
+  c.roots.push(root);
+  c.at.push(here);
+  const m = meshLater(here, [() => bake(root, null, 'tiny')], false);
   m.visible = false;
   scene.add(m);
-  trims.push({ m, x: root.position.x, z: root.position.z });
+  const lite = shop ? meshLater(here, [() => bake(simpler(root))], false) : null;
+  if (lite) { lite.visible = false; scene.add(lite); }
+  trims.push({ m, lite, x: root.position.x, z: root.position.z });
 }
 // A door: its boards, and the ironwork only close by
 function leaf(root) {
   sharp = false;
-  const boards = bake(root, null, 'basic'), mid = bake(root, null, 'mid'), m = meshOf([boards, mid, bake(root, null, 'near'), bake(root, null, 'tiny')]);
-  leaves.push({ m, boards: boards.ni + mid.ni, all: m.geometry.index.count });
+  const at = [0, 0];                              // its place in the world, once it is hung (see LATER.add)
+  const m = meshLater(at, ['basic', 'mid', 'near', 'tiny'].map(part => () => bake(root, null, part)), true,
+                      (m, [boards, mid]) => leaves.push({ m, boards: boards.ni + mid.ni, all: m.geometry.index.count }));
+  m.place = at;
   return m;
 }
 // A room: lots baked about its own middle. Only drawn when somebody could see in;
 // one that is `up` a stair, only from inside the house.
 function inside(lots, x, z, rotY, hx, hz, up) {
-  const m = meshOf(lots, false), turned = Math.round(Math.sin(rotY)) !== 0;
+  const m = meshLater([x, z], lots.map(l => l.bake), false), turned = Math.round(Math.sin(rotY)) !== 0;
   m.position.set(x, 0, z);
   m.rotation.y = rotY;
   m.visible = false;
@@ -560,12 +662,14 @@ function inside(lots, x, z, rotY, hx, hz, up) {
 }
 function finish() {
   for (const c of cells.values()) {
-    const m = meshOf([...c.far, ...c.basic, ...c.mid, ...c.near]), n = lots => lots.reduce((s, l) => s + l.ni, 0), geo = m.geometry;
-    const b = { m, at: c.at, shade: [0, n(c.far) + n(c.basic)], simple: [0, n(c.far) + n(c.basic) + n(c.mid)], full: [n(c.far), n(c.basic) + n(c.mid) + n(c.near)], close: false };
-    m.onBeforeShadow = () => geo.setDrawRange(...b.shade);
-    m.onAfterShadow = () => geo.setDrawRange(...(b.close ? b.full : b.simple));
-    geo.setDrawRange(...b.simple);
-    blocks.push(b);
+    const m = meshLater(c.at, ['far', 'basic', 'mid', 'near'].flatMap(part => c.roots.map(root => () => bake(root, null, part))), true, (m, lots) => {
+      const k = c.roots.length, n = i => lots.slice(i * k, i * k + k).reduce((s, l) => s + l.ni, 0), far = n(0), basic = n(1), mid = n(2), geo = m.geometry;
+      const b = { m, at: c.at, shade: [0, far + basic], simple: [0, far + basic + mid], full: [far, basic + mid + n(3)], close: false };
+      m.onBeforeShadow = () => geo.setDrawRange(...b.shade);
+      m.onAfterShadow = () => geo.setDrawRange(...(b.close ? b.full : b.simple));
+      geo.setDrawRange(...b.simple);
+      blocks.push(b);
+    });
     scene.add(m);
   }
   cells.clear();
@@ -644,7 +748,11 @@ function look(r) {
     const off = Math.hypot(Math.max(0, Math.abs(pos.x - s.x) - s.hx), Math.max(0, Math.abs(pos.z - s.z) - s.hz));
     s.m.visible = s.up ? off < .05 && Math.abs(feet - s.up) < 4.2 : off < reach.room && (off < .05 ? feet < 5.5 : ahead(s));
   }
-  for (const t of trims) t.m.visible = within(Math.hypot(t.x - pos.x, t.z - pos.z), reach.tiny, t.m.visible);
+  for (const t of trims) {
+    const d = Math.hypot(t.x - pos.x, t.z - pos.z);
+    t.m.visible = within(d, reach.tiny, t.m.visible);
+    if (t.lite) t.lite.visible = !t.m.visible && within(d, reach.lite, t.lite.visible);
+  }
   for (const l of leaves) {
     const e = l.m.matrixWorld.elements;
     l.m.geometry.setDrawRange(0, Math.hypot(e[12] - pos.x, e[14] - pos.z) < reach.tiny ? l.all : l.boards);
@@ -664,6 +772,6 @@ function look(r) {
   glassU.fogFar.value = scene.fog.far;
 }
 
-return { seed, R, pick, M, C, glow, wood, cloth, metal, uvw, add, B, Bn, Cy, Sp, La, To, Tube, grp, lamp, sheet, paint, scatter, bush, flowers,
-         bake, meshOf, outside, inside, finish, pane, material, shown, trims, blocks, leaf, outdoors: () => { sharp = true; }, P: {}, S: {} };
+return { seed, R, pick, M, C, glow, wood, cloth, metal, uvw, softBox, add, B, Bn, Cy, Sp, La, To, Tube, grp, lamp, sheet, paint, scatter, bush, flowers,
+         bake, meshOf, EMPTY, meshLater, lotOf, outside, inside, finish, pane, material, shown, trims, blocks, leaf, outdoors: () => { sharp = true; }, P: {}, S: {} };
 })();

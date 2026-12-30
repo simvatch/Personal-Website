@@ -7,6 +7,8 @@
 const KIT = (() => {
   // How finely curves are cut: 1 is far finer than a thing in the hand needs
   let fine = 0.5;
+  // On the lower graphics levels a surface is one plain colour: no pictures to draw or to keep
+  let flat = false;
   const cut = (n, least) => Math.max(Math.min(n, least), Math.round(n * fine));
   const TAU = Math.PI * 2, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
   const step = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -84,12 +86,30 @@ const KIT = (() => {
     return { map: texture(c, true, tiles), normalMap: texture(n, false, tiles), roughnessMap: texture(r, false, tiles) };
   }
   const baked = {}, made = {};
+  const shades = {};
+  function shadeOf(k) {                   // how bright a surface is on the whole, from a few points of it
+    if (shades[k] === undefined) {
+      let t = 0;
+      for (let i = 0; i < 144; i++) t += Math.pow(clamp(SURF[k][2]((i % 12 + 0.5) / 12, (Math.floor(i / 12) + 0.5) / 12)[0]), 2.2);
+      shades[k] = t / 144;
+    }
+    return shades[k];
+  }
   const surface = k => baked[k] || (baked[k] = bake(256, 256, SURF[k][2], SURF[k][1]));
 
   // M('wood', 0x8a5a30, { metal, rough, clear, side, emit, bump, alpha, sheen }) — one material per look, shared by every item
   function M(kind, color = 0xffffff, o = {}) {
-    const key = kind + color + JSON.stringify(o);
+    const key = (flat ? 'flat ' : '') + kind + color + JSON.stringify(o);
     if (made[key]) return made[key];
+    if (flat) {
+      const m = new THREE.MeshLambertMaterial({ color, side: o.side ? THREE.DoubleSide : THREE.FrontSide });
+      if (kind !== 'plain') m.color.multiplyScalar(shadeOf(kind));
+      if (o.emit) { m.emissive.set(o.emit); m.emissiveIntensity = o.glow ?? 1; }
+      if (o.alpha) { m.transparent = true; m.opacity = o.alpha; m.depthWrite = !!o.solid; }
+      if (o.vc) m.vertexColors = true;
+      m.userData.tile = 0;
+      return made[key] = m;
+    }
     const metal = o.metal ?? (kind === 'steel' ? 0.88 : kind === 'iron' ? 0.75 : 0);
     const m = new (o.clear || o.sheen ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ color, metalness: metal, roughness: o.rough ?? 1, side: o.side ? THREE.DoubleSide : THREE.FrontSide });
     if (kind !== 'plain') Object.assign(m, surface(kind));
@@ -223,7 +243,9 @@ const KIT = (() => {
   const vc = new Map();
   const group = (parent, p = [0, 0, 0], r = [0, 0, 0], s = 1) => { const g = new THREE.Group(); g.position.set(...p); g.rotation.set(...r); g.scale.setScalar(s); if (parent) parent.add(g); return g; };
   // a small sky for shiny things to reflect: bright above, warm sun on one side, grass below
+  let skyMade = null;                              // one for everybody: it takes a quarter of a second to make
   function sky(renderer, bright = 0.62) {
+    if (skyMade && bright === 0.62) return skyMade;
     const s = new THREE.Scene(), cv = canvas(512, 256), c = cv.getContext('2d');
     const g = c.createLinearGradient(0, 0, 0, 256);
     [[0, '#7fb2e6'], [0.42, '#dcecf8'], [0.5, '#f4efe2'], [0.52, '#7c8458'], [1, '#4d5638']].forEach(([a, k]) => g.addColorStop(a, k));
@@ -235,6 +257,7 @@ const KIT = (() => {
     sun.position.set(24, 34, 15); s.add(sun);
     const pm = new THREE.PMREMGenerator(renderer), t = pm.fromScene(s, 0.02).texture;
     pm.dispose();
+    if (bright === 0.62) skyMade = t;
     return t;
   }
   // the shapes used straight from three.js, cut the same way
@@ -243,5 +266,5 @@ const KIT = (() => {
     CylinderGeometry: function (a, b, h, n = 32, ...o) { return new THREE.CylinderGeometry(a, b, h, cut(n, 8), ...o); },
     CircleGeometry: function (r, n = 32, ...o) { return new THREE.CircleGeometry(r, cut(n, 14), ...o); },
   };
-  return { shapes, set fine(v) { fine = v; }, TAU, clamp, mix, step, hash, rng, noise, fbm, cells, noise3, M, glass, art, ballSkin, weld, warp, rough, blob, surf, rbox, lathe, rod, curve, tube, ring, shape, plate, arc, flag, paint, shade, add, group, sky };
+  return { shapes, set fine(v) { fine = v; }, set flat(v) { flat = v; }, TAU, clamp, mix, step, hash, rng, noise, fbm, cells, noise3, M, glass, art, ballSkin, weld, warp, rough, blob, surf, rbox, lathe, rod, curve, tube, ring, shape, plate, arc, flag, paint, shade, add, group, sky };
 })();

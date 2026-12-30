@@ -129,11 +129,11 @@ buildNPC( -9.0,  36.5,  Math.PI/2,    "Watch the lamp posts at dusk.", 0x3c5ca8,
 buildNPC( 14.2,  13.8,  Math.PI/2,    "Make yourself at home.",        0x6a8a3c, { radius: 0 });
 buildNPC(  2.4, -55,   -Math.PI*0.3,  "The kids love the new house!",  0xd97a3c, { radius: 3 });
 // Market-square folk and new-quarter residents (indices 12–19)
-buildNPC( 53,    8.6,  Math.PI,      "Everything's fresh today!",       0x3c8a5c, { look: { wear: 'apron', skin: 0xa86c44, hold: 'basket' } });
+buildNPC( 54.4,  7.9,  Math.PI,      "Everything's fresh today!",       0x3c8a5c, { look: { wear: 'apron', skin: 0xa86c44, hold: 'basket' } });
 buildNPC( 44.8, -7.8,  0,            "Walk-ins welcome!",               0xd95c8a, { look: { wear: 'dress', style: 'bob', skin: 0xf0c8a4, hair: 0xa8522a } });
 buildNPC( 56.6, -7.2,  0,            "Coldest ale in the valley!",      0x8a4a2a, { radius: 1.2, look: { wear: 'apron', beard: true, hair: 0x8a4a22 } }); // clear of the tavern doorway
 buildNPC( 46.2,  7.9, -Math.PI/2,    "Mind the sparks!",                0x555560, { hairColor: 0x1a1a1a, radius: 0.7, look: { wear: 'dungarees', style: 'bald', beard: true, skin: 0xc68a5c, pants: 0x4a3626 } }); // clear of the smithy doorway, and of the tree
-buildNPC( 59.6,  7.2,  Math.PI/2,    "Try my honey cakes!",             0xe8d8c0, { hairColor: 0x8a5a2a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
+buildNPC( 58.7,  7.5,  Math.PI/2,    "Try my honey cakes!",             0xe8d8c0, { hairColor: 0x8a5a2a, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true } });
 buildNPC( 52,    2,    Math.PI,      "Market day is the best day.",     0xa8a83c, { radius: 5, look: { wear: 'dress', style: 'long', skin: 0x8a5a38, hair: 0x1a1210 } });
 buildNPC(-46,   -7.6,  Math.PI,      "Quiet out west, isn't it?",       0x6a7a9c);
 buildNPC( 10.5,  46,   0,            "The flowers up north are lovely.", 0xc87ab0, { radius: 3 });
@@ -167,7 +167,7 @@ spN.groom      = buildNPC(110, -30.5, 0,          "The stalls want mucking out. 
 spN.jockey     = buildNPC(120, -68,  Math.PI,     "Fancy a turn round the course? (E)", 0xd94848, { radius: 2, look: { wear: 'shirt', hat: 'cap', hatColor: 0xf2f2f0, pants: 0xe8e2d0 } });
 spN.groundsman = buildNPC(180,  18,  Math.PI,     "Pitch wants marking out. (E)",     0x4a8a4a, { radius: 2, look: { wear: 'dungarees', hat: 'cap', hatColor: 0x3f6a3c, tache: true } });
 spN.trackRef   = buildNPC(118,  16,  Math.PI,     "Need a hand with the blocks. (E)", 0xa8a8c8, { radius: 2 });
-spN.coach      = buildNPC(166, -30,  -Math.PI/2,  "Someone has lost their goggles. (E)", 0x2f9ec4, { radius: 0 });
+spN.coach      = buildNPC(167.2, -26.2,  -Math.PI/2,  "Someone has lost their goggles. (E)", 0x2f9ec4, { radius: 0 });
 spN.archer     = buildNPC(160, -46,  -Math.PI/2,  "Arrows all over the field. (E)",   0x6a8a3c, { radius: 2 });
 spN.pro        = buildNPC(102,  74,  -Math.PI/2,  "Balls in the rough again. (E)",    0xe8e2d0, { radius: 2 });
 spN.cox        = buildNPC(207, -75,  -Math.PI/2,  "We are an oar short. (E)",         0x3c5ca8, { radius: 2 });
@@ -175,31 +175,16 @@ spN.tennis     = buildNPC(182,  84,  -Math.PI/2,  "Could you run this over? (E)"
 spN.cafe       = buildNPC(158,  20,  Math.PI,     "Refreshments for the coach? (E)",  0xd9a03c, { radius: 2, look: { wear: 'dress', style: 'ponytail', skin: 0xe0ac7e, hair: 0x6a4a2a } });
 
 // Six restaurant-district owners and chefs, round the new north-east courtyard.
-// Each keeps to one side of their door (the board is on the other), out of the way in.
+// Each keeps to one side of their door, clear of the tables, stalls and statues.
 const rdN = {};
-rdN.italian = buildNPC(38.2, 57.8, Math.PI,     "Table for one? (E)",                0x3c8a48, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, hair: 0x1e1612 } });
-rdN.sushi   = buildNPC(62.2, 57.8, Math.PI,     "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xf6eedc, skin: 0xf0c8a4, hair: 0x1a1210 } });
-rdN.chinese = buildNPC(40.2, 52.2, Math.PI / 2, "Lucky day for dumplings! (E)",      0xb03028, { radius: 0.9, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0xf0c8a4, hair: 0x1a1210 } });
-rdN.indian  = buildNPC(55.8, 47.8, -Math.PI / 2, "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, skin: 0x9c6640, hair: 0x1a1210 } });
-rdN.burger  = buildNPC(33.8, 42.2, 0,           "Best patty in the valley. (E)",     0x8a4a2a, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xb03028, skin: 0x744628, hair: 0x1a1210 } });
-rdN.fish    = buildNPC(57.8, 42.2, 0,           "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0x3c6ea0, beard: true, hair: 0x9a9a94 } });
-// Icon board beside each door, so every restaurant reads at a glance from the courtyard.
-function restaurantIcon(x, z, rotY, kind) {
-  const T = houseTransform(x, z, rotY);
-  const icon = makeFoodIcon(kind);
-  const [ix, iz] = T.toWorld(2.3, 3.05);   // just proud of the front wall, not embedded in it
-  icon.position.set(ix, 1.9, iz);
-  icon.rotation.y = rotY;
-  scene.add(icon);
-}
-restaurantIcon(36, 62, Math.PI,      'pizza');
-restaurantIcon(60, 62, Math.PI,      'sushi');
-restaurantIcon(36, 50, Math.PI / 2,  'dragon');
-restaurantIcon(60, 50, -Math.PI / 2, 'curry');
-restaurantIcon(36, 38, 0,            'burger');
-restaurantIcon(60, 38, 0,            'fish');
+rdN.italian = buildNPC(37.9, 55.7, Math.PI,     "Table for one? (E)",                0x3c8a48, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, hair: 0x1e1612 } });
+rdN.sushi   = buildNPC(61.9, 56.4, Math.PI,     "Freshest catch in the valley. (E)", 0x2a2a2e, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xf6eedc, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.chinese = buildNPC(41.6, 52,   Math.PI / 2, "Lucky day for dumplings! (E)",      0xb03028, { radius: 0.9, look: { wear: 'apron', hat: 'chef', style: 'bob', lashes: true, skin: 0xf0c8a4, hair: 0x1a1210 } });
+rdN.indian  = buildNPC(54.4, 48,   -Math.PI / 2, "Careful, that curry has a kick. (E)", 0xd97a3c, { radius: 0.9, look: { wear: 'apron', hat: 'chef', tache: true, skin: 0x9c6640, hair: 0x1a1210 } });
+rdN.burger  = buildNPC(34,   44.9, 0,           "Best patty in the valley. (E)",     0x8a4a2a, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0xb03028, skin: 0x744628, hair: 0x1a1210 } });
+rdN.fish    = buildNPC(58.1, 43.5, 0,           "Chips wrapped fresh, mind the wind. (E)", 0x3c6ea0, { radius: 0.9, look: { wear: 'apron', hat: 'cap', hatColor: 0x3c6ea0, beard: true, hair: 0x9a9a94 } });
 
-// A second cook behind each counter. The rooms themselves are in restaurants.js.
+// A second cook behind each counter. The rooms themselves are in shops-food.js.
 const rdC = {};
 function restaurantCook(x, z, rotY, phrase, shirt, opts) {
   const [nx, nz] = houseTransform(x, z, rotY).toWorld(1.0, -1.86);
@@ -1211,7 +1196,7 @@ for (const [px, pz, n] of [[96, -88, 3], [120, -70, 2], [144, -88, 1]])
 for (const [px, pz] of [[167, 20], [217, 20], [167, 52], [217, 52]])
   addPoint('pitchmark', px, pz, 2.5, 'Press E to plant the corner flag', 'Corner flag', makeGhost(makeFlagProp())).reveal = standAt(makeFlagProp(), px, pz);
 // starting blocks in the outside lanes of the athletics track
-for (const [px, pz] of [[118, 20.5], [118, 57.5], [96, 39], [140, 39]])
+for (const [px, pz] of [[118, 20.5], [118, 55.4], [96, 39], [140, 39]])
   addPoint('blocks', px, pz, 2.5, 'Press E to set the starting blocks', 'Blocks set', makeGhost(makeBlockProp())).reveal = standAt(makeBlockProp(), px, pz);
 // goggles round the pool deck
 for (const [px, pz] of [[168, -37], [192, -37], [192, -23]])
@@ -1221,10 +1206,10 @@ for (const [px, pz] of [[168, -37], [192, -37], [192, -23]])
 for (const [px, pz] of [[172, -44], [180, -55], [188, -46], [196, -53], [166, -54]])
   addPoint('strays', px, pz, 2, 'Press E to pick up the arrow', 'Stray arrow', makeArrowProp());
 // golf balls in the rough
-for (const [px, pz] of [[100, 82], [116, 96], [134, 112], [104, 128]])
+for (const [px, pz] of [[100, 82], [74, 98], [134, 112], [104, 128]])
   addPoint('rough', px, pz, 2, 'Press E to pick up the golf ball', 'Golf ball', makeGolfBallProp());
-// oars along the lake bank
-for (const [px, pz] of [[206, -78], [206, -98], [178, -112]])
+// oars along the lake bank, on the grass outside its fence and clear of the ferry landing
+for (const [px, pz] of [[206, -78], [207.5, -103], [178, -112]])
   addPoint('oars', px, pz, 2.5, 'Press E to pick up the oar', 'Oar', makeOarProp());
 
 // The watchfire on the summit of the boulder hill: an unlit pyre until you climb
@@ -1858,7 +1843,7 @@ function sbFit() {
     setTimeout(closeStatueBuild, 1200);
     return;
   }
-  sbMsgEl.textContent = `The ${statueOrder[i]} settles into place (${statuePlaced}/${statueOrder.length}).`;
+  sbMsgEl.textContent = `The ${statueOrder[i]} ${statueOrder[i] === 'legs' ? 'settle' : 'settles'} into place (${statuePlaced}/${statueOrder.length}).`;
   sbPos = sbFirstUnplaced();
   spSave();
 }
@@ -2431,9 +2416,10 @@ function nearestInteract() {
     // only interaction while on the bus: get off when it's stopped
     if (riding.waitT > 0.25) {
       return { d: 0, label: 'Press E to get off the bus', fn: () => {
-        const p = ringPos(riding.route, riding.s);
-        pos.x = p.x + p.dz * -5.2;
-        pos.z = p.z - p.dx * -5.2;
+        // from the stop itself: a guest's bus may still be rolling the last few centimetres
+        const P = riding.route.PERIM, s = riding.s, off = st => Math.abs((((st - s) % P) + P * 1.5) % P - P / 2);
+        const p = ringPos(riding.route, riding.route.stops.find(st => off(st) < 2) ?? s);
+        [pos.x, pos.z] = busSpot(p);
         pos.y = PLAYER.height;
         vel.y = 0;
         riding = null;
@@ -2461,7 +2447,7 @@ function nearestInteract() {
   if (grounded && questById('riddle').state === 'active') {
     for (const [n, line] of riddleClueNPCs) {
       if (riddleHeard.has(n)) continue;
-      cand(n.group.position.x, n.group.position.z, 2.6,
+      cand(n.group.position.x, n.group.position.z, 3,
            "Press E to ask about the founder's riddle", () => {
         riddleHeard.add(n);
         toast(`${line} (clue ${riddleHeard.size}/${riddleClueNPCs.length})`);
@@ -2484,7 +2470,7 @@ function nearestInteract() {
       cand(t.x, t.z, 3, q.turninLabel || 'Press E to turn in the quest', () => completeQuest(q), 1);
   }
   for (const p of points) {
-    if (p.taken || inFixture) continue;
+    if (p.taken || p.swum || inFixture) continue;
     // high points need the player up there; ground points can't be grabbed from upstairs
     if (p.minY !== undefined ? feet < p.minY : feet > 2.0) continue;
     const q = questById(p.questId);
@@ -2540,6 +2526,22 @@ function nearestInteract() {
   if (grounded && !inFixture && !best && hasBow() && wolvesShootable())
     cand(pos.x, pos.z, 99, 'Press E to loose an arrow', shootArrow);
   return best;
+}
+
+// Where to step off the bus at stop p. Friends get off at the same moment, before anyone has
+// heard where the others stand: places along the pavement are dealt out in the order of the
+// players' ids (as ashoreSpot does by the lake), the first clear and empty one of mine.
+function busSpot(p) {
+  const all = net.mode ? [myId(), ...remotePlayers.keys()].sort() : [0], n = Math.max(0, all.indexOf(myId()));
+  const spots = [];
+  for (let i = 0; i < 18; i++) {
+    const along = (i % 2 ? 1 : -1) * Math.ceil((i % 9) / 2) * 1.2, out = -5.2 - (i > 8 ? 1.2 : 0);
+    const x = p.x + p.dz * out + p.dx * along, z = p.z - p.dx * out + p.dz * along;
+    if (!spotBlocked(x, z, groundHeightAt(x, z, 0.5))) spots.push([x, z]);
+  }
+  for (let i = n; i < spots.length; i += all.length)
+    if (![...remotePlayers.values()].some(r => r.tgt && r.tgt.m !== 2 && Math.hypot(r.tgt.x - spots[i][0], r.tgt.z - spots[i][1]) < 0.9)) return spots[i];
+  return spots[n % spots.length] || [p.x + p.dz * -5.2, p.z - p.dx * -5.2];
 }
 
 function doInteract() {

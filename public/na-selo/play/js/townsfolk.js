@@ -747,7 +747,7 @@ const chalks = [0xf4f0e6, 0xf0a0b8, 0x90c8e8, 0xf4d870];
 [[45.8, -35.2], [HILL.foot[0] - 2.5, HILL.foot[1] + 1], [56.5, -1.5], [-10.4, 14.5]].forEach(([x, z], i) => {
   const g = new THREE.Group();
   // a good fat stick, and the same white by night, or nobody would ever find it
-  addPart(g, new THREE.CylinderGeometry(0.1, 0.11, 0.7, 12), glowing(chalks[i]), 0, 0.12, 0, Math.PI / 2, 0, 0.6);
+  addPart(g, new THREE.CylinderGeometry(0.1, 0.11, 0.7, 12), new THREE.MeshBasicMaterial({ color: chalks[i] }), 0, 0.12, 0, Math.PI / 2, 0, 0.6);
   addPart(g, new THREE.CylinderGeometry(0.116, 0.116, 0.26, 12), lambert(0x4a6a9c), 0.06, 0.12, 0.08, Math.PI / 2, 0, 0.6);
   newLook(g, 'chalk', [chalks[i]]);
   addPoint('chalk', x, z, 1.9, 'Press E to pick up the chalk', 'Chalk found', g, undefined, STREET.lift(x, z)).stage = 0;
@@ -986,7 +986,7 @@ function runOrders(dt) {
 // ---------- what E does ----------
 function townInteract(cand, grounded) {
   if (!grounded || mg) return;
-  const ask = (n, label, fn, r = 2.8) => { if (!n.raceHidden) cand(n.group.position.x, n.group.position.z, r, label, fn, 2); };
+  const ask = (n, label, fn, r = 3) => { if (!n.raceHidden) cand(n.group.position.x, n.group.position.z, r, label, fn, 2); };   // as far off as small talk, so it never comes instead
   // each its own name: what E does runs later, when a shared one would have moved on
   const tq = doing('tasting', 0);
   if (tq)

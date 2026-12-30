@@ -96,7 +96,18 @@ function drawMinimap() {
   rect(STABLE.x - 12, STABLE.z - 4.5, 24, 9, '#8a4a32');       // stables
   rect(POOL.x - POOL.hw, POOL.z - POOL.hd, POOL.hw * 2, POOL.hd * 2, '#2f9ec4');
   for (const [tx, tz] of TENNIS) rect(tx - 10, tz - 17, 20, 34, '#b0653c');
-  for (const h of GOLF) oval(h.cup[0], h.cup[1], 3, 3, '#3f7d34');
+  // the links: rough, fairways, greens, water
+  mmCtx.fillStyle = '#7f8f48';
+  mmCtx.beginPath();
+  for (const [x, z] of [[31, 79.6], [79.8, 79.6], [79.8, 66.9], [143.4, 66.9], [143.4, 150.8], [90, 137.5], [31, 99]]) mmCtx.lineTo(toX(x), toY(z));
+  mmCtx.fill();
+  mmCtx.strokeStyle = '#5fa040'; mmCtx.lineWidth = 7 * s; mmCtx.lineCap = mmCtx.lineJoin = 'round';
+  mmCtx.beginPath();
+  for (const h of GOLF) { mmCtx.moveTo(toX(h.tee[0]), toY(h.tee[1])); mmCtx.lineTo(toX(h.bend[0]), toY(h.bend[1])); mmCtx.lineTo(toX(h.cup[0]), toY(h.cup[1])); }
+  mmCtx.stroke();
+  mmCtx.lineCap = 'butt';
+  for (const h of GOLF) oval(h.cup[0], h.cup[1], 3.5, 3.5, '#9bd67a');
+  for (const [x, z, rx, rz] of GOLF_PONDS) oval(x, z, rx, rz, '#2f6f9e');
   // roads, each with its pavements
   for (const r of STREET.ways) rect(r.minX - 2.4, r.minZ - 2.4, r.maxX - r.minX + 4.8, r.maxZ - r.minZ + 4.8, '#a89f8a');
   mmCtx.fillStyle = '#71717a';

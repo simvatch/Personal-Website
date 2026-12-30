@@ -42,11 +42,13 @@ const NATURE = (() => {
 
   // ---------- textures, all painted in code ----------
   function dataTex(S, fn, srgb) {
-    const d = new Uint8Array(S * S * 4);
-    for (let y = 0, i = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const c = fn(x / S, y / S, x, y);
-      for (let k = 0; k < 4; k++) d[i++] = clamp(c[k] ?? 1) * 255;
-    }
+    // one plain tone to begin with; the detail is worked out once the game is running (see later.js)
+    const d = new Uint8Array(S * S * 4), mean = [0, 0, 0, 0], row = y => {
+      for (let x = 0, i = y * S * 4; x < S; x++) { const c = fn(x / S, y / S, x, y); for (let k = 0; k < 4; k++) d[i++] = clamp(c[k] ?? 1) * 255; }
+    };
+    for (let i = 0; i < 64; i++) { const x = (i * 37 + 11) % S, y = (i * 101 + 5) % S, c = fn(x / S, y / S, x, y); for (let k = 0; k < 4; k++) mean[k] += clamp(c[k] ?? 1) * 255 / 64; }
+    for (let i = 0; i < d.length; i++) d[i] = mean[i & 3];
+    LATER.add(null, function* () { for (let y = 0; y < S; y++) { row(y); if (y % 4 === 3) yield; } t.needsUpdate = true; });
     const t = new THREE.DataTexture(d, S, S);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;

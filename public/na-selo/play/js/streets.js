@@ -7,6 +7,7 @@
 //   STREET.pave        [x0, x1, z0, z1, kind] of every slab of paving
 //   STREET.lamps       [x, z] of every street lamp
 //   STREET.setDead     which lamps are out (a quest in townsfolk.js)
+//   STREET.hang        lanterns that hang elsewhere, on the piers (bridges.js)
 //   STREET.night(n)    0 by day, 1 after dark: lamps, pools of light, glow
 //   paveLift(x, z)     how far the paving stands above the ground here
 'use strict';
@@ -403,16 +404,30 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
   lampLight.position.set(0, -50, 0);
   scene.add(lampLight);
   let at = null, bright = 0;
+  // Lanterns hung away from the streets, [x, z, y]: they share the haloes and the one real
+  // light. `pool` is a flat mesh for the light they throw on the boards under them.
+  const hung = [], nightly = [];
+  function hang(spots, pool) {
+    const h = new THREE.Points(dots(spots.map(([x, z, y]) => [x, y, z])), haloM);
+    h.matrixAutoUpdate = false;
+    h.renderOrder = 4;
+    scene.add(h);
+    pool.material = poolM;
+    pool.renderOrder = 3;
+    hung.push(...spots);
+    nightly.push(h, pool);
+    for (const o of nightly) o.visible = amount > 0.01;
+  }
   function carryLight(dt) {
     let best = null, d = 16;
-    if (amount > 0.05) for (const l of lit) { const e = Math.hypot(l[0] - pos.x, l[1] - pos.z); if (e < d) { d = e; best = l; } }
+    if (amount > 0.05) for (const l of [...lit, ...hung]) { const e = Math.hypot(l[0] - pos.x, l[1] - pos.z); if (e < d) { d = e; best = l; } }
     // keep the one we have unless another is clearly nearer, and fade between them
-    if (at && lit.includes(at) && best && Math.hypot(at[0] - pos.x, at[1] - pos.z) < d + 1.5) best = at;
+    if (at && (lit.includes(at) || hung.includes(at)) && best && Math.hypot(at[0] - pos.x, at[1] - pos.z) < d + 1.5) best = at;
     if (best !== at) {
       bright = Math.max(0, bright - dt * 3);
-      if (bright === 0) { at = best; if (at) lampLight.position.set(at[0], 3.5, at[1]); }
+      if (bright === 0) { at = best; if (at) lampLight.position.set(at[0], at[2] || 3.5, at[1]); }
     } else bright = Math.min(at ? 1 : 0, bright + dt * 3);
-    lampLight.intensity = bright * amount * 16;
+    lampLight.intensity = bright * amount * (at && at[2] ? 10 : 16);
   }
 
   // ---- benches, planters and the café tables on the square ----
@@ -504,8 +519,9 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
       poolM.opacity = n * 0.5;
       haloM.opacity = festoonM.opacity = n * 0.8;
       pools.visible = haloes.visible = n > 0.01;
+      for (const o of nightly) o.visible = n > 0.01;
     },
-    carryLight,
+    carryLight, hang,
   };
 })();
 function paveLift(x, z) { return STREET.lift(x, z); }

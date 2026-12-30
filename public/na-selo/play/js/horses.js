@@ -26,25 +26,15 @@ const HORSE_COATS = {
 
 const horseHerd = new Set();     // every horse there is to animate
 
-const makeHorseMesh = (() => {
-  const { sin, cos, PI, abs, min, max } = Math;
+// The tools the animals are modelled with, for the horses here and the wolves in wolves.js
+const beastKit = (() => {
+  const { sin, cos, PI, min, max } = Math;
   const V = (x, y, z = 0) => new THREE.Vector3(x, y, z), C = c => new THREE.Color(c);
   const bell = (x, m, s) => Math.exp(-(((x - m) / s) ** 2));
   const smooth = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const noise = (x, y, z) => sin(x * 3.1 + 1.7) * cos(y * 3.7 - 0.6) + 0.55 * sin(z * 4.3 + x * 2.2) + 0.4 * cos(y * 6.1 + z * 3.3 + x * 4.7);
   // only the far side casts the shadow, or the near side comes out in stripes of its own
   const hide = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
 
-  // rings are [x, y, z, half height, half width], tail end first
-  const TRUNK = [[-1.02, 1.50, 0, 0.001, 0.001], [-0.99, 1.49, 0, 0.22, 0.20], [-0.87, 1.47, 0, 0.36, 0.33], [-0.63, 1.45, 0, 0.44, 0.42],
-    [-0.32, 1.41, 0, 0.44, 0.435], [0.02, 1.38, 0, 0.44, 0.44], [0.33, 1.40, 0, 0.46, 0.42], [0.58, 1.49, 0, 0.46, 0.375],
-    [0.77, 1.65, 0, 0.40, 0.30], [0.91, 1.84, 0, 0.325, 0.225], [1.03, 2.03, 0, 0.265, 0.18], [1.14, 2.21, 0, 0.22, 0.155],
-    [1.24, 2.35, 0, 0.175, 0.14], [1.30, 2.43, 0, 0.02, 0.02]];
-  // the head is modelled round (1.36, 2.38), then moved onto the neck
-  const SKULL = [[1.25, 2.47, 0, 0.02, 0.02], [1.28, 2.45, 0, 0.15, 0.13], [1.38, 2.385, 0, 0.215, 0.185], [1.50, 2.285, 0, 0.21, 0.185],
-    [1.61, 2.185, 0, 0.17, 0.152], [1.71, 2.095, 0, 0.148, 0.135], [1.80, 2.015, 0, 0.148, 0.14], [1.87, 1.955, 0, 0.115, 0.115], [1.905, 1.925, 0, 0.02, 0.02]];
-  const HEAD_FROM = [1.36, 2.38], HEAD_AT = [1.21, 2.35], HEAD_SIZE = 1.2;
-  const LEG = 0.92, LEG_FAT = 1.13, DROP = 1.39 * (LEG - 1);   // legs a touch shorter and rounder than life
   const Z = V(0, 0, 1);
 
   class Tube {
@@ -111,6 +101,25 @@ const makeHorseMesh = (() => {
   }
   const ball = (at, col, x, y, z, turn) => dye(new THREE.SphereGeometry(1, 9, 7), col, at, V(x, y, z), turn);
   const thong = (pts, a, b, n, col) => new Tube(pts.map(p => [p.x, p.y, p.z, a, b])).build(n, 4, col);
+
+  return { V, C, Z, bell, smooth, hide, Tube, weld, dye, ball, thong };
+})();
+
+const makeHorseMesh = (() => {
+  const { sin, cos, PI, abs, min, max } = Math;
+  const { V, C, Z, bell, smooth, hide, Tube, weld, dye, ball, thong } = beastKit;
+  const noise = (x, y, z) => sin(x * 3.1 + 1.7) * cos(y * 3.7 - 0.6) + 0.55 * sin(z * 4.3 + x * 2.2) + 0.4 * cos(y * 6.1 + z * 3.3 + x * 4.7);
+
+  // rings are [x, y, z, half height, half width], tail end first
+  const TRUNK = [[-1.02, 1.50, 0, 0.001, 0.001], [-0.99, 1.49, 0, 0.22, 0.20], [-0.87, 1.47, 0, 0.36, 0.33], [-0.63, 1.45, 0, 0.44, 0.42],
+    [-0.32, 1.41, 0, 0.44, 0.435], [0.02, 1.38, 0, 0.44, 0.44], [0.33, 1.40, 0, 0.46, 0.42], [0.58, 1.49, 0, 0.46, 0.375],
+    [0.77, 1.65, 0, 0.40, 0.30], [0.91, 1.84, 0, 0.325, 0.225], [1.03, 2.03, 0, 0.265, 0.18], [1.14, 2.21, 0, 0.22, 0.155],
+    [1.24, 2.35, 0, 0.175, 0.14], [1.30, 2.43, 0, 0.02, 0.02]];
+  // the head is modelled round (1.36, 2.38), then moved onto the neck
+  const SKULL = [[1.25, 2.47, 0, 0.02, 0.02], [1.28, 2.45, 0, 0.15, 0.13], [1.38, 2.385, 0, 0.215, 0.185], [1.50, 2.285, 0, 0.21, 0.185],
+    [1.61, 2.185, 0, 0.17, 0.152], [1.71, 2.095, 0, 0.148, 0.135], [1.80, 2.015, 0, 0.148, 0.14], [1.87, 1.955, 0, 0.115, 0.115], [1.905, 1.925, 0, 0.02, 0.02]];
+  const HEAD_FROM = [1.36, 2.38], HEAD_AT = [1.21, 2.35], HEAD_SIZE = 1.2;
+  const LEG = 0.92, LEG_FAT = 1.13, DROP = 1.39 * (LEG - 1);   // legs a touch shorter and rounder than life
 
   // Model one coat: a geometry for each moving part, and one of the whole horse
   function model(coat) {
@@ -308,6 +317,7 @@ function updateHorseMeshes(dt) {
     const away = hypot(p.x - camera.position.x, p.z - camera.position.z), idle = min(1, max(0, (nearby - away) / 1.5));   // settles before it swaps
     const pace = min(14, Math.abs(h.speed)), far = pace < 0.05 && h.air < 0.05 && away > nearby;
     if (h.still.visible !== far) { h.still.visible = far; h.root.visible = !far; }
+    h.still.castShadow = away < 45;
     if (far) continue;
     h.t += dt;
     const go = min(1, pace / 1.2) * (1 - h.air), run = max(0, min(1, (pace - 4) / 4)), reach = 0.24 + 0.36 * min(1, pace / 11);

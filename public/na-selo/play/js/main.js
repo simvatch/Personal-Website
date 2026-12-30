@@ -4,6 +4,11 @@
 
 // Pick the village up where it was left: single-player quest progress is saved
 // to this browser, so a refresh no longer starts the story again.
+{ // first of all the place you will be standing in; the rest is built once you can see it (later.js)
+  let at = [pos.x, pos.z];
+  try { const w = JSON.parse(localStorage.getItem(SP_KEY)).where; if (isFinite(w.x) && isFinite(w.z)) at = [w.x, w.z]; } catch (e) { /* no save */ }
+  LATER.near(...at, 45);
+}
 townStart();             // the paths people walk come first, so that no save can change them
 spRestore();
 spReady = true;
@@ -15,6 +20,7 @@ const clock = new THREE.Clock();
 
 function animate() {
   requestAnimationFrame(animate);
+  if (!GFX.frame && !gfxReady()) { LATER.tick(); return; }     // the graphics card is getting ready for the first picture
   const dt = Math.min(clock.getDelta(), 0.05);
   // X during a minigame or a fixture stops the world: clocks, racers, traffic
   // and boulders all hold still until it is resumed (see multiplayer.js).
@@ -26,7 +32,6 @@ function animate() {
     for (const s of swingers) s.rotation.z = Math.sin(clock.elapsedTime * 1.6 + s.userData.ph) * 0.08;
     updateVehicles(dt, townTime());
     updateHill(dt);
-    lightRoom();
     updateRiver(dt);
     updateSports(dt);
     updateFerries(dt);
@@ -58,15 +63,7 @@ function animate() {
     // you back there rather than wherever you last stood on your own feet.
     if (horse) spNote(pos.x, pos.y, pos.z, yaw);
     } else if (swimming) {
-    // paddling: the same walk controls, but held at the water's surface
-    const froze = competitionCountdown();
-    const forward = froze ? 0 : moveForward();
-    const strafe = froze ? 0 : moveSide();
-    const sin = Math.sin(yaw), cos = Math.cos(yaw);
-    let mx = (-sin * forward + cos * strafe), mz = (-cos * forward - sin * strafe);
-    const ml = Math.hypot(mx, mz);
-    const mk = 3.4 * dt / Math.max(1, ml);
-    pos.x += mx * mk; pos.z += mz * mk;
+    swimStep(dt);                       // see swim.js
     } else if (fieldJumping()) {
     // mid long jump: updateCompetition is flying the player, so the walk
     // controller keeps its hands off until they land
@@ -95,10 +92,12 @@ function animate() {
     const mlen = Math.hypot(mx, mz);
     if (mlen > 1) { mx /= mlen; mz /= mlen; }   // a stick pushed halfway walks slowly
 
+    const fromX = pos.x, fromZ = pos.z;
     pos.x += mx * PLAYER.speed * dt;
     pos.z += mz * PLAYER.speed * dt;
 
     collide();
+    stayDry(fromX, fromZ);
 
     const floorY = groundHeightAt(pos.x, pos.z, pos.y - PLAYER.height);
 
@@ -153,6 +152,7 @@ function animate() {
   watchfireTick(dt);
   ITEMS.tick();
   rowingTick(paused && !net.mode ? 0 : dt);
+  LATER.tick();
   gfxTick(performance.now());
   renderer.render(scene, camera);
 }

@@ -348,9 +348,9 @@ HOMES.shell = (g, o) => {
     Bn(g, w - lx, lh, d - lz, inner, 0, h + .005 + lh / 2, 0).kind = 'basic';
   }
   if (o.base) {
-    const m = M(...o.base), bh = o.bh || .5, L = (w - dw) / 2 + .06;
+    const m = M(...o.base), bh = o.bh || .5, L = (w - dw) / 2 + .045;            // stops just behind the door frame
     for (const a of [-1, 1]) {
-      Bn(g, L, bh, .12, m, a * (dw / 2 + L / 2), bh / 2, fz + .02);
+      Bn(g, L, bh, .12, m, a * (dw / 2 + .015 + L / 2), bh / 2, fz + .02);
       Bn(g, .12, bh, d + .1, m, a * (w / 2 + .02), bh / 2, 0);
     }
     Bn(g, w, bh, .12, m, 0, bh / 2, -fz - .02);
@@ -602,9 +602,11 @@ HOMES.home = (n, x, z, rotY) => {
 
   const pivot = new THREE.Group();
   pivot.position.set(-doorW / 2, 0, fz);
-  pivot.add(HOMES.door(ex, doorW, doorH));
+  const leaf = HOMES.door(ex, doorW, doorH);
+  pivot.add(leaf);
   slab.add(pivot);
   const [dwx, dwz] = T.toWorld(0, d / 2);
+  leaf.place.splice(0, 2, dwx, dwz);
   doors.push({ pivot, x: dwx, z: dwz, openAngle: 1.9 });
   const [px, pz] = T.toWorld(0, d / 2 + 1);
   addPath(px, pz, 2.2, 2.2);
@@ -616,7 +618,7 @@ HOMES.home = (n, x, z, rotY) => {
   if (n % 2) f.scale.x = -1;                      // every other home is the other way round
   HOMES.furnish(f, inn);
   B(all, .95, .015, .5, M('weave', pick([0x8a6a48, 0x6a5a4a, 0x7a4a3a])), 0, .012, inn.d / 2 - .32);
-  const lot = HOMES.bake(r, { hx: inn.w / 2, hz: inn.d / 2, y0: .035, h: inn.h });
+  const lot = HOMES.lotOf(r, { hx: inn.w / 2, hz: inn.d / 2, y0: .035, h: inn.h });
   bumps(T, lot, 0, h);
   HOMES.inside([lot], x, z, rotY, w / 2, d / 2);
   HOMES.standing(g);

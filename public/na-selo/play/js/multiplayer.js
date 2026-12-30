@@ -327,19 +327,20 @@ const POSE_GAP = 70;                 // ms between reports while anything change
 const TRACK_REACH = 100;             // ms a track may run on past the last report
 const TRACK_SNAP = 5;                // metres: anything further was not travelled, but put there
 const trackA = [0, 0, 0, 0, 0, 0, 0, 0], trackB = [0, 0, 0, 0, 0, 0, 0, 0];
+const TRACK_SURE = 25;               // how many reports made on the move it takes to know somebody's delay
 function newTrack() {
-  return { q: [], back: 0, want: 0, at: 0, era: 0, out: [0, 0, 0, 0, 0, 0, 0, 0], err: [0, 0, 0, 0, 0, 0, 0, 0] };
+  return { q: [], sure: 0, back: 0, want: 0, at: 0, era: 0, out: [0, 0, 0, 0, 0, 0, 0, 0], err: [0, 0, 0, 0, 0, 0, 0, 0] };
 }
 function turnBy(d) { return Math.atan2(Math.sin(d), Math.cos(d)); }
 function trackAdd(tr, s, now) {
   const q = tr.q;
   let last = q[q.length - 1];
-  if (s.ts === undefined) s.ts = now;             // from an older version: when it got here
+  if (s.ts === undefined) { s.ts = now; s.old = 0; }   // from an older version: when it got here
   // the first of them, or the sender's clock started again
   if (!last || s.ts < last.ts - 1000 || s.ts > last.ts + 300000) {
     tr.q = [s]; s.era = ++tr.era;
-    tr.back = tr.want = now - s.ts + POSE_GAP + 15;
-    tr.at = 0; tr.fresh = true;
+    tr.back = tr.want = now - s.ts - (s.old || 0) + POSE_GAP + 15;
+    tr.at = tr.sure = 0; tr.fresh = true;
     return;
   }
   if (s.ts <= last.ts) return;
@@ -348,8 +349,17 @@ function trackAdd(tr, s, now) {
   let gap = s.ts - last.ts;
   if (gap < 300) {                                // how far back it has to be, for this one to have come in time
     const need = Math.min(tr.want + 120, now - last.ts + 4);    // one long hitch is not the rule
-    tr.want += (need - tr.want) * (need > tr.want ? 0.3 : 0.05);
-  } else {                                        // nothing is sent while nobody moves, so it stood there until now
+    const guess = tr.sure < TRACK_SURE && need < tr.want - 150;   // the first guess was well out: it was held up on the way
+    tr.want += (need - tr.want) * (need > tr.want || guess ? 0.3 : 0.05);
+    tr.sure++;
+  } else if (!handingOver()) {                    // nothing is sent while nobody moves, so it stood there until now
+    // The delay learnt from somebody standing still, or while the game was still loading,
+    // may be far too long. This is the moment to put it right: there is nothing to see yet.
+    const need = now - s.ts + POSE_GAP + 15;
+    if (need < tr.want - (tr.sure < TRACK_SURE ? 0 : 250)) {
+      tr.want = need;
+      if (tr.at >= last.ts) tr.back = need;
+    }
     last = { ts: s.ts - POSE_GAP, v: last.v, veh: last.veh, p: last.p, era: last.era };
     q.push(last);
     gap = POSE_GAP;
@@ -381,7 +391,9 @@ function trackAt(tr, t, out) {
   if (b) { if (b.era === a.era && t > a.ts) { to = b; u = (t - a.ts) / (b.ts - a.ts); } }
   else if (i && q[i - 1].era === a.era && t > a.ts) {   // run on a little, but not up or down
     from = q[i - 1]; to = a;
-    u = 1 + Math.min(TRACK_REACH, t - a.ts) / Math.max(POSE_GAP / 2, a.ts - from.ts);
+    // while the lobby finds a new host nobody hears anything, so everyone is taken to carry on as they were
+    const reach = handingOver() ? 2500 : TRACK_REACH;
+    u = 1 + Math.min(reach, t - a.ts) / Math.max(POSE_GAP / 2, a.ts - from.ts);
   }
   for (let k = 0; k < 8; k++) {
     const d = to.v[k] - from.v[k];
@@ -410,6 +422,7 @@ function trackPlay(tr, now, dt) {
 // A player's own report
 function heardPose(rp, d) {
   rp.tgt = d;
+  rp.heardAt = performance.now();
   const m = d.m, x = d.x, z = d.z;
   if (!isFinite(x) || !isFinite(d.y) || !isFinite(z)) return;
   const v = [x, d.y, z, d.yaw || 0, x, 0, z, 0];
@@ -418,7 +431,7 @@ function heardPose(rp, d) {
   else if (m === 1) ride(d.cx, 0, d.cz, d.cy);
   else if (m === 4) ride(d.bx, 0, d.bz, d.by);
   const veh = m === 3 ? 'h' + d.hi : m === 1 ? 'c' + (d.rc ? 'r' : d.ci) : m || 0;
-  trackAdd(rp.track, { ts: d.ts, v, veh, p: d }, performance.now());
+  trackAdd(rp.track, { ts: d.ts, old: d.old, v, veh, p: d }, performance.now());
 }
 // Something let go of on the move is already where it was left, while its track is
 // still a moment behind. So it is drawn easing over the last of the way.
@@ -726,6 +739,7 @@ function myPose() {
   }
   if (rowing) {
     msg.bx = +boat.x.toFixed(3); msg.bz = +boat.z.toFixed(3); msg.by = +boat.yaw.toFixed(3);
+    if (haveOars()) { const S = (boat.race ? boat.one : boat.four).shell; msg.ro = [+S.phase.toFixed(2), Math.sign(S.pull)]; }   // where I am in the stroke
   }
   if (driving && playerCar) {
     if (playerCar.temp) msg.rc = 1; else msg.ci = worldCars.indexOf(playerCar);
@@ -733,7 +747,9 @@ function myPose() {
   }
   return msg;
 }
-function poseTime() { return Math.round(clock.oldTime); }   // when this frame was, by my own clock
+// When this frame was, by my own clock. (While the tab is hidden there are no frames. The last
+// one may be minutes old, and whoever joins then would see me that far behind.)
+function poseTime() { return Math.round(document.hidden ? performance.now() : clock.oldTime); }
 
 function hostOnData(conn, d) {
   switch (d.t) {
@@ -756,7 +772,7 @@ function hostOnData(conn, d) {
                     .map(r => ({ uid: uidOf(r), name: r.name, scores: remoteScores.get(r.id) }))],
         players: [{ id: 'host', ap: myAp, pose: { ...myPose(), ts: poseTime() } },
                   ...[...remotePlayers.values()].filter(r => r.id !== conn.peer)
-                     .map(r => ({ id: r.id, ap: r.ap, pose: r.tgt }))] });
+                     .map(r => ({ id: r.id, ap: r.ap, pose: r.tgt && { ...r.tgt, old: Math.round(performance.now() - r.heardAt) } }))] });   // old: how long ago that was
       hostBroadcast({ t: 'join', id: conn.peer, ap: d.ap }, conn);
       toast(`${d.ap.name} joined the village!`);
       hostBroadcast({ t: 'toast', msg: `${d.ap.name} joined the village!` }, conn);
@@ -1023,7 +1039,7 @@ const mpQuests = [
   { t: 'sync2', a: [8, 24.4], b: [8, -24.4], la: 'north shelter', lb: 'south shelter', win: 20, title: 'Two Stops', desc: 'Check both inner bus shelters within 20 seconds of each other.' },
   { t: 'relay', a: [0, -1.8], b: [-46.5, -31.5], la: 'the well', lb: "Mum's kitchen", title: 'Water Chain', desc: 'Draw water at the well; a DIFFERENT player delivers word to Mum in the kitchen.' },
   { t: 'gather', x: -39.25, z: -30, r: 3.5, title: 'Pit Crew', desc: 'Team meeting in the garage, around the sports car.' },
-  { t: 'collect', item: 'confetti bag', pts: [[44, -4], [60, -4], [47, 7], [57, 7], [52, -8], [52, 14], [43, 14], [61, 14], [46, -8], [58, -8]], title: 'Confetti Crumbs', desc: 'Ten bags of confetti are hidden around the market square.' },
+  { t: 'collect', item: 'confetti bag', pts: [[44, -4], [60, -4], [47, 7], [57, 7], [52, -8], [52, 14], [43, 14], [61, 14], [46, -8], [58, -5.2]], title: 'Confetti Crumbs', desc: 'Ten bags of confetti are hidden around the market square.' },
   { t: 'sync2', a: [69.6, 6.5], b: [-67.6, 6], la: 'east ring shelter', lb: 'west ring shelter', win: 75, title: 'Crosstown Signals', desc: 'Signal from the east AND west ring-road shelters within 75 seconds — take the car or the bus!' },
   { t: 'relay', a: [44.5, 6.5], b: [52, -3], la: 'the forge', lb: "the founder's statue", title: 'Iron Errand', desc: "Collect a bracket from the forge; a DIFFERENT player fits it at the founder's plinth." },
   { t: 'gather', x: 49, z: -47, r: 2.5, title: 'Heart of Hedges', desc: 'The ENTIRE team meets in the heart of the hedge maze.' },
@@ -1973,7 +1989,7 @@ function mgTick(dt) {
   if (!mg) return;
   if (mg.phase === 'count') {
     const prev = Math.ceil(mg.cd);
-    mg.cd -= dt;
+    mg.cd = (mg.goAt - performance.now()) / 1000;   // by the clock: frame times are cut short on a slow device
     const now2 = Math.ceil(mg.cd);
     if (now2 !== prev && now2 > 0) toast(`${mg.def.title}: ${now2}...`);
     if (mg.cd <= 0) {
@@ -2009,7 +2025,7 @@ function mgTick(dt) {
     }
   } else {
     // everyone runs the clock for the "30 seconds left" calls; the lead ends the round
-    mg.callClock -= dt;
+    mg.callClock = mg.def.dur - (performance.now() - mg.t0) / 1000;
     if (mg.callClock <= 0 && isLead(mg)) { leadEndCoins(); return; }
     if (mg.callClock <= mg.nextCall && mg.nextCall > 0) {
       toast(`${mg.nextCall} seconds left — ${mg.myScore} coin${mg.myScore === 1 ? '' : 's'}!`);
@@ -2101,22 +2117,30 @@ function quitFixture() {
 }
 function compSetPaused(on, by) {
   if (!COMP.on) return;
-  COMP.on.paused = on;
+  compHold(on);
   if (on) openPauseMenu('comp', by);
   else { closePauseMenu(); toast('Resumed!'); }
+}
+// Whatever goes by the clock stands still for as long as the pause lasts
+function compHold(on) {
+  const c = COMP.on, now = Date.now();
+  if (on && !c.paused) c.pausedAt = now;
+  if (!on && c.paused && c.goAt) c.goAt += now - c.pausedAt;
+  if (!on) c.tickAt = performance.now();
+  c.paused = on;
 }
 function pauseGame() {
   const kind = pausableKind();
   if (!kind) return;
   const g = kind === 'mg' ? mg : COMP.on;
   if (compShared(g)) sesAsk({ t: 'sesPause', sid: g.sid, on: true });
-  else { g.paused = true; openPauseMenu(kind); }
+  else { compHold(true); openPauseMenu(kind); }     // (a minigame is always shared)
 }
 function resumeGame() {
   const g = mg && mg.paused ? mg : COMP.on;
   if (!g || !g.paused) return;
   if (compShared(g)) sesAsk({ t: 'sesPause', sid: g.sid, on: false });
-  else { g.paused = false; closePauseMenu(); }
+  else { compHold(false); closePauseMenu(); }
 }
 
 addEventListener('keydown', e => {
@@ -2351,6 +2375,7 @@ function seatDriver(rp, car) {
   g.position.set(m.position.x + Math.sin(a) * z + Math.cos(a) * x, m.position.y + y, m.position.z + Math.cos(a) * z - Math.sin(a) * x);
   g.rotation.y = a;
   tag.position.y = at ? av.top + 0.2 / size : carEyeY(car.type) + 0.25;
+  if (!at) showDriver(m, rp.ap);         // seen through the glass (cars.js)
   if (!at) { if (av.skirt) av.skirt.visible = false; return; }
   for (const leg of av.legs) leg.rotation.x = -1.05;
   for (const arm of av.arms) arm.rotation.x = -0.85;
@@ -2397,11 +2422,12 @@ function mpUpdate(dt) {
     // their golf ball, wherever they have knocked it to
     if (rp.ballMesh && t.gx !== undefined) {
       rp.ballMesh.visible = true;
-      rp.ballMesh.position.set(
-        rp.ballMesh.position.x + (t.gx - rp.ballMesh.position.x) * k, 0.16,
-        rp.ballMesh.position.z + (t.gz - rp.ballMesh.position.z) * k);
+      const b = rp.ballMesh.position;
+      b.x += (t.gx - b.x) * k; b.z += (t.gz - b.z) * k;
+      b.y = golfBallY(b.x, b.z);
     }
     if (t.m !== 4) unseatRower(rp.av);
+    if (t.m !== 5) swimPoseOff(rp.av);
     const drv = t.m === 1;
     const bus = t.m === 2 && vehicles[t.bi] ? vehicles[t.bi] : null;
     // a remote rider's horse follows them: without this they appear to float
@@ -2424,19 +2450,23 @@ function mpUpdate(dt) {
       if (!rp.rig) rp.rig = riggedBoat(rp.ap);   // a single scull of their own
       rp.rig.mesh.position.set(at[4], BOAT_Y, at[6]);
       rp.rig.mesh.rotation.y = at[7];
+      rp.rig.mesh.shell.heard = t.ro || null;
     } else dropRig(rp);
     // outside a race, the world has only the one boat, and whoever has the oars moves it
     if (t.m === 4 && boat.crew[0] === rp.id && (!rowing || boat.aboard) && !racingBoat) {
       const db = turnBy(at[7] - boat.yaw);
       boat.x = at[4]; boat.z = at[6]; boat.yaw += db;
       syncBoat();
+      boat.four.shell.heard = t.ro || null;
       if (rowing) { yaw += db; sitInBoat(); }             // a passenger turns with the boat
     }
     // in my own regatta they are the rower in the boat of theirs that I see
-    const rival = t.m === 4 && COMP.on && COMP.on.ev.mode === 'boat' ? COMP.on.field.find(f => f.rp === rp && f.mesh) : null;
+    const rival = t.m === 4 && COMP.on && COMP.on.ev.mode === 'boat' ? COMP.on.field.find(f => f.mesh && (f.rp === rp || f.peer === rp.id)) : null;
+    if (rival) rival.rp = rp;            // they may have dropped out for a moment and come back
     if (rival && COMP.on.phase === 'run') {
       rival.mesh.position.set(at[4], BOAT_Y, at[6]);
       rival.mesh.rotation.y = at[7];
+      rival.mesh.shell.heard = t.ro || null;
     }
     rp.av.group.visible = !drv && !racingBoat && !rival && !(bus && bus.hidden);
     rp.av.tag.position.y = rp.av.top + (bus ? 0.55 : 0.2);    // clear of the bus roof
@@ -2905,6 +2935,7 @@ mirrorRT.isXRRenderTarget = true;
 mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
 mirrorRT.texture.internalFormat = 'RGBA8';   // the colours are ready for the screen: store them as they are
 const mirrorCam = new THREE.PerspectiveCamera(camera.fov, 1, 0.1, 300);
+const mirrorSeen = new THREE.Matrix4(), mirrorView = new THREE.Frustum(), mirrorBall = new THREE.Sphere();
 const mirrorClip = new THREE.Plane(), mirrorCut = new THREE.Vector4(), mirrorCorner = new THREE.Vector4();
 // Tilts the camera's near plane onto the glass, so that nothing behind it is drawn
 function mirrorCutAt(z) {
@@ -2962,6 +2993,9 @@ function mirrorUpdate(dt) {
   for (const m of MIRRORS) m.glass.visible = m === near;
   if (mirrorMe) mirrorMe.group.visible = !!near;
   if (!near) return;
+  mirrorSeen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  mirrorBall.center.copy(near.glass.position); mirrorBall.radius = Math.hypot(near.w, near.h) / 2 + 0.4;
+  if (!mirrorView.setFromProjectionMatrix(mirrorSeen).intersectsSphere(mirrorBall)) { if (mirrorMe) mirrorMe.group.visible = false; return; }
 
   const sig = JSON.stringify([myAp.skin, myAp.hair, myAp.eye, myAp.shirt, myAp.pants, myAp.style, myAp.outfit, myAp.name]);
   if (sig !== mirrorSig) {
