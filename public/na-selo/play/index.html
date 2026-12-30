@@ -74,6 +74,7 @@
 <div id="healthHud"></div>
 <div id="prompt"></div>
 <div id="toast"></div>
+<div id="rowBar"><div class="track"><div class="green"></div><div class="mark"></div></div><p id="rowSay"></p></div>
 <div id="mapWrap">
   <div id="mapLabel"></div>
   <canvas id="minimap" width="216" height="216"></canvas>
@@ -238,6 +239,15 @@
   <button type="button" class="introQuit" id="compQuitBtn">&times; Quit</button>
   <h2 id="compIntroTitle"></h2>
   <p id="compIntroDesc"></p>
+  <div id="compTeams">
+    <p>Pick your team</p>
+    <div class="sides">
+      <div><button type="button" id="compTeam0"></button><div id="compSide0"></div></div>
+      <div><button type="button" id="compTeam1"></button><div id="compSide1"></div></div>
+    </div>
+    <p id="compNoSide"></p>
+    <p id="compSideNote"></p>
+  </div>
   <button id="compReadyBtn">Ready!<span class="forKeys"> (Enter)</span></button>
   <p id="compIntroStatus"></p>
 </div>

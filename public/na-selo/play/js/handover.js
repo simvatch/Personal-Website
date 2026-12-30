@@ -5,7 +5,8 @@
 // The host keeps a list of who joined and when. If the host goes, the first on
 // the list takes over the same code, then the second if they are gone too, and
 // so on. Everybody else reconnects to that code, and games in progress carry on.
-const HAND = { order: [], on: false, queue: [], goneName: '', heard: 0, expect: null };
+const HAND = { order: [], on: false, queue: [], goneName: '', heard: 0, expect: null,
+               said: [], calm: 0, pings: 0, pong: 0 };
 const GONE = 'gone';                 // stands in for the old host's id
 const HAND_TURN = 5000;              // how long each stand-in gets before the next one steps up
 const HAND_GIVE_UP = 60000;
@@ -46,6 +47,33 @@ setInterval(() => {
   else if (now - HAND.heard > silenceLimit(net.host)) hostLost();
 }, 1000);
 
+// ---- results that must not get lost ----
+// It takes some seconds to notice that the host has gone, and whatever was said to it
+// meanwhile is lost. Results are kept for a while, to be said again to the new host.
+// Hearing one twice does no harm: a round, a win or a coin only ever counts once.
+const HAND_KEEP = 40000;
+const HAND_RESULTS = /^(compSet|compEnd|mgDone|mgEnd|mgCoin|coinGot)$/;
+function handNote(m) {
+  if (m.t !== 'sesOver' && m.t !== 'sesQuit' && !(m.t === 'sd' && HAND_RESULTS.test(m.m.t))) return;
+  const now = performance.now();
+  HAND.said = HAND.said.filter(s => now - s.at < HAND_KEEP);
+  HAND.said.push({ at: now, m });
+}
+// Whoever referees asks this before calling a result: is the host still there to pass
+// it on? If not, the call waits until the new host is ready and everyone has had a
+// moment to say what they did in between. Ask again every frame until it is true.
+function sureOfHost(g) {
+  if (!compShared(g)) return true;
+  const now = performance.now();
+  if (HAND.on || HAND.settling || HAND.expect || now < HAND.calm) { g.ask = null; return false; }
+  if (net.mode === 'host') return true;
+  if (g.ask && HAND.pong >= g.ask.n) { g.ask = null; return true; }
+  if (!g.ask) g.ask = { n: ++HAND.pings, at: -1e9 };
+  if (now - g.ask.at > 3000) { g.ask.at = now; netSend({ t: 'sesPing', n: g.ask.n }); }
+  return false;
+}
+function handCalm() { HAND.calm = performance.now() + 1500; }
+
 // ---- finding the new host, or becoming it ----
 // The host has only just gone, so what the others are doing arrives with a gap in it
 function handingOver() { return !!HAND.since && performance.now() - HAND.since < 5000; }
@@ -53,7 +81,8 @@ function hostLost() {
   if (net.mode !== 'client' || HAND.on) return;
   HAND.on = true;
   HAND.since = performance.now();
-  HAND.queue = [];
+  HAND.queue = HAND.said.filter(s => HAND.since - s.at < HAND_KEEP).map(s => s.m);
+  HAND.said = [];
   const old = remotePlayers.get('host');
   HAND.goneName = old ? old.name : 'The host';
   const conn = net.host;
@@ -119,6 +148,7 @@ function gameCard() {
   const comp = c === COMP.on;
   return { sid: c.sid, kind: comp ? 'comp' : 'mg', id: comp ? c.ev.id : c.g, court: c.court, lead: c.lead,
            opts: comp ? { sets: c.sets, useAI: c.useAI, diff: c.diff, goals: c.target } : {}, paused: !!c.paused,
+           teams: comp && c.goals ? Object.fromEntries(c.field.filter(f => f.isMe || f.peer).map(f => [f.isMe ? myId() : f.peer, f.team])) : undefined,
            party: comp ? c.field.filter(f => (f.isMe || f.peer) && !f.gone).map(f => f.isMe ? myId() : f.peer) : c.party.slice() };
 }
 function keepGame(card) {
@@ -169,7 +199,7 @@ function takeOver(peer) {
   net.peer = peer;
   net.mode = 'host'; net.conns = []; net.host = null;
   old.destroy();
-  if (card) { card.party = card.party.map(handId); card.lead = handId(card.lead); }
+  if (card) handCard(card);
   renameId('host', GONE);
   renameId(was, 'host');
   removeRemote(GONE);
@@ -189,6 +219,11 @@ function takeOver(peer) {
 }
 // ids as a client that has not caught up yet still knows them
 function handId(id) { return id === 'host' ? GONE : id === HAND.was ? 'host' : id; }
+function handCard(card) {
+  card.party = card.party.map(handId);
+  card.lead = handId(card.lead);
+  if (card.teams) card.teams = Object.fromEntries(Object.entries(card.teams).map(([id, k]) => [handId(id), k]));
+}
 // Somebody from the old lobby is back
 function handBack(conn, d) {
   const rp = remotePlayers.get(conn.peer);
@@ -198,7 +233,7 @@ function handBack(conn, d) {
   heardPose(rp, d.pose && d.pose.m !== undefined ? d.pose : { ...rp.tgt, fr: undefined, ts: undefined, ...d.pose });
   rp.fresh = true;
   remoteScores.set(conn.peer, d.scores || null);
-  if (d.ses) { d.ses.party = d.ses.party.map(handId); d.ses.lead = handId(d.ses.lead); keepGame(d.ses); }
+  if (d.ses) { handCard(d.ses); keepGame(d.ses); }
   conn.send({ t: 'moved', was: HAND.was });
   if (!HAND.expect.size) handDone();
   return true;
@@ -220,8 +255,10 @@ function handDone() {
   hostBroadcast({ t: 'cars', cars: carsSnapshot() });
   hostBroadcast({ t: 'horses', horses: horses.map((h, i) => horseMsg(i)) });
   hostBroadcast({ t: 'settled' });
+  handCalm();
+  hostSesDrop(GONE);                 // first, so that what follows reaches whoever referees now
   handFlush();
-  hostSesDrop(GONE);
+  sendCompUp();                      // anything I said before I knew the host had gone was lost
   hostBroadcastBoard();
   hostSyncTeamStart();
 }
@@ -229,7 +266,7 @@ function handDone() {
 function handFlush() {
   const q = HAND.queue;
   HAND.queue = [];
-  for (const m of q) if (!m.m || m.m.t !== 'fb') sesAsk(m);
+  for (const m of q) if (!m.m || (m.m.t !== 'fb' && m.m.t !== 'tn')) sesAsk(m);     // (the match itself moves on: see sesTick, shotSeen)
 }
 
 // ---- everybody else's side ----

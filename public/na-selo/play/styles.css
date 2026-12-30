@@ -196,6 +196,16 @@ html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: 
 #mgIntro .introQuit:hover, .mgIntro .introQuit:hover { background: #b03a30; }
 #mgIntro h2, .mgIntro h2 { padding-left: 64px; padding-right: 64px; }
 body.touch #mgIntro .introQuit, body.touch .mgIntro .introQuit { padding: 10px 14px; }
+/* football: the two sides, and who has picked which */
+#compTeams { display: none; }
+#compTeams .sides { display: flex; gap: 12px; }
+#compTeams .sides > div { flex: 1; min-width: 0; font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
+#compTeams .sides button { margin: 0 0 6px; padding: 10px 6px; font-size: 1rem; border: 2px solid transparent; }
+#compTeams .sides button:hover { filter: brightness(1.15); }
+#compTeams .sides button.on { border-color: #ffd435; }
+#compTeams .sides button:disabled { opacity: 0.45; cursor: default; filter: none; }
+#compNoSide:empty { display: none; }
+#compSideNote { opacity: 0.8; }
 #mgIntroStatus, #compIntroStatus { color: #ffd435; min-height: 1.2em; font-style: italic; }
 
 /* live character/car preview while the wardrobe or toolbox is open */
@@ -321,6 +331,21 @@ body.touch #mgIntro .introQuit, body.touch .mgIntro .introQuit { padding: 10px 1
   #javMeter { bottom: calc(14% + 48px); }
   #javCanvas { height: clamp(90px, calc(86vh - 130px), 250px); }
 }
+/* the rower's timing, hung under the mirror (rowing.js puts it there) */
+#rowBar {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; display: none;
+  width: min(340px, 56vw); pointer-events: none; text-align: center; font-family: Georgia, serif;
+}
+#rowBar .track {
+  position: relative; height: 16px; border-radius: 8px;
+  background: rgba(30,22,12,0.8); border: 1px solid rgba(255,230,160,0.6);
+}
+#rowBar .green { position: absolute; top: 0; bottom: 0; background: linear-gradient(90deg, #2f9a40 30%, #7be07f 30%, #7be07f 70%, #2f9a40 70%); }
+#rowBar .mark { position: absolute; top: -5px; bottom: -5px; width: 6px; margin-left: -3px; border-radius: 3px; background: #ffd34a; box-shadow: 0 0 4px rgba(0,0,0,0.8); }
+#rowBar.bad .mark { background: #ff6a55; }
+#rowBar p { margin: 7px 0 0; color: #ffe9a0; font-size: 1.05rem; font-weight: bold; text-shadow: 0 1px 3px #000, 0 0 6px rgba(0,0,0,0.7); }
+#rowBar.good p { color: #9df0a0; }
+#rowBar.bad p { color: #ff9a88; }
 #compBoard {
   position: absolute; left: 14px; bottom: 14px; z-index: 6; display: none;
   background: rgba(30,22,12,0.86); border: 1px solid rgba(255,230,160,0.45);
@@ -530,7 +555,8 @@ body.touch #fixList button, body.touch #salonStyles button, body.touch #outfitLi
   #sbCols { gap: 8px; }
   #sbSide, #sbCanvas { width: 120px; }
   body.touch #prompt { bottom: 228px; max-width: 70vw; }
-  body.touch #javMeter { right: 12px; bottom: 274px; }
+  body.touch #javMeter { right: 12px; bottom: 362px; }      /* above a message of two lines, below the map */
+  body.touch #javCanvas { height: clamp(72px, calc(100vh - 590px), 170px); }
   body.touch #matchBoard { top: 132px; padding: 4px 8px; gap: 5px; }
   body.touch #matchBoard .team { font-size: 0.85rem; }
   /* the lobby code goes below the buttons, left of the map, and the results below that */

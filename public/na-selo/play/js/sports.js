@@ -1090,8 +1090,9 @@ function swingTick(dt) {
 // along the surface; stopped, they tread water upright with the head out.
 // Put the group where the head is and turn it first, every frame: from how far
 // that has moved the pose tells how fast they go, and which way.
+// flip: how far through a turn at the wall they are, from 0 to 1; 0 when not turning.
 const SWIM_HEAD = BODY.hipY + BODY.headY;        // from the feet to the middle of the head
-function swimPose(av, t, surfaceY) {
+function swimPose(av, t, surfaceY, flip = 0) {
   const g = av.group, { x, z } = g.position;
   let m = av.swim;
   if (!m || t < m.t || Math.hypot(x - m.x, z - m.z) > 3) m = av.swim = { x, z, t, vx: 0, vz: 0, yaw: g.rotation.y, flat: 0, beat: 0 };
@@ -1102,6 +1103,13 @@ function swimPose(av, t, surfaceY) {
     m.vz += ((z - m.z) / dt - m.vz) * k;
   }
   m.x = x; m.z = z; m.t = t;
+  if (flip) { rollPose(av, m, flip, surfaceY); return; }
+  if (m.roll) {                                  // out of the turn and off the other way
+    m.yaw = m.roll.yaw + Math.PI;
+    m.flat = 1;
+    m.vx = Math.sin(m.yaw) * 3; m.vz = Math.cos(m.yaw) * 3;
+    m.roll = null;
+  }
   const going = Math.hypot(m.vx, m.vz) > 0.7;
   const turn = turnBy((going ? Math.atan2(m.vx, m.vz) : g.rotation.y) - m.yaw);
   m.yaw += Math.max(-7 * dt, Math.min(7 * dt, turn));
@@ -1110,6 +1118,7 @@ function swimPose(av, t, surfaceY) {
   const w = m.flat, sin = Math.sin(m.yaw), cos = Math.cos(m.yaw), P = POOL_WATER;
   const room = Math.min(sin > 0 ? (x - P.x0) / sin : sin < 0 ? (x - P.x1) / sin : 9, cos > 0 ? (z - P.z0) / cos : cos < 0 ? (z - P.z1) / cos : 9);
   const lean = Math.min(1.47 * w, Math.asin(Math.max(0, Math.min(1, (room - 0.15) / (SWIM_HEAD + 0.05))))), back = Math.sin(lean) * SWIM_HEAD;
+  m.lean = lean;
   g.position.set(x - sin * back, surfaceY + 0.31 - 0.3 * w - Math.cos(lean) * SWIM_HEAD, z - cos * back);
   const a = t * 5.5, s = Math.sin(a);
   g.rotation.set(lean, m.yaw, 0, 'YXZ');
@@ -1134,6 +1143,21 @@ function swimPose(av, t, surfaceY) {
     if (w > 0.5) swimSplash(x + sin * 0.45 + cos * side, z + cos * 0.45 - sin * side, 0.7);
     else if (beat % 3 === 0) swimSplash(x, z, 0.7);
   }
+}
+// The turn: tucked up and head over heels, then half round on to the front, facing back
+const rollUp = new THREE.Vector3();
+function rollPose(av, m, p, surfaceY) {
+  const g = av.group, r = m.roll || (m.roll = { yaw: m.yaw, lean: m.lean || 0 });
+  const tuck = Math.sin(Math.PI * p), h = SWIM_HEAD * (1 - 0.4 * tuck);      // what they turn about: the head, then the hips
+  g.rotation.set(r.lean + (Math.PI * 2 - 1.47 - r.lean) * smooth(p / 0.85), r.yaw, 0, 'YXZ');
+  g.rotateY(Math.PI * smooth((p - 0.45) / 0.55));
+  rollUp.set(0, h, 0).applyQuaternion(g.quaternion);
+  g.position.set(m.x - rollUp.x, surfaceY + 0.01 - 0.35 * tuck - rollUp.y, m.z - rollUp.z);
+  for (const leg of av.legs) leg.rotation.x = -1.9 * tuck;
+  for (const arm of av.arms) arm.rotation.x = -Math.PI + 1.9 * tuck;         // stretched out, hugging the knees, stretched out
+  clearHead(av);
+  av.tag.position.set(0, av.top + 0.2 - SWIM_HEAD, 0).applyQuaternion(g.quaternion.clone().invert());
+  av.tag.position.y += SWIM_HEAD;
 }
 // Out of the water: everything the crawl tipped over is set straight again
 function swimPoseOff(av) {
@@ -1534,7 +1558,7 @@ function setCrew(list, full) {
     boat.crew.push(me);                // the host has not heard I got in yet
   }
   const seat = boat.crew.indexOf(me);
-  if (was > 0 && seat === 0) { boat.speed = 0; toast('You set the stroke now — W / S to pull, A / D to steer, and watch the mirror'); }
+  if (was > 0 && seat === 0) { boat.speed = 0; rowReset(); toast(touchWords('You set the stroke now — press E in the green for each stroke, A / D to steer, and watch the mirror')); }
   else if (was === 0 && seat > 0) toast(`${nameOf(boat.crew[0])} sets the stroke and steers — you row along`);
 }
 // Where a seat is in the world: 0 is the bow
@@ -1553,12 +1577,14 @@ function boardBoat() {
   rowing = true;
   boat.race = boatRacing();
   boat.speed = 0;
+  rowReset();
   syncBoat();
   yaw = boat.yaw;                      // facing the stern, as rowers do: the mirror shows the way
   pitch = -0.27;
   joinCrew();
-  toast(haveOars() ? 'Rowing — W / S to pull, A / D to steer, and look in the mirror to see ahead. E at the bank to step out'
-                   : `${nameOf(boat.crew[0])} is steering — you row along. E at the bank to step out`);
+  const out = boatRacing() ? '' : TOUCH.on ? '. Jump at the bank to step out' : padWords('. Space at the bank to step out');
+  toast(haveOars() ? touchWords('Press E in the green for each stroke. Steer with A / D') + out
+                   : `${nameOf(boat.crew[0])} is steering — you row along${out}`);
 }
 // Several people often come ashore at the same moment, before anyone has heard where
 // the others landed. So the places along the bank are dealt out in the order of the
@@ -1614,10 +1640,18 @@ function fetchBoat() {
   boat.x = LAKE.x + 4; boat.z = LAKE.z + LAKE.hd - 5; boat.yaw = Math.PI / 2; boat.speed = 0;
   syncBoat();
 }
+// Near enough to a bank to step out: side on to it, or with either end up against it
+function boatAtBank() {
+  const near = (x, z) => Math.max(Math.abs(x - LAKE.x) / LAKE.hw, Math.abs(z - LAKE.z) / LAKE.hd);
+  return !competitionHoldsMount() && (near(boat.x, boat.z) > 0.72 ||
+    SHELLS.four.clear.some(d => near(boat.x + Math.sin(boat.yaw) * d, boat.z + Math.cos(boat.yaw) * d) > 0.85));
+}
 function updateBoat(dt) {
+  if (keys.Space && inPlay() && boatAtBank()) { keys.Space = PAD.jump = false; leaveBoat(); return; }   // E is for the stroke
   if (!haveOars()) { sitInBoat(); return; }   // a passenger: the rower's own device moves the boat
   if (typeof competitionCountdown === 'function' && competitionCountdown()) {
     boat.speed = 0;                    // held on the start line
+    rowReset();
     syncBoat();
     sitInBoat();
     return;
@@ -1629,9 +1663,7 @@ function updateBoat(dt) {
   const pulling = inPlay();            // nobody rows from the menu
   const throttle = pulling ? moveForward() : 0;
   const steer = pulling ? moveSide() : 0;
-  if (throttle) boat.speed += throttle * 3.2 * dt;
-  else boat.speed -= Math.sign(boat.speed) * Math.min(Math.abs(boat.speed), 1.6 * dt);
-  boat.speed = Math.max(-2, Math.min(5.5, boat.speed));
+  rowSpeed(throttle, dt);              // forward is one stroke at a time, on E (rowing.js)
   if (steer && Math.abs(boat.speed) > 0.05) {
     const dy = -steer * hull.turn * dt;
     if (fits(boat.x, boat.z, boat.yaw + dy) || !fits(boat.x, boat.z, boat.yaw)) { boat.yaw += dy; yaw += dy; }
@@ -1661,13 +1693,13 @@ function sportsInteract(cand, grounded) {
     return;
   }
   if (rowing) {
-    const near = (x, z) => Math.max(Math.abs(x - LAKE.x) / LAKE.hw, Math.abs(z - LAKE.z) / LAKE.hd);
-    // side on to a bank, or with either end up against it
-    const ends = SHELLS.four.clear.some(d => near(boat.x + Math.sin(boat.yaw) * d, boat.z + Math.cos(boat.yaw) * d) > 0.85);
-    if (!held && (ends || near(boat.x, boat.z) > 0.72)) cand(pos.x, pos.z, 99, 'Press E to step ashore', leaveBoat);
+    const ashore = boatAtBank() ? `Press ${TOUCH.on ? 'Jump' : 'Space'} to step ashore` : '';
+    if (haveOars()) cand(pos.x, pos.z, 99, ashore, rowStroke);
+    else if (ashore) cand(pos.x, pos.z, 99, ashore, () => {});
     return;
   }
-  if (swimming) { if (!held && swimEdge() < SWIM.edge) cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
+  if (swimming && held) { swimInteract(cand); return; }     // the turn at the wall (swim.js)
+  if (swimming) { if (swimEdge() < SWIM.edge) cand(pos.x, pos.z, 99, 'Press E to climb out', exitWater); return; }
   if (!grounded) return;
   if (ridingAllowed()) for (const h of horses)
     if (!h.rider && Math.hypot(pos.x - h.x, pos.z - h.z) < 2.6 && !wallBetween(pos.x, pos.z, h.x, h.z, h.obstacle))

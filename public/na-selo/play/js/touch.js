@@ -93,9 +93,26 @@ addEventListener('pointermove', e => {
 function touchWords(s) {
   if (!TOUCH.on) return padWords(s);
   return s.replace(/W \/ S/g, 'Stick up / down').replace(/A \/ D/g, 'left / right')
-    .replace('W A S D', 'Left stick').replace('E or Space', 'E or Jump')
+    .replace('W A S D', 'Left stick').replace('hold S ', 'hold the stick down ').replace('E or Space', 'E or Jump')
     .replace('Tap Space to jump', 'Tap Jump to clear them').replace('Space to clear them', 'Tap Jump to clear them')
     .replace('Enter when', 'tap Set the pin when').replace('Arrow keys and Enter', 'Tap a stone');
+}
+
+// ---- letting go ----
+// Phones sometimes never say that a finger was lifted (a swipe from the edge, a
+// call, the controls being hidden under it). So every touch also checks which
+// fingers are really on the glass, and anything held by one that is not lets go.
+const touchHolds = [];   // { el, held(), drop() }
+function touchCheck(e) {
+  const down = e && e.touches ? [...e.touches] : [];
+  for (const h of touchHolds) if (h.held() && !down.some(t => h.el.contains(t.target))) h.drop();
+}
+for (const t of ['touchstart', 'touchend', 'touchcancel']) addEventListener(t, touchCheck, { capture: true, passive: true });
+for (const t of ['blur', 'pagehide']) addEventListener(t, () => touchCheck());
+document.addEventListener('visibilitychange', () => { if (document.hidden) touchCheck(); });
+document.addEventListener('pointerlockchange', () => { if (!TOUCH.locked) touchCheck(); });
+function touchCapture(el, id) {
+  try { el.setPointerCapture(id); } catch { /* already lifted: touchCheck lets go */ }
 }
 
 // ---- the sticks ----
@@ -119,18 +136,18 @@ function makeStick(id, move) {
     move(x, y);
   };
   base.addEventListener('pointerdown', e => {
-    if (finger !== null) return;
-    finger = e.pointerId;
-    base.setPointerCapture(finger);
+    finger = e.pointerId;   // the newest finger always takes the stick
+    touchCapture(base, finger);
     at(e);
   });
   base.addEventListener('pointermove', e => { if (e.pointerId === finger) at(e); });
-  const up = e => {
-    if (e.pointerId !== finger) return;
+  const drop = () => {
     finger = null;
     knob.style.transform = '';
     move(0, 0);
   };
+  const up = e => { if (e.pointerId === finger) drop(); };
+  touchHolds.push({ el: base, held: () => finger !== null, drop });
   base.addEventListener('pointerup', up);
   base.addEventListener('pointercancel', up);
 }
@@ -150,7 +167,7 @@ function touchTick(dt) {
   if (!TOUCH.on || !TOUCH.locked) return;
   turnView(TOUCH.look.x * 2.8 * dt, TOUCH.look.y * 1.9 * dt);
   const e = document.getElementById('btnE');
-  e.classList.toggle('live', promptEl.style.display === 'block');
+  e.classList.toggle('live', promptEl.style.display === 'block' || rowing);
   document.getElementById('btnX').style.display = pausableKind() ? 'block' : 'none';
 }
 
@@ -161,7 +178,7 @@ function touchTick(dt) {
   canvasEl.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch' || finger !== null) return;
     finger = e.pointerId; lx = e.clientX; ly = e.clientY;
-    canvasEl.setPointerCapture(finger);
+    touchCapture(canvasEl, finger);
   });
   canvasEl.addEventListener('pointermove', e => {
     if (e.pointerId !== finger || !TOUCH.locked) return;
@@ -171,6 +188,7 @@ function touchTick(dt) {
   const up = e => { if (e.pointerId === finger) finger = null; };
   canvasEl.addEventListener('pointerup', up);
   canvasEl.addEventListener('pointercancel', up);
+  touchHolds.push({ el: canvasEl, held: () => finger !== null, drop: () => { finger = null; } });
 }
 
 // ---- the buttons ----
@@ -182,11 +200,14 @@ for (const b of document.querySelectorAll('[data-press]'))
   b.addEventListener(b.closest('#touchPad, #lockPick') ? 'pointerdown' : 'click', e => { e.preventDefault(); touchPress(b.dataset.press); });
 {
   const jump = document.getElementById('btnJump');
-  jump.addEventListener('pointerdown', e => { e.preventDefault(); keys.Space = true; });
-  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) jump.addEventListener(t, () => { keys.Space = false; });
+  let jumping = false;
+  const land = () => { keys.Space = jumping = false; };
+  touchHolds.push({ el: jump, held: () => jumping, drop: land });
+  jump.addEventListener('pointerdown', e => { e.preventDefault(); keys.Space = jumping = true; });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) jump.addEventListener(t, land);
   document.getElementById('btnMenu').addEventListener('click', () => { touchRelease(); document.exitPointerLock(); });
 }
-promptEl.addEventListener('click', () => touchPress('KeyE'));
+promptEl.addEventListener('click', () => { if (rowing) leaveBoat(); else touchPress('KeyE'); });    // afloat it only ever offers the bank
 addEventListener('contextmenu', e => { if (TOUCH.on) e.preventDefault(); });
 
 // ---- the puzzles, by tapping ----

@@ -639,7 +639,10 @@ function netSend(msg) {
   if (!net.mode) return;
   if (net.mode === 'host') { msg.id = 'host'; hostBroadcast(msg); }
   else if (HAND.on || HAND.settling) { if (/^(sd|ses|car|horse|boat)/.test(msg.t)) HAND.queue.push(msg); else if (!HAND.on && net.host && net.host.open) net.host.send(msg); }
-  else if (net.host && net.host.open) net.host.send(msg);
+  else {
+    handNote(msg);
+    if (net.host && net.host.open) net.host.send(msg);
+  }
 }
 function hostBroadcast(msg, except) {
   for (const c of net.conns) if (c !== except && c.open) c.send(msg);
@@ -737,6 +740,8 @@ function myPose() {
     msg.hx = +horse.x.toFixed(3); msg.hz = +horse.z.toFixed(3);
     msg.hy = +horse.yaw.toFixed(3); msg.hj = +(horse.y || 0).toFixed(3);
   }
+  const me = swimming && swimRacer();
+  if (me && me.turned) { msg.tn = 1; if (SWIM.flip) msg.fl = +Math.max(0.01, SWIM.flip.p).toFixed(2); }   // turned at the wall, or turning
   if (rowing) {
     msg.bx = +boat.x.toFixed(3); msg.bz = +boat.z.toFixed(3); msg.by = +boat.yaw.toFixed(3);
     if (haveOars()) { const S = (boat.race ? boat.one : boat.four).shell; msg.ro = [+S.phase.toFixed(2), Math.sign(S.pull)]; }   // where I am in the stroke
@@ -926,7 +931,7 @@ function clientOnData(d) {
     case 'moved': handMoved(d); break;
     case 'show': onShow(d.from, d); break;
     case 'showFx': if (!COMP.on) spawnRemoteFx(d.m); break;
-    case 'settled': HAND.settling = false; handFlush(); break;
+    case 'settled': HAND.settling = false; handCalm(); handFlush(); sendCompUp(); break;    // (see handDone)
     case 'welcome': {
       if (HAND.on) {                 // the same host after all, but it had given us up
         HAND.on = false;
@@ -1014,7 +1019,7 @@ function clientReset() {
   remoteScores.clear();
   sessionBoard = null;
   if (scoreboardOpen) renderScoreboard();
-  HAND.on = HAND.settling = false; HAND.queue = [];
+  HAND.on = HAND.settling = false; HAND.queue = []; HAND.said = []; HAND.calm = 0;
   net.mode = null; net.host = null; net.code = null;
   if (net.peer) { net.peer.destroy(); net.peer = null; }
   if (wasPlaying) toast('Minigame over — the host left.');
@@ -1542,7 +1547,7 @@ function mgLaunch(w, d) {
   mg = { def, g: w.id, phase: 'intro', cd: 3.99, step: 0, seed: d.seed, myScore: 0,
          spawnIdx: Math.max(0, d.order.indexOf(myId())), coins: [], beacon: null,
          tally: {}, gen: new Array(def.count || 0).fill(0), props: null, tempCars: null,
-         callClock: def.dur || 0, nextCall: 30, winner: null,
+         callClock: def.dur || 0, nextCall: 30, finishes: [],
          party: d.order.slice(), sid: d.sid, lead: d.lead,
          goAt: performance.now() + 3990 };   // the start by the clock, the same moment for everyone
   mgBegin();
@@ -1959,15 +1964,17 @@ function mgFinish(msg) {
   toast(msg);
 }
 function leadMgDone(pid, ms) {
-  if (!mg || !isLead(mg) || mg.winner) return;
-  mg.winner = pid;
-  leadEndMg(`🏁 ${nameOf(pid)} wins ${mg.def.title} in ${(ms / 1000).toFixed(1)}s!`);
+  if (mg && isLead(mg)) mg.finishes.push({ name: nameOf(pid), ms });     // called in mgTick
+}
+function leadCallWinner() {
+  const best = mg.finishes.reduce((a, b) => b.ms < a.ms ? b : a);
+  leadEndMg(`🏁 ${best.name} wins ${mg.def.title} in ${(best.ms / 1000).toFixed(1)}s!`);
 }
 function leadCoin(pid, i, gen) {
   if (!mg || !isLead(mg) || mg.phase !== 'run' || mg.def.t !== 'scatter') return;
   if (!mg.coins[i] || gen !== mg.gen[i]) return; // a stale claim on an already-grabbed coin
   const [x, z] = coinRespawnSpot();
-  sesSend(mg, { t: 'coinGot', i, id: pid, x: +x.toFixed(2), z: +z.toFixed(2) });
+  sesSend(mg, { t: 'coinGot', i, gen, id: pid, x: +x.toFixed(2), z: +z.toFixed(2) });
   coinTaken(i, pid);
   coinRespawn(i, x, z);
 }
@@ -1987,6 +1994,7 @@ function coinTaken(i, id) {
 function mgCountingDown() { return !!mg && mg.phase === 'count'; }
 function mgTick(dt) {
   if (!mg) return;
+  if (mg.finishes.length && isLead(mg) && sureOfHost(mg)) { leadCallWinner(); return; }
   if (mg.phase === 'count') {
     const prev = Math.ceil(mg.cd);
     mg.cd = (mg.goAt - performance.now()) / 1000;   // by the clock: frame times are cut short on a slow device
@@ -2026,7 +2034,7 @@ function mgTick(dt) {
   } else {
     // everyone runs the clock for the "30 seconds left" calls; the lead ends the round
     mg.callClock = mg.def.dur - (performance.now() - mg.t0) / 1000;
-    if (mg.callClock <= 0 && isLead(mg)) { leadEndCoins(); return; }
+    if (mg.callClock <= 0) { if (isLead(mg) && sureOfHost(mg)) leadEndCoins(); return; }
     if (mg.callClock <= mg.nextCall && mg.nextCall > 0) {
       toast(`${mg.nextCall} seconds left — ${mg.myScore} coin${mg.myScore === 1 ? '' : 's'}!`);
       mg.nextCall = mg.nextCall > 10 ? 10 : mg.nextCall > 5 ? 5 : mg.nextCall - 1;
@@ -2482,7 +2490,7 @@ function mpUpdate(dt) {
       rp.av.group.position.set(rp.cur.x, 0, rp.cur.z);
       rp.av.group.rotation.y = rp.cur.yaw + Math.PI;
       rp.swimT = (rp.swimT || 0) + dt;
-      swimPose(rp.av, rp.swimT, POOL.surface);
+      swimPose(rp.av, rp.swimT, POOL.surface, flipSeen(rp, t.fl, dt));
     } else if (t.m === 4 && boat.crew.includes(rp.id) && (!rowing || boat.aboard)) {
       // in their seat, facing the stern, everyone pulling together
       seatRower(rp.av, boat.four, boat.crew.indexOf(rp.id), true);

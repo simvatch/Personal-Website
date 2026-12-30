@@ -157,6 +157,7 @@ function sendShow(dt) {
       const o = f.mesh || f.av.group, w = f.av ? [...f.av.legs, ...f.av.arms].map(m => r2(m.rotation.x)) : [];
       const at = f.av && f.av.swim, p = at ? [at.x, 0, at.z, at.yaw] : [o.position.x, o.position.y, o.position.z, o.rotation.y];
       return { i: f.no, tm: f.team, p: p.map(r2), w,
+               fl: f.flip ? Math.max(0.01, r2(f.flip)) : undefined,
                b: f.ball ? [r2(f.bx), r2(f.bz)] : undefined,
                h: f.kit ? +(f.nocked || f.kit).visible : undefined };   // an arrow or a javelin still in hand
     }) };
@@ -275,11 +276,11 @@ function specTick(dt) {
     for (const a of s.ai.values()) {
       const o = a.mesh || a.av.group, j = a.seen ? k : 1;
       a.seen = true;
-      trackPlay(a.track, clock.oldTime, dt);
+      const e = trackPlay(a.track, clock.oldTime, dt);
       const at = a.track.out;
       o.position.set(at[0], at[1], at[2]);
       o.rotation.y = at[3];
-      if (s.ev.mode === 'swim') swimPose(a.av, a.walk += dt, POOL.surface);      // only where they are is sent
+      if (s.ev.mode === 'swim') swimPose(a.av, a.walk += dt, POOL.surface, flipSeen(a, e.fl, dt));      // only where they are is sent
       else if (a.av) {
         [...a.av.legs, ...a.av.arms].forEach((m, i) => { m.rotation.x = at[4 + i]; });
         clearHead(a.av);

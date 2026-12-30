@@ -53,7 +53,7 @@ function animate() {
 
   const locked = !paused && document.pointerLockElement === renderer.domElement;
   const it = locked ? nearestInteract() : null;
-  promptEl.style.display = it ? 'block' : 'none';
+  promptEl.style.display = it && it.label ? 'block' : 'none';     // (a stroke of the oars has its own bar)
   if (it) promptEl.textContent = padWords(it.label);
 
   if (locked) {
@@ -147,6 +147,7 @@ function animate() {
   camera.rotation.set(0, 0, 0);
   camera.rotateY(yaw);
   camera.rotateX(pitch);
+  swimRoll();
 
   natureTick(dt);
   watchfireTick(dt);

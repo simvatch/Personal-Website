@@ -76,6 +76,23 @@ function sesTo(pid, m) {
 }
 function sesAll(s, m) { for (const pid of s.party ? s.party.slice() : [...s.invited]) sesTo(pid, { ...m, sid: s.sid }); }
 
+// Football: who is on which side. Everyone may pick one on the invitation, five
+// at most to a side, and sees what the others have picked.
+const hasTeams = s => s.kind === 'comp' && eventById(s.id).kind === 'goals';
+const onSide = (s, k) => [...s.invited].filter(p => s.teams[p] === k).length;
+function teamList(s) {
+  if (!hasTeams(s)) return undefined;
+  return [...s.invited].map(id => ({ id, name: nameOf(id), team: s.teams[id] === undefined ? null : s.teams[id], ready: s.ready.includes(id) }));
+}
+// Whoever did not pick goes to the smaller side. With no AI to make up the other
+// team, the last to be ready changes sides rather than have nobody to play.
+function settleTeams(s) {
+  const n = [0, 0], teams = {};
+  for (const p of s.party) if (s.teams[p] !== undefined) n[teams[p] = s.teams[p]]++;
+  for (const p of s.party) if (teams[p] === undefined) n[teams[p] = n[1] < n[0] ? 1 : 0]++;
+  if (!s.opts.useAI && s.party.length > 1 && !(n[0] && n[1])) teams[s.party[s.party.length - 1]] = n[0] ? 1 : 0;
+  return teams;
+}
 function hostOpen(pid, d, again) {
   const { kind, id } = d;
   if (kind === 'mg' ? !minigames[id] : !eventById(id)) return;
@@ -85,7 +102,8 @@ function hostOpen(pid, d, again) {
   // everyone with nothing on is asked along; the rest are left to it
   const others = again ? again.party.filter(p => p !== pid) : ['host', ...remotePlayers.keys()].filter(p => p !== pid && !playerBusy(p));
   const s = { sid: ++sesNo, kind, id, opts: d.opts || {}, by: pid, key: room.key, court: room.court,
-              max: placeOf(kind, id).max, invited: new Set([pid, ...others]), ready: [], party: null, deadline: 0 };
+              max: placeOf(kind, id).max, invited: new Set([pid, ...others]), ready: [], party: null, deadline: 0,
+              teams: { ...(again && again.teams) } };      // the same sides again, until they pick otherwise
   if (kind === 'mg' && s.invited.size < 2) {
     if (again) { sesTo(pid, { t: 'sesEnd', sid: again.sid, msg: 'Nobody left to race against.' }); return; }
     tellPlayer(pid, 'Everyone else is busy — minigames need at least 2 players.');
@@ -93,7 +111,7 @@ function hostOpen(pid, d, again) {
   }
   sessions.set(s.sid, s);
   sesAll(s, { t: 'sesGo', kind, id, opts: s.opts, by: nameOf(pid), max: s.max, tot: Math.min(s.max, s.invited.size),
-              old: d.old });
+              old: d.old, who: teamList(s) });
 }
 function hostRelease(s, pid, msg) {
   s.invited.delete(pid);
@@ -126,17 +144,18 @@ function hostCheck(s) {
   }
   if (s.ready.length === s.invited.size || late) { hostStart(s); return; }
   sesAll(s, { t: 'sesN', n: s.ready.length, tot: Math.min(s.max, s.invited.size),
-              left: s.deadline ? Math.ceil((s.deadline - Date.now()) / 1000) : 0 });
+              left: s.deadline ? Math.ceil((s.deadline - Date.now()) / 1000) : 0, who: teamList(s) });
 }
 function hostStart(s) {
   for (const pid of [...s.invited])
     if (!s.ready.includes(pid)) hostRelease(s, pid, `${activityName(s.kind, s.id)} started without you.` + (s.kind === 'comp' ? ' You can watch from the side.' : ''));
   s.party = s.ready.slice();
   s.lead = s.party.includes('host') ? 'host' : s.party[0];
+  if (hasTeams(s)) s.teams = settleTeams(s);
   // a derby only uses horses nobody else is out riding
   const ridden = h => h.rider && !s.party.includes(h.rider);
   sesAll(s, { t: 'sesStart', order: s.party, lead: s.lead, seed: (Math.random() * 1e9) | 0, wait: 4000,
-              court: s.court, horses: horses.map((h, i) => i).filter(i => !ridden(horses[i])) });
+              court: s.court, teams: hasTeams(s) ? s.teams : undefined, horses: horses.map((h, i) => i).filter(i => !ridden(horses[i])) });
 }
 // Somebody turned it down, walked out or lost their connection
 function hostLeave(s, pid) {
@@ -156,6 +175,7 @@ function hostLeave(s, pid) {
 function hostSesDrop(pid) { for (const s of [...sessions.values()]) hostLeave(s, pid); }
 function hostSesMsg(pid, d) {
   if (d.t === 'sesReq') { hostOpen(pid, d); return; }
+  if (d.t === 'sesPing') { sesTo(pid, { t: 'sesPong', n: d.n }); return; }     // (see sureOfHost)
   const s = sessions.get(d.sid);
   if (!s) { if (d.t === 'sesRdy') sesTo(pid, { t: 'sesEnd', sid: d.sid, msg: 'Too late — that one is over.' }); return; }
   if (!(s.party ? s.party.includes(pid) : s.invited.has(pid))) return;
@@ -164,6 +184,12 @@ function hostSesMsg(pid, d) {
       if (s.party || s.ready.includes(pid)) break;
       s.ready.push(pid);
       if (!s.deadline) s.deadline = Date.now() + SES_WAIT * 1000;
+      hostCheck(s);
+      break;
+    case 'sesTeam':
+      if (s.party || !hasTeams(s) || s.ready.includes(pid) || (d.team !== 0 && d.team !== 1)) break;
+      if (s.teams[pid] === d.team || onSide(s, d.team) >= 5) break;
+      s.teams[pid] = d.team;
       hostCheck(s);
       break;
     case 'sesQuit': hostLeave(s, pid); break;
@@ -187,7 +213,7 @@ function hostSesMsg(pid, d) {
       if (d.m.t === 'fb' && !s.party.includes('host')) followBall(d.m);   // so onlookers see the match
       if (d.m.t === 'compFx') hostShowFx(s, pid, d.m);
       for (const to of d.lead ? [s.lead] : s.party)
-        if (to === 'host') { if (pid !== 'host') sesData(d.m, pid, d.sid); }
+        if (to === 'host') { if (pid !== 'host' || d.lead) sesData(d.m, pid, d.sid); }   // (a new host may referee what it told the old one)
         else if (to !== pid) sesTo(to, { t: 'sd', sid: d.sid, from: pid, m: d.m });
       break;
   }
@@ -222,7 +248,34 @@ function introStatus(w) {
   const el = document.getElementById(w.kind === 'mg' ? 'mgIntroStatus' : 'compIntroStatus');
   el.textContent = `${w.n || 0}/${w.tot} players ready` + (w.max < 8 ? ` · room for ${w.max}` : '') +
                    (w.left ? ` · starts in ${w.left}s` : '');
+  if (w.kind === 'comp') showTeams(w);
 }
+// ---- the sides, on the football invitation ----
+const teamBtns = [0, 1].map(k => document.getElementById('compTeam' + k));
+function showTeams(w) {
+  document.getElementById('compTeams').style.display = w.who ? 'block' : 'none';
+  if (!w.who) return;
+  const label = p => (p.id === myId() ? 'You' : p.name) + (p.ready ? ' ✓' : '');
+  teamBtns.forEach((b, k) => {
+    const side = w.who.filter(p => p.team === k), mine = side.some(p => p.id === myId());
+    b.style.background = TEAM_KIT[k].shirt;
+    b.textContent = `${mine ? '✓ ' : ''}${TEAM_KIT[k].name} ${side.length}/5`;
+    b.classList.toggle('on', mine);
+    b.setAttribute('aria-pressed', mine);
+    b.disabled = side.length >= 5 && !mine;
+    const list = document.getElementById('compSide' + k);
+    list.textContent = '';
+    for (const p of side) list.appendChild(document.createElement('div')).textContent = label(p);
+  });
+  const none = w.who.filter(p => p.team === null);
+  document.getElementById('compNoSide').textContent = none.length ? `Not picked yet: ${none.map(label).join(', ')}` : '';
+  document.getElementById('compSideNote').textContent = w.opts.useAI ? 'AI players fill the empty places.' : 'No AI players, so each side needs somebody.';
+}
+teamBtns.forEach((b, team) => b.addEventListener('click', () => {
+  const w = SES.wait;
+  if (navEl !== b) b.blur();                 // so that Enter still means Ready after a click
+  if (w && w.who && introEl(w).style.display === 'block') sesAsk({ t: 'sesTeam', sid: w.sid, team });
+}));
 function sesReady() {
   const w = SES.wait;
   if (!w || introEl(w).style.display !== 'block') return;
@@ -258,7 +311,7 @@ function sesOnMsg(d) {
     case 'sesN':
       if (!w) break;
       if (introEl(w).style.display !== 'block' && d.n !== w.n) toast(`Waiting for the others... ${d.n}/${d.tot} players ready`);
-      Object.assign(w, { n: d.n, tot: d.tot, left: d.left });
+      Object.assign(w, { n: d.n, tot: d.tot, left: d.left, who: d.who });
       introStatus(w);
       break;
     case 'sesStart': {
@@ -282,6 +335,7 @@ function sesOnMsg(d) {
     case 'sesPaused':
       if (c) compSetPaused(d.on, d.by); else if (g) mgSetPaused(d.on, d.by);
       break;
+    case 'sesPong': HAND.pong = Math.max(HAND.pong, d.n); break;
     case 'sd': sesData(d.m, d.from, d.sid); break;
   }
 }
@@ -301,7 +355,7 @@ function sesData(m, from, sid) {
     switch (m.t) {
       case 'mgDone': leadMgDone(from, m.ms); break;
       case 'mgCoin': leadCoin(from, m.i, m.gen); break;
-      case 'coinGot': coinTaken(m.i, m.id); coinRespawn(m.i, m.x, m.z); break;
+      case 'coinGot': if (m.gen === mg.gen[m.i]) { coinTaken(m.i, m.id); coinRespawn(m.i, m.x, m.z); } break;
       case 'mgEnd': mgFinish(m.msg); break;
     }
   }

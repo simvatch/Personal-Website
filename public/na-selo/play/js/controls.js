@@ -276,7 +276,7 @@ const PAD = { index: null, sony: false, was: [], jump: false, dir: '', next: 0, 
 function padName(b) { return (PAD.sony ? ['✕', '○', '□', '△'] : ['A', 'B', 'X', 'Y'])[b]; }
 function padWords(s) {
   if (inputMode !== 'pad') return s;
-  return s.replace(/W \/ S/g, 'Stick up / down').replace(/A \/ D/g, 'left / right').replace('W A S D', 'Left stick')
+  return s.replace(/W \/ S/g, 'Stick up / down').replace(/A \/ D/g, 'left / right').replace('W A S D', 'Left stick').replace('hold S ', 'hold the stick down ')
     .replace('Arrow keys and Enter', `D-pad and ${padName(0)}`).replace('Enter when', `${padName(0)} when`)
     .replace(/\bSpace\b/g, padName(0)).replace(/\bQ\b/g, padName(3)).replace(/\bE\b/g, padName(2));
 }
@@ -341,7 +341,7 @@ function padTick(dt) {
     if (!now[0]) PAD.jump = false;
     keys.Space = PAD.jump;
     if (hit(3)) touchPress('KeyQ');
-    if (hit(2) || (hit(7) && !steering)) touchPress('KeyE');
+    if (hit(2) || (hit(7) && (!steering || rowing))) touchPress('KeyE');
     else if (hit(8) || hit(9)) {
       if (pausableKind()) touchPress('KeyX');
       else openMenu();

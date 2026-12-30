@@ -29,6 +29,74 @@ function strokeAt(p, out = {}) {
 }
 const HANGING = new THREE.Vector3(0, -1, 0);
 
+// ---------- your own stroke ----------
+// E takes one stroke, and the moment to press it is as the blades come back round to
+// the catch. In time, it is a full stroke; too soon, a short one that checks the boat;
+// too late, and she has been slowing down while you waited.
+const ROWER = {
+  pull: 7.1, drag: 0.5,            // how hard a stroke pulls, and how the water slows her
+  top: 6.4,
+  windows: { easy: 0.2, medium: 0.16, hard: 0.13 },    // seconds either side of the catch that count as in time
+  hold: 0.955,                     // where the blades wait: just above the water at the catch
+  span: 1.25,                      // how much of a stroke the bar shows: the catch is at 1
+  u: 2, power: 1, streak: 0, say: '', good: false, said: 0,    // u: how far through the stroke, 1 being the next catch
+};
+function rowReset() { Object.assign(ROWER, { u: 2, power: 1, streak: 0, say: '', said: 0 }); }
+function rowTime() { return 1.2 - 0.04 * Math.max(0, boat.speed); }     // a stroke is quicker as she gets going
+function rowWindow() { return ROWER.windows[boatRacing() ? COMP.on.diff : 'easy'] || ROWER.windows.medium; }
+function rowStroke() {
+  const R = ROWER;
+  if (R.u < STROKE.drive || moveForward() < -0.35) return;              // still in the last one, or backing down
+  const off = (R.u - 1) * rowTime(), w = rowWindow();
+  if (R.u > 1 && boat.speed < 1) {                                      // off from a standstill, whenever you like
+    R.power = 1; R.u = R.hold - 1; R.say = ''; R.streak = 0;
+    return;
+  }
+  R.said = 0.9;
+  R.good = Math.abs(off) <= w;
+  if (R.good) {
+    const best = Math.abs(off) < w * 0.4;
+    R.power = best ? 1.08 : 1;
+    R.streak++;
+    R.say = (best ? 'Perfect!' : 'Good') + (R.streak > 1 ? ` ×${R.streak}` : '');
+    R.u = Math.min(R.u, R.hold) - 1;                                    // the blades finish coming round first
+  } else if (off < 0) {
+    const back = (R.u - STROKE.drive) / (1 - STROKE.drive);             // in from where the blades had got to
+    R.power = 0.3 + 0.5 * back;
+    R.u = STROKE.drive * (1 - back);
+    boat.speed *= 0.9;
+    R.streak = 0; R.say = 'Too early!';
+  } else {
+    R.power = 0.8; R.u = R.hold - 1;
+    R.streak = 0; R.say = 'Too late!';
+  }
+}
+// What the stroke does to the speed. throttle: only backing down counts, held as before
+function rowSpeed(throttle, dt) {
+  const R = ROWER;
+  R.said -= dt;
+  if (throttle < -0.35) { R.u = 2; R.streak = 0; boat.speed = Math.max(Math.min(-2, boat.speed), boat.speed + throttle * 3.2 * dt); return; }
+  R.u = Math.min(9, R.u + dt / rowTime());
+  if (R.u >= 0 && R.u < STROKE.drive) boat.speed += ROWER.pull * R.power * (1 + 0.5 * (1 - boat.speed / 5.5)) * dt;
+  boat.speed -= boat.speed * R.drag * dt + Math.sign(boat.speed) * Math.min(Math.abs(boat.speed), 0.1 * dt);
+  boat.speed = Math.min(R.top, boat.speed);
+}
+// The bar under the mirror: the marker runs along it, and E belongs in the green
+const rowBarEl = document.getElementById('rowBar'), rowSayEl = document.getElementById('rowSay');
+const rowGreenEl = rowBarEl.querySelector('.green'), rowMarkEl = rowBarEl.querySelector('.mark');
+function drawRowBar(on) {
+  rowBarEl.style.display = on ? 'block' : 'none';
+  if (!on) return;
+  const R = ROWER, M = rowMirror, w = rowWindow() / rowTime() / R.span * 100, waiting = R.u > 1 && boat.speed < 1;
+  rowBarEl.style.top = `${(M.top + M.w / 3.4) * innerHeight + 8}px`;
+  rowGreenEl.style.left = `${100 / R.span - w}%`;
+  rowGreenEl.style.width = `${w * 2}%`;
+  rowMarkEl.style.left = `${Math.max(0, Math.min(1, R.u / R.span)) * 100}%`;
+  const said = R.said > 0 && R.say, say = said || padWords(waiting ? 'Press E to row' : 'E in the green');
+  if (rowSayEl.textContent !== say) rowSayEl.textContent = say;
+  rowBarEl.className = said ? (R.good ? 'good' : 'bad') : '';
+}
+
 // Built plain, as the lower graphics levels draw it: models.js has the real one
 const shellMat = { hull: new THREE.MeshLambertMaterial({ color: 0xf4f4f0 }), dark: new THREE.MeshLambertMaterial({ color: 0x24262b, side: THREE.DoubleSide }),
                    blade: new THREE.MeshLambertMaterial({ color: 0x1f5fae }) };
@@ -149,9 +217,12 @@ function rowingTick(dt) {
     if (own && !m.visible) continue;
     const heard = m === mine ? null : S.heard;
     S.heard = null;                    // said afresh every frame (see mpUpdate)
-    const pull = heard ? heard[1] : m === mine ? (inPlay() && !competitionCountdown() ? moveForward() : 0) : Math.abs(S.speed) > 0.5 ? Math.sign(S.speed) : 0;
+    const pull = heard ? heard[1] : m === mine ? (inPlay() && !competitionCountdown() ? (moveForward() < -0.35 ? -1 : ROWER.u < 1 ? 1 : 0) : 0) : Math.abs(S.speed) > 0.5 ? Math.sign(S.speed) : 0;
     if (own) S.used = m === boat.one ? 1 : Math.max(rowing || boat.crew.length ? 1 : 0, boat.crew.length);
-    if (pull) S.phase = (S.phase + dt * Math.sign(pull) * (0.36 + Math.abs(S.speed) * 0.06) + 1) % 1;   // backing down is the stroke in reverse
+    if (m === mine && pull >= 0) {                   // my own go just where my stroke is, and wait at the catch
+      const off = ROWER.hold - S.phase;
+      S.phase = ROWER.u < 1 ? (Math.min(ROWER.u, ROWER.hold) + 1) % 1 : (S.phase + (off - Math.round(off)) * Math.min(1, dt * 8) + 1) % 1;
+    } else if (pull) S.phase = (S.phase + dt * Math.sign(pull) * (0.36 + Math.abs(S.speed) * 0.06) + 1) % 1;   // backing down is the stroke in reverse
     if (heard) { const off = heard[0] - S.phase; S.phase = (S.phase + (off - Math.round(off)) * Math.min(1, dt * 8) + 1) % 1; }   // in time with them
     S.pull = pull;
     S.rest = Math.max(0, Math.min(1, S.rest + dt * (pull ? -3 : 1.6)));
@@ -186,7 +257,7 @@ function rowerEye() {
 // A rower cannot see ahead, so a small mirror at the top of the screen shows it.
 // The picture is not turned left for right: steer left and the bow goes left in it.
 const rowMirror = {
-  rt: new THREE.WebGLRenderTarget(16, 16), cam: new THREE.PerspectiveCamera(30, 3.4, 0.2, 260), wide: 0, turn: 0, glass: null,
+  rt: new THREE.WebGLRenderTarget(16, 16), cam: new THREE.PerspectiveCamera(30, 3.4, 0.2, 260), wide: 0, turn: 0, placed: 0, w: 0, top: 0, glass: null,
 };
 {
   const R = rowMirror;
@@ -225,8 +296,9 @@ function mirrorPlace(R) {
 function mirrorAhead() {
   const R = rowMirror, on = rowing && !(COMP.on && COMP.on.phase === 'intro');
   R.glass.visible = on;
+  if (on && R.placed++ % 20 === 0) mirrorPlace(R);
+  drawRowBar(on && haveOars());
   if (!on) { R.turn = R.placed = 0; return; }
-  if (R.placed++ % 20 === 0) mirrorPlace(R);
   // across the top of the view, whatever shape the screen is
   const z = 0.5, tall = Math.tan(camera.fov * Math.PI / 360) * z * 2, wide = tall * camera.aspect, w = R.w * tall, h = w / 3.4;
   R.glass.scale.set(w, h, 1);

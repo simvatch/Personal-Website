@@ -33,10 +33,10 @@ const EVENTS = [
     blurb: 'Five flights round the track. Space to clear them.' },
   { id: 'swim', venue: 'Pool', name: 'Freestyle Race', kind: 'race', mode: 'swim', aiPool: 3,
     path: [[POOL_WATER.x0 + 1.5, POOL.z], [POOL_WATER.x1 - 1.5, POOL.z]], laps: 2, lanes: 2.4, marked: 5,
-    blurb: 'Two lengths of the pool. Everyone in the water.' },
+    blurb: 'Two lengths of the pool. To turn, press E just before you touch the wall: too early or too late costs you time.' },
   { id: 'regatta', venue: 'Rowing', name: 'Regatta', kind: 'race', mode: 'boat', aiPool: 3,
     path: [[LAKE.x - ROW.half, LAKE.z], [LAKE.x + ROW.half, LAKE.z]], laps: 1, lanes: ROW.gap, marked: ROW.lanes,
-    blurb: 'The length of the lake, a marked lane each.' },
+    blurb: 'The length of the lake, a marked lane each. Press E in the green for every stroke: too early or too late and the boat slows down.' },
   { id: 'derby', venue: 'Racecourse', name: 'The Park Derby', kind: 'race', mode: 'horse', aiPool: 3,
     oval: { x: HTRACK.x, z: HTRACK.z, rx: HTRACK.rx, rz: HTRACK.rz, w: HTRACK.w }, laps: 1, lanes: 4,
     blurb: 'One circuit of the turf. Take a horse from the stables first.' },
@@ -599,7 +599,7 @@ function compLaunch(w, d) {
   const ev = eventById(w.id), { sets, useAI, diff } = w.opts;
   COMP.on = { ev, sets: cleanSets(sets), setNo: 1, target: askedGoals(w.opts), useAI, diff: DIFFICULTY[diff] ? diff : 'medium', shared: true, field: [],
               phase: 'intro', t: 3.99, results: [], wins: {}, standings: {}, elapsed: 0,
-              sid: d.sid, lead: d.lead, party: d.order, court: d.court, horses: d.horses, rng: mulberry(d.seed) };
+              sid: d.sid, lead: d.lead, party: d.order, teams: d.teams, court: d.court, horses: d.horses, rng: mulberry(d.seed) };
   buildField();
   compBegin(d.wait);
 }
@@ -653,9 +653,15 @@ function buildField() {
   const humans = c.field.length;
   const want = c.useAI || humans < 2 ? Math.max(ev.aiPool + 1, humans) : humans;
   // for a team game, split the field before building so each side gets its kit
-  const teamGame = ev.kind === 'goals';
+  // (people are where they picked on the invitation, and the AI even it up)
+  const teamGame = ev.kind === 'goals', side = [0, 0];
+  if (teamGame) c.field.forEach((f, i) => {
+    const pick = c.teams && c.teams[f.isMe ? myId() : f.peer];
+    side[f.team = pick === undefined ? i % 2 : pick]++;
+  });
   for (let i = 0; humans + i < want; i++) {
-    const team = teamGame ? (humans + i) % 2 : undefined;
+    const team = teamGame ? (side[1] < side[0] ? 1 : 0) : undefined;
+    if (teamGame) side[team]++;
     const ai = makeAIRacer(i, ev, team, diffOf(c));
     if (teamGame) ai.team = team;
     c.field.push(ai);
@@ -722,6 +728,8 @@ function placeOnStartLine() {
     f.startX = start.x + nx * off;
     f.startZ = start.z + nz * off;
     f.progress = 0;
+    f.turned = false; f.flip = 0;              // the turn in the pool
+    if (f.isMe) SWIM.flip = null;
     f.heading = Math.atan2(start.dx, start.dz);
     if (f.isMe) {
       const facing = Math.atan2(start.dx, start.dz);
@@ -1062,11 +1070,30 @@ function racerSpeed(ev) {
   if (ev.mode === 'swim') return 3.6;       // so that on Hard they push a good swimmer (see SWIM.top)
   return PLAYER.speed;
 }
+// Nobody in the pool is on the way back until they have made their turn at the wall
+function swumTo(c, f, d) {
+  if (c.ev.mode !== 'swim') return d;
+  const [[ax, az], [bx, bz]] = c.path, wall = Math.hypot(bx - ax, bz - az);
+  return f.turned ? Math.max(d, wall) : Math.min(d, wall - 1.01);     // (pathProgress looks at the way back from a metre off)
+}
+// An AI swimmer's step along the course. The turn takes them as long as it takes you.
+function aiSwum(c, f, step, dt) {
+  const [[ax, az], [bx, bz]] = c.path, wall = Math.hypot(bx - ax, bz - az);
+  if (f.flip) {
+    f.flip += dt / TURN.time;
+    if (f.flip >= 1) { f.flip = 0; f.heading += Math.PI; }
+    else if (f.flip < 0.7) step = 0;
+  } else if (!f.turned && f.progress + step >= wall) {
+    f.turned = true; f.flip = 0.001;
+    return wall;
+  }
+  return f.progress + step;
+}
 function swimOn(f, x, z, dt) {
   f.av.group.position.set(x, 0, z);
   f.av.group.rotation.y = f.heading;
   f.walk += dt;
-  swimPose(f.av, f.walk, POOL.surface);
+  swimPose(f.av, f.walk, POOL.surface, f.flip);
 }
 // The AI clear the hurdles just as you do. It is only for show: their pace stays the same.
 function hopHurdle(f, ev) {
@@ -1089,21 +1116,27 @@ function updateRace(dt) {
       continue;
     }
     if (f.isMe) {
-      f.progress = Math.max(f.progress, pathProgress(path, pos.x, pos.z, f.progress));
+      f.progress = Math.max(f.progress, swumTo(c, f, pathProgress(path, pos.x, pos.z, f.progress)));
     } else if (f.rp) {
       if (f.gone) continue;
       // their own device calls the finish (see applyCompUp)
+      if (f.rp.tgt && f.rp.tgt.tn) f.turned = true;
       f.progress = Math.min(c.dist - 0.1,
-        Math.max(f.progress, pathProgress(path, f.rp.cur.x, f.rp.cur.z, f.progress)));
+        Math.max(f.progress, swumTo(c, f, pathProgress(path, f.rp.cur.x, f.rp.cur.z, f.progress))));
       // (their boat is moved by mpUpdate, with everything else of theirs)
     } else {
       // AI runs the line at its own pace, with a little ebb and flow
       const wobble = 1 + Math.sin(c.elapsed * 1.3 + f.pace * 9) * 0.06;
-      f.progress += base * f.racePace * wobble * dt;
+      const step = base * f.racePace * wobble * dt;
+      f.progress = ev.mode === 'swim' ? aiSwum(c, f, step, dt) : f.progress + step;
       const p = raceLine(ev, path, f.progress);
       let px = p.x + p.nx * f.lane, pz = p.z + p.nz * f.lane;
       [px, pz] = keepOnOval(ev, px, pz);
-      const turn = turnBy(Math.atan2(p.dx, p.dz) - f.heading);          // half a second to turn at the wall
+      if (f.flip) {                                                     // up to the wall and off it again
+        const near = 0.5 * Math.sin(Math.PI * f.flip);
+        px += Math.sin(f.heading) * near; pz += Math.cos(f.heading) * near;
+      }
+      const turn = f.flip ? 0 : turnBy(Math.atan2(p.dx, p.dz) - f.heading);
       const heading = f.heading += Math.max(-6 * dt, Math.min(6 * dt, turn));
       if (ev.mode === 'horse') placeHorse(f.mesh, px, 0, pz, heading);
       else if (f.mesh) {
@@ -1129,7 +1162,10 @@ function updateRace(dt) {
         const set = c.setNo, at = f.done, crossed = () => {
           if (COMP.on !== c || c.setNo !== set) return;    // all over already: the result says it
           const ahead = c.field.filter(o => o !== f && o.done !== null && o.done < at).length;
-          toast(`Finished ${ordinal(ahead + 1)} in ${at.toFixed(1)}s`);
+          // nothing heard since: the host may have gone, and other finishes with it
+          const quiet = HAND.on || HAND.settling || HAND.expect || (net.mode === 'client' && performance.now() - HAND.heard > 600);
+          if (c.shared && quiet) toast(`Finished in ${at.toFixed(1)}s`);
+          else toast(`Finished ${ordinal(ahead + 1)} in ${at.toFixed(1)}s`);
         };
         // neck and neck, somebody else's finish may still be on its way here
         if (c.shared) setTimeout(crossed, 700); else crossed();
@@ -1151,7 +1187,7 @@ function ordinal(n) {
 // In a shared fixture the lead calls every round, so all the boards agree.
 function finishSet() {
   const c = COMP.on;
-  if (!isLead(c)) return;
+  if (!isLead(c) || !sureOfHost(c)) return;      // (it is asked again every frame)
   let order = c.results.length ? c.results : rankByScore();
   if (c.ev.kind === 'race')
     order = rankRace(c);
@@ -2213,7 +2249,7 @@ function kickoff() {
   const c = COMP.on;
   c.goals = { us: 0, them: 0 };
   const ai = [[], []], people = [0, 0];
-  c.field.forEach((f, i) => { f.team = i % 2; if (f.isAI) ai[f.team].push(f); });   // the same split on every device: evens Reds, odds Blues
+  for (const f of c.field) if (f.isAI) ai[f.team].push(f);      // (the sides were settled in buildField)
   const human = ai.map((l, t) => c.field.some(f => !f.isAI && f.team === t));
   c.field.forEach(f => {
     if (!f.isAI) { f.home = FOOT_HUMAN_HOME[(people[f.team]++ + (ai[f.team].length === 3 ? 1 : 0)) % 5]; return; }   // three have a front man of their own
@@ -2687,13 +2723,14 @@ function updateGoals(dt) {
   // with a different score. A client instead just glides its own ball and
   // forwards toward whatever the host broadcasts (see followMatch).
   if (!isLead(c)) { followMatch(c, dt); return; }
-  footMatch(c, dt);
+  if (!c.goals.full) footMatch(c, dt);         // no more goals once it is over
   const reached = c.goals.us >= c.target || c.goals.them >= c.target;
   if (reached || c.elapsed >= footTime(c)) {
     const mates = c.field.filter(f => f.team === 0);
     const opp = c.field.filter(f => f.team === 1);
     mates.forEach(f => f.score = c.goals.us);
     opp.forEach(f => f.score = c.goals.them);
+    c.goals.full = true;
     c.results = c.goals.us >= c.goals.them ? [...mates, ...opp] : [...opp, ...mates];
     finishSet();
   }
@@ -2784,9 +2821,23 @@ function startRally(to, from) {
     tx = TCOURT.x + (compRand() < 0.6 ? away : -away) * (corner ? 5.2 : 1.6 + compRand() * 2.6);
     deep = corner ? TENNIS_SHORT : 5.5 + compRand() * 5;
   }
-  setRally([x, z, tx, TCOURT.z + deep * side, to]);
-  sesSend(c, { t: 'tn', s: c.setNo, r: [x, z, c.rally.tx, c.rally.tz, to],
-                    pts: c.game.pts, games: c.game.games });
+  playShot([x, z, tx, TCOURT.z + deep * side, to]);
+}
+function playShot(shot) {
+  const c = COMP.on;
+  setRally(shot);
+  sesSend(c, { t: 'tn', s: c.setNo, r: shot, pts: c.game.pts, games: c.game.games });
+}
+// If the host goes, the other player neither sees this shot nor is seen to run for it.
+// So just before it lands the referee makes sure that the host is there; if not, the
+// ball waits for the new one, and the same shot is played again for both of them.
+function shotSeen(c, r) {
+  if (r.seen || r.t < r.flight - 0.35) return true;
+  if (HAND.on || HAND.settling || HAND.expect) r.again = true;
+  if (!sureOfHost(c)) return false;
+  if (r.again) playShot([r.x, r.z, r.tx, r.tz, r.to]);
+  else r.seen = true;
+  return !r.again;
 }
 function tennisBallMesh() {
   return newLook(new THREE.Group().add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
@@ -2854,6 +2905,7 @@ function updateRally(dt) {
   if (!c.game) placeTennis();
   const referee = isLead(c);
   const pair = c.game.pair.map(i => c.field[i]);
+  if (c.game.over) { if (referee) finishSet(); return; }
   if (referee) {
     const quit = pair.findIndex(f => f.gone);
     if (quit >= 0) { c.game.games[1 - quit] = 4; endTennisSet(); return; }
@@ -2863,10 +2915,12 @@ function updateRally(dt) {
   const r = c.rally;
   if (!r) return;
   r.t += dt;
+  const seen = !referee || shotSeen(c, r);
+  if (c.rally !== r) return;                       // played again
   const k = Math.min(1, r.t / r.flight);
   const x = r.x + (r.tx - r.x) * k, z = r.z + (r.tz - r.z) * k;
   c.ballMesh.position.set(x, 0.3 + Math.sin(k * Math.PI) * 1.9, z);
-  if (k < 1) return;
+  if (k < 1 || !seen) return;
   // the ball has landed on someone's side: were they there to send it back?
   const f = pair[r.to], at = entrantAt(f);
   const reach = Math.hypot(at.x - r.tx, at.z - r.tz);
@@ -2900,6 +2954,7 @@ function endTennisSet() {
   c.results = [c.field[g.pair[w]], c.field[g.pair[1 - w]]];
   if (c.ballMesh) { scene.remove(c.ballMesh); c.ballMesh = null; }
   c.rally = null;
+  g.over = true;
   finishSet();
 }
 function point(k) {
