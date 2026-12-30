@@ -1694,25 +1694,211 @@ for (const L of lampDefs) {
     '#00000#0#00000#',
     '###############',
   ];
-  const hedgeMat = new THREE.MeshLambertMaterial({ color: 0x2e6b30 });
   const CELL = 2, X0 = 38, Z0 = -36; // north-west corner; entrance faces the village
+  const isHedge = (r, c) => rows[r]?.[c] === '#';
+  // the walls you cannot walk through: one per straight run of hedge
   for (let r = 0; r < rows.length; r++) {
     let run = -1;
     for (let col = 0; col <= rows[r].length; col++) {
-      const isHedge = col < rows[r].length && rows[r][col] === '#';
-      if (isHedge && run < 0) run = col;
-      if (!isHedge && run >= 0) {
+      if (isHedge(r, col)) { if (run < 0) run = col; }
+      else if (run >= 0) {
         const len = col - run;
-        const hx = X0 + (run + len / 2) * CELL, hz = Z0 - (r + 0.5) * CELL;
-        const hedge = new THREE.Mesh(new THREE.BoxGeometry(len * CELL, 2.4, CELL), hedgeMat);
-        hedge.position.set(hx, 1.2, hz);
-        hedge.castShadow = hedge.receiveShadow = true;
-        scene.add(hedge);
-        addObstacle(hx, hz, len * CELL / 2, CELL / 2, 0, 2.4);
+        addObstacle(X0 + (run + len / 2) * CELL, Z0 - (r + 0.5) * CELL, len * CELL / 2, CELL / 2, 0, 2.4);
         run = -1;
       }
     }
   }
+
+  // ---- how it looks: all the hedges are one mesh, all the paths another ----
+  let seed = 7315;                   // seeded, so the maze looks alike for everyone
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const paint = (size, base, draw) => {
+    const cv = Object.assign(document.createElement('canvas'), { width: size, height: size }), c = cv.getContext('2d');
+    if (base) { c.fillStyle = base; c.fillRect(0, 0, size, size); }
+    // whatever crosses an edge is drawn again on the far side, so the picture tiles
+    draw(c, (x, y, reach, one) => {
+      for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
+        if (x + dx < -reach || x + dx > size + reach || y + dy < -reach || y + dy > size + reach) continue;
+        c.save(); c.translate(x + dx, y + dy); one(); c.restore();
+      }
+    });
+    const map = new THREE.CanvasTexture(cv);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 8;
+    return map;
+  };
+  // small pointed leaves, layer upon layer, the last ones the lightest
+  const foliage = (c, tiled, layers, size = 512, keep = () => true) => {
+    for (const [n, light, sat, len] of layers) for (let i = 0; i < n; i++) {
+      const turn = rnd() * 6.28, l = len * (0.75 + rnd() * 0.5), w = l * 0.36;
+      const hue = 98 + rnd() * 28, li = light + rnd() * 7 - 3, x = rnd() * size, y = rnd() * size;
+      if (!keep(x, y)) continue;
+      tiled(x, y, l, () => {
+        c.rotate(turn);
+        for (const s of [1, -1]) {   // the two halves of a leaf catch the light differently
+          c.fillStyle = `hsl(${hue} ${sat}% ${li + s * 2.5}%)`;
+          c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(0, s * w * 2, l, 0); c.fill();
+        }
+      });
+    }
+  };
+  // the inside of the hedge: shade, bare twigs and a few leaves
+  const inside = paint(512, '#0f1c10', (c, tiled) => {
+    foliage(c, tiled, [[700, 17, 27, 15]]);
+    c.lineCap = 'round';
+    for (let i = 0; i < 90; i++) {
+      const lean = rnd() * 1.6 - 0.8, l = 40 + rnd() * 60, bend = rnd() * 30 - 15, wide = 2 + rnd() * 4, li = 22 + rnd() * 16;
+      tiled(rnd() * 512, rnd() * 512, l + 10, () => {
+        c.rotate(lean);
+        c.strokeStyle = `hsl(28 30% ${li}%)`;
+        c.lineWidth = wide; c.beginPath(); c.moveTo(0, l); c.quadraticCurveTo(bend, 0, 0, -l); c.stroke();
+        c.lineWidth = wide * 0.55; c.beginPath(); c.moveTo(bend * 0.5, 0); c.lineTo(bend * 0.5 + (bend > 0 ? 22 : -22), -30); c.stroke();
+      });
+    }
+    foliage(c, tiled, [[260, 23, 32, 13]]);
+  });
+  // the outside: leaves with nothing behind them, thin in places, so there are holes to look into
+  const BIG = 1024;                  // a big picture, so the same leaves seldom come round again
+  const holes = Array.from({ length: 95 }, () => [rnd() * BIG, rnd() * BIG, 12 + rnd() * rnd() * 50, 0.6 + rnd() * 0.8]);
+  const wrapped = d => Math.min(Math.abs(d), BIG - Math.abs(d));
+  const leaves = paint(BIG, null, (c, tiled) => foliage(c, tiled,
+    [[4000, 25, 32, 15], [4000, 32, 38, 14], [3600, 40, 43, 13], [1300, 51, 50, 11]], BIG,
+    (x, y) => holes.every(([hx, hy, r, tall]) => Math.hypot(wrapped(x - hx), wrapped(y - hy) / tall) > r + 5)));
+  // trodden earth and gravel, with a few fallen leaves
+  const gravel = paint(512, '#83715a', (c, tiled) => {
+    for (let i = 0; i < 60; i++) {
+      const r = 30 + rnd() * 50, dark = rnd() < 0.5;
+      tiled(rnd() * 512, rnd() * 512, r, () => {
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, dark ? 'rgba(84,68,50,.3)' : 'rgba(168,150,122,.3)');
+        g.addColorStop(1, dark ? 'rgba(84,68,50,0)' : 'rgba(168,150,122,0)');
+        c.fillStyle = g; c.fillRect(-r, -r, 2 * r, 2 * r);
+      });
+    }
+    for (let i = 0; i < 2200; i++) {
+      const r = 1.5 + rnd() * rnd() * 6, flat = 0.6 + rnd() * 0.4, turn = rnd() * 3.14, li = 42 + rnd() * 26;
+      tiled(rnd() * 512, rnd() * 512, r + 2, () => {
+        c.rotate(turn);
+        c.fillStyle = 'rgba(50,40,30,.45)'; c.beginPath(); c.ellipse(1, 1.4, r, r * flat, 0, 0, 7); c.fill();
+        c.fillStyle = `hsl(34 ${10 + li % 9}% ${li}%)`; c.beginPath(); c.ellipse(0, 0, r, r * flat, 0, 0, 7); c.fill();
+      });
+    }
+    for (let i = 0; i < 70; i++) {
+      const turn = rnd() * 6.28, hue = 45 + rnd() * 60;
+      tiled(rnd() * 512, rnd() * 512, 10, () => {
+        c.rotate(turn);
+        c.fillStyle = `hsl(${hue} 34% 30%)`;
+        c.beginPath(); c.moveTo(-8, 0); c.quadraticCurveTo(0, 6, 8, 0); c.quadraticCurveTo(0, -6, -8, 0); c.fill();
+      });
+    }
+  });
+
+  // A mesh put together from grids of points: at(i, j) gives [x, y, z, nx, ny, nz, u, v, shade]
+  const builder = () => {
+    const P = [], N = [], U = [], C = [], I = [];
+    return {
+      grid(ni, nj, at) {
+        const first = P.length / 3;
+        for (let j = 0; j <= nj; j++) for (let i = 0; i <= ni; i++) {
+          const [x, y, z, a, b, c, u, v, s] = at(i, j), l = Math.hypot(a, b, c) || 1;
+          P.push(x, y, z); N.push(a / l, b / l, c / l); U.push(u, v); C.push(...(s.length ? s : [s, s, s]));
+        }
+        for (let j = 0; j < nj; j++) for (let i = 0; i < ni; i++) {
+          const a = first + j * (ni + 1) + i, b = a + 1, c = a + ni + 1, d = c + 1;
+          I.push(a, b, d, a, d, c);
+        }
+      },
+      mesh(mat) {
+        const g = new THREE.BufferGeometry();
+        for (const [name, list, n] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3]])
+          g.setAttribute(name, new THREE.Float32BufferAttribute(list, n));
+        g.setIndex(I);
+        const m = new THREE.Mesh(g, mat);
+        m.receiveShadow = true;
+        scene.add(m);
+        return m;
+      },
+    };
+  };
+
+  const SEG = 4, STEP = CELL / SEG;  // points along each cell
+  const bump = (x, y, z) => { const s = Math.sin(x * 12.99 + y * 37.7 + z * 78.23) * 43758.5453; return s - Math.floor(s); };
+  // No two stretches alike: slow waves of colour, light, fullness and height, each -1 to 1
+  const wave = (x, z, n) => (Math.sin(x * 0.83 + z * 0.41 + n * 2.1) + Math.sin(z * 1.13 - x * 0.37 + n * 4.7) + Math.sin((x + z) * 0.29 + n)) / 3;
+  const tint = (x, z, light) => {
+    const warm = wave(x, z, 1), l = light * (1.3 + 0.3 * wave(x, z, 2));
+    return [l * (1 + 0.38 * warm), l * (1 + 0.06 * warm), l * (1 - 0.3 * warm)];
+  };
+  // where in the picture a straight stretch of hedge starts: somewhere else for each
+  const start = (r, c, dr, dc) => {
+    while (isHedge(r - (dc ? 1 : 0), c - (dr ? 1 : 0)) && !isHedge(r + dr - (dc ? 1 : 0), c + dc - (dr ? 1 : 0))) { if (dr) c--; else r--; }
+    return [bump(r, dr + 2, c + dc * 3), bump(c, dc + 5, r + dr * 3)];
+  };
+  // which way is into the hedge from a point on its edge (a, b count points from the corner)
+  const inward = (a, b) => {
+    let dx = 0, dz = 0;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1])
+      if (isHedge(Math.floor((b + sz * 0.5) / SEG), Math.floor((a + sx * 0.5) / SEG))) { dx += sx; dz += sz; }
+    return Math.abs(dx) + Math.abs(dz) === 0 ? [0, 0] : [Math.sign(dx), Math.sign(dz)];
+  };
+  // height, how far the leaves stand back, how much light gets there. The clipped
+  // faces only ever stand back from the walls you bump into, never out past them.
+  const PROFILE = [[0, 0.1, 0.42], [0.55, 0.03, 0.72], [1.2, 0.02, 0.9], [1.9, 0.04, 1.02], [2.24, 0.1, 1.12], [2.38, 0.26, 1.2]];
+  const RIM = PROFILE.length - 1;
+  const edge = (a, b, k, deep) => {
+    const [y, back, light] = PROFILE[k], [dx, dz] = inward(a, b), x = X0 + a * STEP, z = Z0 - b * STEP;
+    const d = back + 0.06 + 0.06 * wave(x, z, 3) + bump(a, k, b) * 0.07 + (k >= RIM - 1 ? deep * 0.4 : deep); // close under the leaves at the top, or sky shows between
+    return { x: x + dx * d, y: y + (k > 1 ? (bump(b, k, a) - 0.5) * 0.08 + wave(x, z, 4) * 0.09 * y / 2.4 : 0) - (k >= RIM - 1 ? deep * 0.2 : 0), z: z - dz * d, dx, dz: -dz, light: tint(x, z, light) };
+  };
+  const hedges = builder(), cores = builder(), paths = builder();
+  const DEEP = 0.17;                 // metres from the outer leaves to the dark inside
+  const TILE = deep => (deep ? 1.6 : 3.2);   // metres of hedge per picture
+  for (let r = 0; r < rows.length; r++) for (let c = 0; c < rows[r].length; c++) {
+    const a0 = c * SEG, b0 = r * SEG;
+    if (!isHedge(r, c)) {
+      // the path, running a little way in under the hedges; darker along their feet
+      const cx = X0 + (c + 0.5) * CELL, cz = Z0 - (r + 0.5) * CELL;
+      paths.grid(4, 4, (i, j) => {
+        const u = i / 2 - 1, v = j / 2 - 1;
+        const x = cx + u * (CELL / 2), z = cz - v * (CELL / 2);
+        const side = (t, dr, dc) => Math.abs(t) === 1 && isHedge(r + dr * Math.sign(t), c + dc * Math.sign(t));
+        const corner = Math.abs(u) === 1 && Math.abs(v) === 1;
+        const foot = corner || side(u, 0, 1) || side(v, 1, 0);
+        // round the outside of a hedge's corner the path goes in under it both ways
+        const round = corner && !side(u, 0, 1) && !side(v, 1, 0) && isHedge(r + v, c + u);
+        const px = x + (side(u, 0, 1) || round ? u * 0.45 : 0), pz = z - (side(v, 1, 0) || round ? v * 0.45 : 0);
+        return [px, 0.03, pz, 0, 1, 0, px / 2, pz / 2, foot ? 0.75 : 1.3];
+      });
+      continue;
+    }
+    for (const [into, deep] of [[hedges, 0], [cores, DEEP]]) {
+      // the four faces that look out on a path or a field
+      for (const [dr, dc, at] of [
+        [-1, 0, i => [a0 + i, b0]], [1, 0, i => [a0 + SEG - i, b0 + SEG]],
+        [0, -1, i => [a0, b0 + SEG - i]], [0, 1, i => [a0 + SEG, b0 + i]],
+      ]) {
+        if (isHedge(r + dr, c + dc)) continue;
+        const [u0, v0] = start(r, c, dr, dc);
+        into.grid(SEG, RIM, (i, k) => {
+          const [a, b] = at(i), e = edge(a, b, k, deep), up = k === RIM ? 1.2 : k === RIM - 1 ? 0.5 : 0;
+          const along = (dr ? a : b) * STEP;
+          return [e.x, e.y, e.z, dc * 0.6 - e.dx, up, -dr * 0.6 - e.dz, along / TILE(deep) + u0, e.y / TILE(deep) + v0, e.light];
+        });
+      }
+      // the clipped top
+      into.grid(SEG, SEG, (i, j) => {
+        const a = a0 + i, b = b0 + j, e = edge(a, b, RIM, deep), rim = e.dx || e.dz;
+        const x = rim ? e.x : X0 + a * STEP, z = rim ? e.z : Z0 - b * STEP;
+        return [x, rim ? e.y : 2.38 + bump(a, 9, b) * 0.09 + wave(x, z, 4) * 0.09 - deep * 0.2, z,
+                (bump(a, 3, b) - 0.5) * 0.5 - e.dx * 0.5, 1, (bump(b, 5, a) - 0.5) * 0.5 - e.dz * 0.5,
+                x / TILE(deep), z / TILE(deep), tint(x, z, 1.2)];
+      });
+    }
+  }
+  hedges.mesh(new THREE.MeshLambertMaterial({ map: leaves, vertexColors: true, alphaTest: 0.5 }));
+  cores.mesh(new THREE.MeshLambertMaterial({ map: inside, vertexColors: true })).castShadow = true;
+  paths.mesh(new THREE.MeshLambertMaterial({ map: gravel, vertexColors: true }));
 }
 addPoint('maze', 49, -47, 1.8, 'Press E to take the ribbon chest', 'Ribbon chest', makeChestMesh());
 
