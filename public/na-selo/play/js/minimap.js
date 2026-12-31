@@ -109,10 +109,12 @@ function drawMinimap() {
   for (const h of GOLF) oval(h.cup[0], h.cup[1], 3.5, 3.5, '#9bd67a');
   for (const [x, z, rx, rz] of GOLF_PONDS) oval(x, z, rx, rz, '#2f6f9e');
   // roads, each with its pavements
-  for (const r of STREET.ways) rect(r.minX - 2.4, r.minZ - 2.4, r.maxX - r.minX + 4.8, r.maxZ - r.minZ + 4.8, '#a89f8a');
-  mmCtx.fillStyle = '#71717a';
-  for (const r of roadRects)
+  for (const r of STREET.ways) if (!r.round) rect(r.minX - 2.4, r.minZ - 2.4, r.maxX - r.minX + 4.8, r.maxZ - r.minZ + 4.8, '#a89f8a');
+  oval(ROUNDABOUT.x, ROUNDABOUT.z, ROUNDABOUT.r + 2.4, ROUNDABOUT.r + 2.4, '#a89f8a');
+  oval(ROUNDABOUT.x, ROUNDABOUT.z, ROUNDABOUT.r, ROUNDABOUT.r, '#71717a');
+  for (const r of roadRects) if (!r.round)
     mmCtx.fillRect(toX(r.minX), toY(r.maxZ), (r.maxX - r.minX) * s, (r.maxZ - r.minZ) * s);
+  oval(ROUNDABOUT.x, ROUNDABOUT.z, ROUNDABOUT.island, ROUNDABOUT.island, '#5fa040');
   // the founder's river: a pale dry bed until the spring is cleared, then water
   mmCtx.strokeStyle = RIVER.flowing ? '#1d4f78' : '#8d8a7e';
   mmCtx.lineWidth = RIVER.flowing ? 2.6 : 1.8;

@@ -148,7 +148,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (list[m] <= v) lo = m; else hi = m; }
     return lo;
   }
-  const kindAt = (x, z) => { const i = slot(X, x); if (i < 0) return 0; const j = slot(Z, z); return j < 0 ? 0 : cell[i][j]; };
+  const kindAt = (x, z) => { if (ROUNDABOUT.part(x, z) === 'corner') return 2; const i = slot(X, x); if (i < 0) return 0; const j = slot(Z, z); return j < 0 ? 0 : cell[i][j]; };
 
   const pave = [];
   for (const kind of [2, 3]) for (let j = 0; j < Z.length - 1; j++) for (let i = 0; i < X.length - 1; i++) {
@@ -174,6 +174,37 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
   }
   findEdges(true, X, Z, (i, l) => cell[i][l]);
   findEdges(false, Z, X, (i, l) => cell[l][i]);
+
+  // ==================== the roundabout ====================
+  // The grid above only knows squares. Three corners of this one are paved over, up to
+  // a round kerb; what is drawn below uses `kerbs`, the edges with the square ones taken out.
+  const RB = ROUNDABOUT, MOUTH = Math.asin(4.5 / RB.r);         // half the avenue's width, as an angle
+  // the arcs of kerb, from angle to angle (x is cos, z is sin)
+  const arcs = [[0, Math.PI / 2], [Math.PI / 2, Math.PI - MOUTH], [Math.PI + MOUTH, Math.PI * 1.5]];
+  const kerbs = edges.filter(({ alongX, at, a, b, road }) => {
+    const u = at - (alongX ? RB.z : RB.x), m = (a + b) / 2 - (alongX ? RB.x : RB.z);
+    if (!road || Math.abs(Math.abs(u) - RB.r) > 0.01 || Math.abs(m) > RB.r) return true;
+    return alongX ? u < 0 && m > 0 : u > 0 && m < 0;             // the corner left open to the car park
+  });
+  for (const e of edges) {                                      // one edge down the whole east side: keep the open corner's half
+    const i = kerbs.indexOf(e);
+    if (i >= 0 && !e.alongX && e.road && Math.abs(e.at - RB.x - RB.r) < 0.01 && e.b > RB.z) kerbs[i] = { ...e, b: RB.z };
+  }
+  {
+    const x0 = RB.x - RB.r, x1 = RB.x - Math.cos(MOUTH) * RB.r;  // the avenue's kerbs run on to meet the circle
+    kerbs.push({ alongX: true, at: RB.z + 4.5, a: x0, b: x1, road: true, side: -1 }, { alongX: true, at: RB.z - 4.5, a: x0, b: x1, road: true, side: 1 });
+  }
+  // A band round the middle, from [radius, height] to [radius, height]; uv(r, a) or metres.
+  // way: 1 if an upright one faces outwards, -1 if inwards
+  function band(pl, [r0, y0], [r1, y1], a0, a1, uv, way = 1) {
+    const n = Math.max(1, Math.ceil((a1 - a0) / 0.07)), up = r0 !== r1;
+    const p = (r, y, a) => [RB.x + Math.cos(a) * r, y, RB.z + Math.sin(a) * r];
+    for (let i = 0; i < n; i++) {
+      const s = a0 + (a1 - a0) * i / n, t = a0 + (a1 - a0) * (i + 1) / n, m = (s + t) / 2;
+      pl.quad([p(r0, y0, s), p(r0, y0, t), p(r1, y1, t), p(r1, y1, s)], up ? [0, 1, 0] : [Math.cos(m) * way, 0, Math.sin(m) * way], [uv(r0, s, 0), uv(r0, t, 0), uv(r1, t, 1), uv(r1, s, 1)]);
+    }
+  }
+  const metres = size => (r, a) => [(RB.x + Math.cos(a) * r) / size, -(RB.z + Math.sin(a) * r) / size];
 
   // ==================== building it, a handful of big meshes ====================
   // A pile of flat four-cornered pieces that becomes one mesh
@@ -234,6 +265,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
       o.removeFromParent();
       o.geometry.dispose();
     }
+    P.flat(RB.x - 5, RB.x + 5, RB.z - 5, RB.z + 5, 0.03, roadM.userData.size);   // the hole in the middle of the roundabout
     P.mesh(roadM);
   }
   // ---- the paving ----
@@ -241,6 +273,20 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
     const P = pile(), R = pile();
     for (const [x0, x1, z0, z1, kind] of pave)
       kind === 3 ? R.flat(x0, x1, z0, z1, TOP, rowM.userData.size) : P.flat(x0, x1, z0, z1, TOP, paveM.userData.size);
+    // the corners of the roundabout, from the kerb out to the old square
+    const size = paveM.userData.size, H = RB.r;
+    for (const [a0, a1] of arcs) {
+      const mid = Math.round((a0 + a1) / 2 / (Math.PI / 2) - 0.5) * Math.PI / 2 + Math.PI / 4;    // where the corner itself is
+      const out = a => { const c = Math.cos(a), s = Math.sin(a), k = H / Math.max(Math.abs(c), Math.abs(s)); return [c * k, s * k]; };
+      const line = [];
+      for (const [f, t] of [[a0 + 0.004, mid], [mid, a1 - 0.004]]) for (let i = 0; i < 12; i++) line.push([f + (t - f) * i / 12, f + (t - f) * (i + 1) / 12]);
+      for (const [s, t] of line) {
+        const q = [out(s), [Math.cos(s) * H, Math.sin(s) * H], [Math.cos(t) * H, Math.sin(t) * H], out(t)];
+        for (const o of [q[0], q[3]]) if (o[0] < -H + 0.01 && Math.abs(o[1]) < 4.95) o[1] = Math.sign(o[1]) * 4.5;   // square to the avenue
+        const c = q.map(([x, z]) => [RB.x + x, TOP, RB.z + z]);
+        P.quad(c, [0, 1, 0], c.map(([x, , z]) => [x / size, -z / size]));
+      }
+    }
     P.mesh(paveM);
     R.mesh(rowM);
   }
@@ -253,7 +299,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
     kerbM = new THREE.MeshLambertMaterial({ map: tex(cv, true) });
     const edgeM = new THREE.MeshLambertMaterial({ color: 0xa39a88 });
     const K = pile(), E = pile();
-    for (const { alongX, at, a, b, road, side } of edges) {
+    for (const { alongX, at, a, b, road, side } of kerbs) {
       const w = road ? 0.2 : 0.1, h = road ? 0.145 : 0.13, inner = at - side * w, pl = road ? K : E, L = 0.9;
       const p = (s, y, t) => (alongX ? [s, y, t] : [t, y, s]), n = v => (alongX ? [0, 0, v] : [v, 0, 0]);
       const uv = [[a / L, 0], [b / L, 0], [b / L, 1], [a / L, 1]];
@@ -262,6 +308,18 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
       pl.quad([p(a, TOP, inner), p(b, TOP, inner), p(b, h, inner), p(a, h, inner)], n(-side), uv);
       for (const [s, dir] of [[a, -1], [b, 1]])      // the ends
         pl.quad([p(s, 0, inner), p(s, 0, at), p(s, h, at), p(s, h, inner)], alongX ? [dir, 0, 0] : [0, 0, dir], uv);
+    }
+    const along = r => (_, a, v) => [a * r / 0.9, v];
+    for (const [a0, a1] of arcs) {
+      const r = RB.r, uv = along(r);
+      band(K, [r, 0.145], [r + 0.2, 0.145], a0, a1, uv);
+      band(K, [r, 0], [r, 0.145], a0, a1, uv, -1);
+      band(K, [r + 0.2, TOP], [r + 0.2, 0.145], a0, a1, uv);
+    }
+    {
+      const r = RB.island, uv = along(36 * 0.9 / (Math.PI * 2));   // a whole number of stones
+      band(K, [r - 0.22, 0.145], [r, 0.145], 0, Math.PI * 2, uv);
+      band(K, [r, 0], [r, 0.145], 0, Math.PI * 2, uv);
     }
     K.mesh(kerbM);
     E.mesh(edgeM);
@@ -275,7 +333,13 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
     d.fillStyle = '#3a3b3e'; d.fillRect(0, 0, 64, 32);
     d.fillStyle = '#0d0e10'; for (let i = 0; i < 7; i++) d.fillRect(5 + i * 8, 4, 4.5, 24);
     const shade = pile(), drains = pile();
-    for (const { alongX, at, a, b, road, side } of edges) {
+    for (const [a0, a1] of arcs) {
+      band(shade, [RB.r - 0.9, 0.042], [RB.r, 0.042], a0, a1, (r, a, v) => [a, v]);
+      const m = (a0 + a1) / 2, w = 0.32 / RB.r;
+      band(drains, [RB.r - 0.42, 0.045], [RB.r - 0.06, 0.045], m - w, m + w, (r, a, v) => [(a - m) / w / 2 + 0.5, v]);
+    }
+    band(shade, [RB.island + 0.9, 0.042], [RB.island, 0.042], 0, Math.PI * 2, (r, a, v) => [a, v]);
+    for (const { alongX, at, a, b, road, side } of kerbs) {
       if (!road) continue;
       const lie = (pl, s0, s1, t0, t1, y) => {
         const p = (s, t) => (alongX ? [s, y, t] : [t, y, s]);
@@ -293,7 +357,14 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
     g.addColorStop(0, 'rgba(14,14,16,0)'); g.addColorStop(0.5, 'rgba(14,14,16,.24)'); g.addColorStop(1, 'rgba(14,14,16,0)');
     c.fillStyle = g; c.fillRect(0, 0, 64, 4);
     const P = pile();
-    for (const r of ways) {
+    for (const e of [-0.72, 0.72]) {               // round and round the island
+      const r = (RB.r + RB.island) / 2 + e;
+      band(P, [r - 0.35, 0.039], [r + 0.35, 0.039], 0, Math.PI * 2, (_, a, v) => [v, a]);
+    }
+    for (const way of ways) {
+      if (way.round) continue;
+      // the avenue stops where the roundabout begins
+      const r = way.maxX > RB.x - RB.r && way.minX < RB.x - RB.r && way.minZ < RB.z && way.maxZ > RB.z ? { ...way, maxX: RB.x - RB.r } : way;
       const w = r.maxX - r.minX, d = r.maxZ - r.minZ, along = w > d;
       if (Math.max(w, d) < 20) continue;
       const mid = along ? (r.minZ + r.maxZ) / 2 : (r.minX + r.maxX) / 2;
@@ -303,7 +374,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
         else P.decal(p - 0.35, p + 0.35, r.minZ, r.maxZ, 0.039, [[0, 0], [1, 0], [1, 1], [0, 1]]);
       }
     }
-    P.mesh(onTop(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }), 1), { unlit: true });
+    P.mesh(onTop(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), color: 0, opacity: 0.45 }), 1), { unlit: true });   // black, or they would glow at night
   }
   // ---- the painted lines and crossings, chipped by years of tyres ----
   {
@@ -321,6 +392,16 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
       o.removeFromParent();
       o.geometry.dispose();
     }
+    // the roundabout: a line round the island, and a double row of dashes where you give way
+    const uv = metres(2.3), R0 = RB.island + 0.45;
+    band(P, [R0, 0.048], [R0 + 0.14, 0.048], 0, Math.PI * 2, uv);
+    const dashes = (a0, a1) => {
+      const n = Math.round((a1 - a0) * RB.r / 0.95), step = (a1 - a0) / n;
+      for (const r of [RB.r - 0.05, RB.r + 0.3]) for (let i = 0; i < n; i++) band(P, [r, 0.048], [r + 0.2, 0.048], a0 + step * (i + 0.19), a0 + step * (i + 0.81), uv);
+    };
+    dashes(Math.PI - MOUTH, Math.PI + MOUTH);                                   // the avenue
+    dashes(Math.PI * 1.5, Math.PI * 1.5 + Math.asin(8 / RB.r));                 // the road down to the lake
+    dashes(Math.PI * 1.5 + Math.asin(9 / RB.r), Math.PI * 2 - 0.05);            // the car park
     P.mesh(onTop(new THREE.MeshLambertMaterial({ map: tex(cv, true) }), 3));
   }
 
@@ -504,7 +585,7 @@ diffuseColor.rgb *= 1.0 + (gNoise(vGround * 0.17) * 0.6 + gNoise(vGround * 0.55)
   }
 
   // ---- things already lying where a pavement now runs come up on top of it ----
-  const lift = (x, z) => (kindAt(x, z) >= 2 ? TOP : 0);
+  const lift = (x, z) => (kindAt(x, z) >= 2 || ROUNDABOUT.part(x, z) === 'island' ? TOP : 0);
   for (const p of points) if (p.mesh && p.mesh.position.y < 0.05) p.mesh.position.y += lift(p.x, p.z);
 
   const dark = new THREE.Color(0xf4ecd2), warm = new THREE.Color(0xffe2a0);

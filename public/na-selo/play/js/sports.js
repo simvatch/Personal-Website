@@ -54,28 +54,34 @@ addRoad(204, -35.5, 8, 45, 0.02);        // east link: runs behind the archery b
                                           // road down to the roundabout's south arm
 
 // ---------- roundabout at the far end, so traffic can turn and come back ----------
+// Round, with a round island. The four strips below only mark out the square it sits in:
+// streets.js paves three of its corners and draws the kerbs and lines, carOnRoad (world.js)
+// keeps cars on the circle, and park.js builds the island. The fourth corner, towards
+// the car park, stays open as the way in to it.
+const ROUNDABOUT = {
+  x: 200, z: 0, r: 13, island: 5.2, wall: 4.15,
+  // which part of it is (x, z)? 'island', 'road', 'corner' (paved), or '' for none of it
+  part(x, z) {
+    const dx = x - this.x, dz = z - this.z, d = Math.hypot(dx, dz);
+    if (Math.abs(dx) > this.r || Math.abs(dz) > this.r) return '';
+    if (d < this.island) return 'island';
+    if (d <= this.r || (dx > 0 && dz < 0)) return 'road';
+    return dx < 0 && Math.abs(dz) < 4.5 ? 'road' : 'corner';      // the mouth of the avenue
+  },
+};
 {
-  const RX = 200, RZ = 0;
+  const { x: RX, z: RZ, wall } = ROUNDABOUT, first = roadRects.length;
   addRoad(RX, RZ + 9, 26, 8, 0.02);       // the four arms leave a hole in the middle
   addRoad(RX, RZ - 9, 26, 8, 0.02);
   addRoad(RX - 9, RZ, 8, 10, 0.02);
   addRoad(RX + 9, RZ, 8, 10, 0.02);
-  const island = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.8, 0.35, 20), mat.grass);
-  island.position.set(RX, 0.17, RZ);
-  island.receiveShadow = true;
-  scene.add(island);
-  const kerb = new THREE.Mesh(new THREE.CylinderGeometry(4.9, 4.9, 0.3, 20), sp.white);
-  kerb.position.set(RX, 0.15, RZ);
-  scene.add(kerb);
-  addObstacle(RX, RZ, 4.6, 4.6, 0, 0.4);   // sits inside the arms, not over them
-  buildTree(RX, RZ, 1.2);
-  for (let i = 0; i < 8; i++) {           // a flowerbed round the tree
-    const a = (i / 8) * Math.PI * 2;
-    const f = new THREE.Mesh(new THREE.SphereGeometry(0.3, 6, 5),
-                             new THREE.MeshLambertMaterial({ color: [0xd94848, 0xf0c030, 0xc86ac8][i % 3] }));
-    f.position.set(RX + Math.cos(a) * 2.9, 0.5, RZ + Math.sin(a) * 2.9);
-    scene.add(f);
+  for (const r of roadRects.slice(first)) r.round = true;
+  for (const a of [0.24, 0.6, 0.97, 1.33]) {                    // the flower bed: a round wall, near enough
+    const hx = Math.cos(a) * wall, hz = Math.sin(a) * wall;
+    addObstacle(RX, RZ, hx, hz, 0, 0.56);
+    addPlatform(RX, RZ, hx, hz, 0.56);                          // jump up and you stand on it
   }
+  buildTree(RX, RZ, 1.2);
 }
 
 // ---------- second car park, south of the roundabout ----------

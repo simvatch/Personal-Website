@@ -88,8 +88,10 @@ function carOnRoad(x, z, yaw, type) {
   for (const [f, l] of [[a, w], [a, -w], [b, w], [b, -w]]) {
     const px = x + s * f + c * l;
     const pz = z + c * f - s * l;
-    let on = false;
-    for (const r of roadRects)
+    const part = ROUNDABOUT.part(px, pz);
+    if (part && part !== 'road') return false;    // up on the island, or a paved corner
+    let on = part === 'road';
+    if (!on) for (const r of roadRects)
       if (px >= r.minX && px <= r.maxX && pz >= r.minZ && pz <= r.maxZ) { on = true; break; }
     if (!on) return false;
   }

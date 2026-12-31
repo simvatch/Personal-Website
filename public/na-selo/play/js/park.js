@@ -634,6 +634,75 @@ float bands(float x) { float a = max(fwidth(x), 0.03), t = abs(fract(x) - 0.5) -
     for (const c of door.pivot.children) c.visible = false; { const d = new THREE.Group(); for (const zz of [.08, 1.45, 2.82]) B(d, .09, 2.24, .14, white, 0, 1.14, zz); for (const y of [.12, .95, 2.2]) B(d, .09, .16, 2.9, white, 0, y, 1.45); B(d, .05, .7, 2.7, C(0x1f6f8c, .5), 0, .53, 1.45); B(d, .16, .5, .04, brass, 0, 1.2, 2.66); const m = HOMES.meshOf([HOMES.bake(d)]); door.pivot.add(m); const gl = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.2), gm); gl.rotation.y = PI / 2; gl.position.set(0, 1.6, 1.45); gl.userData.nature = true; door.pivot.add(gl); }
   }
 
+  // ==================== the roundabout ====================
+  // An apron of setts, a stone wall round a flower bed, and beds in the three paved
+  // corners. The road, the kerbs and the lines are in streets.js, the birch in sports.js.
+  {
+    const { x, z, r, island, wall } = ROUNDABOUT, sett = M('brick', 0x9a8f80, 0x6e6558), soil = M('plaster', 0x5a4230, 0x463322), lawn = M('plaster', 0x4c7d33, 0x628f42);
+    const greens = [0x4b7a35, 0x5f8f3f, 0x3e6a2e], posy = [0xe05a4a, 0xf0c44a, 0xf6f0e4, 0xc86ab0];
+    // [radius, height] points swept round the middle, from the outside in, textured in metres
+    const sweep = (g, pts, m, n = 56) => {
+      const P = [], N = [], U = [], I = []; let v = 0;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const [r0, y0] = pts[k], [r1, y1] = pts[k + 1], l = Math.hypot(r1 - r0, y1 - y0), nr = (y1 - y0) / l, ny = (r0 - r1) / l, base = P.length / 3, len = Math.round((r0 + r1) / 2 * PI * 2);
+        for (let i = 0; i <= n; i++) {
+          const a = i / n * PI * 2, c = Math.cos(a), s = Math.sin(a);
+          P.push(c * r0, y0, s * r0, c * r1, y1, s * r1); N.push(c * nr, ny, s * nr, c * nr, ny, s * nr); U.push(i / n * len, v, i / n * len, v + l);
+          if (i < n) { const q = base + i * 2; I.push(q, q + 1, q + 3, q, q + 3, q + 2); }
+        }
+        v += l;
+      }
+      const o = new THREE.BufferGeometry();
+      o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); o.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); o.setIndex(I);
+      return add(g, o, m);
+    };
+    noTufts(x, z, island * 2, island * 2);
+    const g = at(x, z), leaves = at(x, z);
+    sweep(g, [[island - .2, .12], [island - .2, .14], [wall, .19]], sett);
+    sweep(g, [[wall, .1], [wall, .47]], plinth);
+    sweep(g, [[wall + .06, .45], [wall + .06, .56], [wall - .32, .56], [wall - .32, .4]], cap);
+    sweep(g, [[wall - .3, .46], [2.75, .52]], soil);
+    sweep(g, [[2.75, .52], [1.8, .63], [.8, .7], [.05, .72]], lawn);
+    // a ring of flowers, thick with leaves, then low clipped bushes, then grass round the tree
+    const round = (n, r0, r1, y, size, cols, tilt = .6) => scatter(leaves, n, o => {
+      const a = R(PI * 2), q = R(r0, r1); o.position.set(Math.cos(a) * q, y + R(-.05, .07), Math.sin(a) * q); o.rotation.set(R(-tilt, tilt), R(6.28), R(-tilt, tilt)); o.scale.setScalar(size * R(.75, 1.3));
+    }, cols);
+    round(1500, 2.75, wall - .36, .56, .085, greens);
+    for (let i = 0; i < 16; i++) {                       // the flowers in blocks of one colour
+      const a = (i + .5) / 16 * PI * 2, c = posy[i % 4];
+      scatter(leaves, 62, o => { const b = a + R(-.18, .18), q = R(3.0, wall - .4); o.position.set(Math.cos(b) * q, .68 + R(-.05, .07), Math.sin(b) * q); o.rotation.set(R(-1.5, -.4), R(-1, 1), R(6)); o.scale.setScalar(.065 * R(.8, 1.4)); }, c);
+    }
+    for (let i = 0; i < 12; i++) { const a = i / 12 * PI * 2; HOMES.bush(leaves, Math.cos(a) * 2.45, .72, Math.sin(a) * 2.45, .36, i % 2 ? 0x4b7a35 : 0x5d8a45, 120, .85); }
+    round(420, .35, 2.1, .76, .075, [0x4e7f35, 0x6a9c48, 0x5c8f40], .35);
+    put(g);
+    far.push({ m: put(leaves), x, z, reach: [130, 100, 75, 50] });
+
+    // the corners: a triangle with one side round, following the kerb
+    const R1 = r + 2.5, E = r - .35;
+    const bed = (k, inset) => {                          // drawn for the corner at +x, +z of k = [sx, sz]
+      const s = new THREE.Shape(), rr = R1 + inset, e = E - inset, b = Math.asin(Math.sqrt(rr * rr - e * e) / rr), p = [];
+      for (let i = 0; i <= 10; i++) { const a = b + (PI / 2 - b * 2) * i / 10; p.push([Math.cos(a) * rr, Math.sin(a) * rr]); }
+      p.push([e, e]);
+      p.forEach(([u, v], i) => s[i ? 'lineTo' : 'moveTo'](u * k[0], -v * k[1]));      // laid flat, so z is -y
+      return s;
+    };
+    const slab = (g, s, h, y, m) => add(g, uvw(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }).rotateX(-PI / 2)), m, 0, y, 0);
+    for (const k of [[-1, -1], [-1, 1], [1, 1]]) {
+      const g = at(x, z), leaves = at(x, z), rim = bed(k, 0);
+      rim.holes.push(new THREE.Path(bed(k, .14).getPoints()));
+      slab(g, rim, .24, .1, cap); slab(g, bed(k, .14), .2, .1, soil);
+      const spot = (m = .3) => { for (;;) { const u = R(8, E - m), v = R(8, E - m); if (Math.hypot(u, v) > R1 + m) return [u * k[0], v * k[1]]; } };
+      scatter(leaves, 420, o => { const [u, v] = spot(.2); o.position.set(u, .33 + R(.09), v); o.rotation.set(R(-.6, .6), R(6.28), R(-.6, .6)); o.scale.setScalar(R(.06, .11)); }, greens);
+      scatter(leaves, 170, o => { const [u, v] = spot(.22); o.position.set(u, .42 + R(.09), v); o.rotation.set(R(-1.5, -.4), R(-1, 1), R(6)); o.scale.setScalar(R(.05, .085)); }, posy);
+      HOMES.bush(leaves, k[0] * (E - .75), .55, k[1] * (E - .75), .42, 0x4b7a35, 150, .9);
+      put(g); far.push({ m: put(leaves), x: x + k[0] * r, z: z + k[1] * r, reach: [110, 85, 60, 45] });
+      for (const [c0, c1, d0, d1] of [[E - 1.7, E, E - 3, E], [E - 3, E, E - 1.7, E]]) {
+        const cx = x + k[0] * (c0 + c1) / 2, cz = z + k[1] * (d0 + d1) / 2, hx = (c1 - c0) / 2, hz = (d1 - d0) / 2;
+        addObstacle(cx, cz, hx, hz, 0, .34); addPlatform(cx, cz, hx, hz, .34);
+      }
+    }
+  }
+
   // ==================== the light through the day ====================
   const clock = new THREE.Mesh(new THREE.PlaneGeometry(.01, .01), new THREE.MeshBasicMaterial()); clock.frustumCulled = false; clock.position.y = -5; clock.userData.nature = true; clock.material.userData.nature = true;
   clock.onBeforeRender = () => { ALL.uLite.value = GFX.level > 1 ? 1 : 0; const n = typeof DAY === 'undefined' ? 0 : DAY.night, t = performance.now() / 1000; ALL.uNight.value = n; ALL.uTime.value = t; for (const m of lit) m.emissiveIntensity = n * .22; for (const m of panesM) m.emissiveIntensity = n * .55; for (const q of far) q.m.visible = Math.hypot(q.x - camera.position.x, q.z - camera.position.z) - 28 < q.reach[GFX.level]; if (GOLF.ripple) GOLF.ripple.offset.set(t * .008, t * .011); for (const m of waterU) m.offset.set(t * .012, t * .017); };
