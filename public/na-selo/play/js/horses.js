@@ -125,7 +125,7 @@ const makeHorseMesh = (() => {
   function model(coat) {
     const body = C(coat.body), points = C(coat.points), white = C(0xf4efe4), dark = C(0x1b1512);
     const leather = C(0x7a3f1d), strap = C(0x3f2414), gold = C(0xd9a03c), cloth = C(0x8e2f2a);
-    const parts = [];
+    const parts = [], reins = [];
     const part = (parent, x, y, z, list) => parts.push({ parent, at: V(x, y, z), geo: weld(list) }) - 1;
 
     // the coat at a point: softly darker underneath, then the markings
@@ -202,7 +202,10 @@ const makeHorseMesh = (() => {
       head.push(dye(new THREE.TorusGeometry(0.034, 0.008, 4, 10), gold, bit));
       // reins, from the bit to the front of the saddle
       const rein = skull.at(0.79, s * 0.36, 0.016).applyMatrix4(onNeck).add(V(...HEAD_AT));
-      skin.push(thong([rein, trunk.at(8.4 / 13, s * 0.27, 0.06), trunk.at(6.9 / 13, s * 0.13, 0.05), V(0.24, 2 + lift, 0)], 0.009, 0.009, 14, strap));
+      const guide = trunk.at(8.4 / 13, s * 0.27, 0.06);
+      const line = new Tube([rein, guide, trunk.at(6.9 / 13, s * 0.13, 0.05), V(0.24, 2 + lift, 0)].map(p => [p.x, p.y, p.z, 0.009, 0.009]));
+      skin.push(line.build(9, 4, strap, { u0: 1 / 3 }));
+      reins.push({ at: guide, bit: rein, geo: line.build(5, 4, strap, { u1: 1 / 3 }).translate(-guide.x, -guide.y, -guide.z) });   // this end follows the head
     }
     for (let i = 0; i < 5; i++) {                                                      // forelock
       const z = (i - 2) * 0.03;
@@ -247,16 +250,18 @@ const makeHorseMesh = (() => {
       part(hip, kneeX * LEG_FAT, (kneeY - top) * ky, 0, low.map(stretch));
     });
 
+    for (const n of reins) part(0, n.at.x, n.at.y, n.at.z, [n.geo]);
+
     // the whole horse standing still, for when it is too far off to see it breathe
     const spot = parts.map(() => V(0, 0, 0));
     parts.forEach((p, i) => spot[i].copy(p.at).add(p.parent < 0 ? V(0, DROP, 0) : spot[p.parent]));
-    return { parts, whole: weld(parts.map((p, i) => p.geo.clone().translate(spot[i].x, spot[i].y, spot[i].z))) };
+    return { parts, reins, whole: weld(parts.map((p, i) => p.geo.clone().translate(spot[i].x, spot[i].y, spot[i].z))) };
   }
 
   const models = new Map();
   return colour => {
     if (!models.has(colour)) models.set(colour, model(HORSE_COATS[colour] || { body: colour, mane: 0x2a221c, points: 0x2a221c }));
-    const { parts, whole } = models.get(colour), g = new THREE.Group();
+    const { parts, reins, whole } = models.get(colour), g = new THREE.Group();
     const mesh = geo => { const m = new THREE.Mesh(geo, hide); m.castShadow = m.receiveShadow = true; return m; };
     const joint = parts.map(p => { const m = mesh(p.geo); m.position.copy(p.at); return m; });
     parts.forEach((p, i) => (p.parent < 0 ? g : joint[p.parent]).add(joint[i]));
@@ -264,8 +269,12 @@ const makeHorseMesh = (() => {
     root.position.y = DROP;
     still.visible = false;
     g.add(still);
-    g.userData.horse = { root, still, head, tail, legs: [0, 2, 4, 6].map(i => ({ hip: l[i], knee: l[i + 1] })), y: DROP,
-                         bob: 0, rider: null, seat: null, ground: 0, tilt: 0, jump: 0, laid: false, x: null, z: 0, yaw: 0, speed: 0, step: Math.random() * 6, air: 0, t: Math.random() * 20 };
+    const bits = reins.map((n, i) => {                      // from the head's pivot to the bit, and from the neck to the bit
+      const rest = n.bit.clone().sub(n.at);
+      return { mesh: l[8 + i], bit: n.bit.clone().sub(head.position), len: rest.length(), rest: rest.normalize() };
+    });
+    g.userData.horse = { root, still, head, tail, legs: [0, 2, 4, 6].map(i => ({ hip: l[i], knee: l[i + 1], y: l[i].position.y })), bits, y: DROP,
+                         bob: 0, rider: null, seat: null, ground: 0, tilt: 0, jump: 0, laid: false, x: null, z: 0, yaw: 0, speed: 0, step: Math.random() * 6, air: 0, t: Math.random() * 500 };
     horseHerd.add(g);
     return g;
   };
@@ -295,11 +304,58 @@ function layHorse(g, h, moved, dt) {
   p.y = h.ground + h.jump;
   g.rotation.z = h.tilt;
 }
+// What a horse does with itself while it stands: breathes, shifts its weight, rests
+// a hind leg, looks about, drops its head, shakes it, paws the ground, swishes at
+// flies. It is all worked out from the horse's own clock, so there is nothing to
+// keep, and each horse is at a different point in it. calm fades the lot out as
+// the horse moves off.
+const horsePose = { yaw: 0, nod: 0, lean: 0, breath: 0, swish: 0, hip: [0, 0, 0, 0], knee: [0, 0, 0, 0], lift: [0, 0, 0, 0] };
+function horseIdle(t, calm) {
+  const { sin, floor, abs, PI } = Math, { smooth } = beastKit, o = horsePose;
+  const luck = n => { const r = abs(sin(n * 12.9898 + 4.1) * 43758.5453); return r - floor(r); };
+  const hold = (x, edge) => smooth(0, edge, x) * smooth(1, 1 - edge, x);     // eases in, stays, eases out
+  o.hip.fill(0); o.knee.fill(0); o.lift.fill(0);
+  o.breath = calm * 0.014 * sin(t * 1.5);
+  o.nod = 0.03 * sin(t * 0.9);
+  o.yaw = 0.05 * sin(t * 0.37);
+
+  // one thing at a time, nine seconds each
+  const n = floor(t / 9), x = t / 9 - n, act = luck(n), side = luck(n + 0.5) < 0.5 ? -1 : 1;
+  if (act < 0.34) {                                         // a look to one side
+    o.yaw += side * 0.36 * hold(x, 0.16);
+    o.nod += 0.05 * hold(x, 0.16);
+  } else if (act < 0.58) o.nod -= 0.26 * hold(x, 0.25);     // head down, half asleep
+  else if (act < 0.72) {                                    // a shake of the head
+    const k = hold(Math.min(1, x * 4.5), 0.3);
+    o.yaw += 0.17 * k * sin(t * 15);
+    o.nod -= 0.1 * k;
+  } else if (act < 0.86) {                                  // paws the ground, three times
+    const k = hold(Math.min(1, x * 2.6), 0.2), i = side < 0 ? 0 : 1, s = sin(x * 2.6 * PI * 6);
+    o.hip[i] = calm * k * (0.3 + 0.2 * s);
+    o.knee[i] = -calm * k * (0.75 - 0.3 * s);
+    o.nod -= 0.08 * k;
+  }
+
+  // the weight goes from side to side, and the hind leg it has left rests on its toe
+  const m = floor(t / 21), y = t / 21 - m, off = m & 1, rest = hold(y, 0.07);
+  o.lean = calm * 0.016 * rest * (off ? 1 : -1);
+  if (luck(m + 0.25) < 0.75) {
+    const k = calm * rest;
+    o.hip[2 + off] = k * 0.24; o.knee[2 + off] = -k * 0.52;
+    o.lift[2 + off] = 0.045 * k * (2 - k);                  // or the tipped hoof goes into the ground
+  }
+
+  const f = floor(t / 4), z = t / 4 - f;                    // a swish or two at the flies
+  o.swish = calm * (0.08 * sin(t * 1.4) + (luck(f + 0.75) < 0.55 ? 0.42 * hold(Math.min(1, z * 1.8), 0.25) * sin(z * 1.8 * PI * 4) : 0));
+  o.nod *= calm; o.yaw *= calm;
+  return o;
+}
+const reinTo = new THREE.Vector3();
 const HORSE_WALK = [Math.PI / 2, Math.PI * 1.5, 0, Math.PI], HORSE_RUN = [0, 0.7, Math.PI, Math.PI + 0.7];
 function updateHorseMeshes(dt) {
   if (!(dt > 0)) return;
   const { sin, cos, min, max, hypot } = Math, ease = min(1, dt * 8);
-  const nearby = [16, 12, 6, 4][GFX.level];                  // metres within which a standing horse nods and swishes
+  const nearby = [26, 18, 9, 5][GFX.level];                  // metres within which a standing horse fidgets
   for (const g of horseHerd) {
     if (!g.parent) { horseHerd.delete(g); continue; }        // taken off the field for good
     const h = g.userData.horse, p = g.position;
@@ -323,19 +379,30 @@ function updateHorseMeshes(dt) {
     const go = min(1, pace / 1.2) * (1 - h.air), run = max(0, min(1, (pace - 4) / 4)), reach = 0.24 + 0.36 * min(1, pace / 11);
     if (pace > 0.05) h.step += Math.sign(h.speed) * (3 + 0.9 * pace) * dt;
     const w = h.step;
+    const o = horseIdle(h.t, (1 - go) * (1 - h.air) * idle);
     h.legs.forEach((leg, i) => {
       const a = w + HORSE_WALK[i] + (HORSE_RUN[i] - HORSE_WALK[i]) * run, fore = i < 2;
-      leg.hip.rotation.z = go * sin(a) * reach + h.air * (fore ? 0.75 : -0.6);
-      leg.knee.rotation.z = -(fore ? 1 : 0.75) * go * max(0, cos(a)) * (0.7 + 0.55 * run) - h.air * (fore ? 1.5 : 0.4);   // tucked up over a jump
+      leg.hip.position.y = leg.y + o.lift[i];
+      leg.hip.rotation.z = go * sin(a) * reach + h.air * (fore ? 0.75 : -0.6) + o.hip[i];
+      leg.knee.rotation.z = -(fore ? 1 : 0.75) * go * max(0, cos(a)) * (0.7 + 0.55 * run) - h.air * (fore ? 1.5 : 0.4) + o.knee[i];   // tucked up over a jump
     });
     h.root.position.y = h.y + go * (run * (0.02 + 0.025 * sin(w + 0.6)) + (1 - run) * 0.01 * sin(w * 2));
     h.root.rotation.z = go * run * 0.03 * sin(w + 1.6);
+    h.root.rotation.x = o.lean;
+    h.root.scale.z = 1 + o.breath;                                    // the ribs go in and out
     const bob = h.bob;
     h.bob = h.root.position.y - h.y;                                  // a rider goes up and down with the saddle
     if (seat) seat.position.y += h.bob - bob;
     if (h.rider) h.rider.position.y = SADDLE_Y + h.bob;
-    h.head.rotation.z = go * sin(w * 2 - w * run) * (0.035 + 0.03 * run) + (1 - go) * idle * 0.035 * sin(h.t * 0.9);
+    h.head.rotation.z = go * sin(w * 2 - w * run) * (0.035 + 0.03 * run) + o.nod;
+    h.head.rotation.y = o.yaw;
     h.tail.rotation.z = -go * (0.12 + 0.6 * run) + go * run * 0.1 * sin(w);
-    h.tail.rotation.x = 0.1 * max(go, idle) * sin(h.t * (1.4 + 2.2 * go));
+    h.tail.rotation.x = 0.1 * go * sin(h.t * 3.6) + o.swish;
+    for (const b of h.bits) {                                         // the reins stay on the bit, wherever the head has gone
+      const d = reinTo.copy(b.bit).applyEuler(h.head.rotation).add(h.head.position).sub(b.mesh.position), len = d.length();
+      b.mesh.quaternion.setFromUnitVectors(b.rest, d.divideScalar(len));
+      b.mesh.scale.setScalar(len / b.len);
+      b.mesh.castShadow = false;                                      // too thin to be worth drawing twice (addHorse turns them all on)
+    }
   }
 }
